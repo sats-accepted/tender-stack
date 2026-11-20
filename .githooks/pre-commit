@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Checks an export of the index: Nix would read unstaged edits to tracked files.
+set -euo pipefail
+
+index=$(mktemp -d)
+trap 'rm -rf "$index"' EXIT
+git checkout-index --all --prefix="$index/"
+nix develop "path:$index" --command just --justfile "$index/justfile" --working-directory "$index" check

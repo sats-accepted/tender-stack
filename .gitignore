@@ -1,0 +1,9 @@
+# Dotfiles stay local unless listed here.
+.*
+!.gitignore
+!.githooks/
+
+PLAN.md
+commit-message.txt
+result
+result-*
