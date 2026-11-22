@@ -1,10 +1,16 @@
 {
   description = "A Lightning service provider's infrastructure, as NixOS modules";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    vss-server = {
+      url = "github:lightningdevkit/vss-server/406370659b56dda44cf7c69faf6a0fb7582a731b";
+      flake = false;
+    };
+  };
 
   outputs =
-    { nixpkgs, ... }:
+    { nixpkgs, vss-server, ... }:
     let
       inherit (nixpkgs) lib;
       forAllSystems = lib.genAttrs [ "x86_64-linux" ];
@@ -38,6 +44,12 @@
               '';
         }
       );
+
+      packages = forAllSystems (system: {
+        vss-server = nixpkgs.legacyPackages.${system}.callPackage ./nix/vss-server/package.nix {
+          src = vss-server;
+        };
+      });
 
       devShells = forAllSystems (system: {
         default = nixpkgs.legacyPackages.${system}.mkShell {

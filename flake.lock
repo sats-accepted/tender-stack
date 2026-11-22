@@ -18,7 +18,25 @@
     },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "vss-server": "vss-server"
+      }
+    },
+    "vss-server": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1792006706,
+        "narHash": "sha256-Pt65QIRJ1/bisJN7NpAwlx4Q6N6l4WLUwGZOYS8uxMw=",
+        "owner": "lightningdevkit",
+        "repo": "vss-server",
+        "rev": "406370659b56dda44cf7c69faf6a0fb7582a731b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "lightningdevkit",
+        "repo": "vss-server",
+        "rev": "406370659b56dda44cf7c69faf6a0fb7582a731b",
+        "type": "github"
       }
     }
   },
