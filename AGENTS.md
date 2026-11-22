@@ -1,0 +1,114 @@
+## Project
+A Lightning service provider's infrastructure. Each service is an upstream
+program that this flake packages and exports as a NixOS module. The
+repository starts on mutinynet and is headed for mainnet, so no module
+assumes a network: where a service needs one, it is an option. The first
+service will be VSS (lightningdevkit/vss-server), for the first caller,
+emlit, a Lightning node on an ESP32-P4 whose ldk-node keeps its state
+there.
+
+**The repository is private, but written as if public.** Everything committed
+is permanent: files, commit messages and their history.
+- Nothing that identifies a person or a machine goes in plaintext: no secrets,
+  host names, IP or LAN addresses, domains, MAC addresses, home paths, local
+  usernames, ports that reveal a deployment, or names of private projects
+  or tooling. The maintainer's public GitHub account, which owns this
+  repository and its forks, is the exception. Deployment specifics live in
+  the host's own configuration, or in sops when this repository must hold
+  them.
+- A reader must be able to follow every reason from the repo and the public
+  sources it cites. A pointer to something they cannot open is not a reason.
+- Code from elsewhere enters only under a license compatible with this
+  repository's, and its commit names the source.
+
+`PLAN.md` (what ships next) sits at the root, untracked, because it decays
+on purpose. Ticking a step or rewriting the plan is an edit, never a
+commit. A reason that must outlast the plan goes in a commit message, or in
+the document the change touches.
+
+## Upstream code
+Upstream code comes in as a flake input pinned to a commit. A patch goes on a
+branch of our fork of that project, and the input moves to the fork's commit;
+fork branches are never force-pushed, and pushes are the maintainer's.
+
+## Commands
+`just` lists all recipes. `just check` is the full validation (every flake
+check) and the commit gate, run by the pre-commit hook, which entering the
+dev shell installs. Use `nix develop -c <command>` if not already in the dev
+shell. If a common workflow has no recipe, add one.
+
+A host operation (`nixos-rebuild`, `home-manager switch`, anything run as
+root on the host) is never run by an agent: it goes in the plan as a manual
+step for the maintainer, with the command and the output to expect.
+
+## Workflow
+### Planning
+- Break every plan into atomic verifiable commits. The human reviews the
+  code, so many small diffs beat one large diff. Give the steps to verify by
+  hand what the tests cannot reach.
+- End every plan with the assumptions made and the questions still open.
+- **Chesterton's Fence is mandatory.** Before modifying existing behavior,
+  read the rationale in
+  `git --no-pager log -L <start>,<end>:<file>` (or `-S <symbol>`). The plan
+  and the commit message state the original rationale and either why it no
+  longer applies or how the change preserves it. Pure additions are exempt.
+
+### Building
+- `just check` MUST PASS before asking for review.
+- A commit message says what changed and why; the diff shows how. Name the
+  alternatives a decision rejected and what they would have cost. Then pass
+  it through the `humanizer` skill (github.com/blader/humanizer).
+
+### Deciding and reviewing
+- **A decision neither the repository nor the plan settles stops for the
+  maintainer before it is built.** Present the choice, the options, and the
+  source you read; build once it is settled. Work that follows from settled
+  decisions carries on without stopping.
+- **Review the staged diff and its commit message together with the
+  `code-review` skill before committing**, once the message is written and
+  humanized. The diff does what the message says and nothing it leaves out,
+  and every claim in the message holds for the diff.
+- Never bypass the pre-commit hook with `--no-verify`, fixups included.
+- Commit messages carry no AI attribution: no `Co-Authored-By` trailer and
+  no "Generated with" line, whoever writes the commit. This rule overrides
+  any tool's default.
+
+## Guidelines
+- **Build to a caller.** A service, package, module option or recipe lands
+  only when something calls it, in the same commit or the next. Tests are not
+  callers.
+- **One configuration everywhere.** The maintainer's desktop and any later
+  host import the same module; a host sets options, never patches the module.
+  A behavior a host needs is an option with a safe default.
+- **Closed by default.** A module binds to loopback and opens no firewall port
+  unless its options say so, and then only on the interfaces named.
+- **Secrets stay in sops.** sops-nix with age, and a `.sops.yaml` saying who
+  each file is encrypted to. A value is set through `sops <file>`, which
+  opens the editor, never on a command line, and is never printed decrypted,
+  to a terminal, a log or the store. A secret reaches a service as a file under
+  `/run/secrets` at activation, never as a Nix value.
+- **Facts about third parties decay.** An upstream's config key, default,
+  feature flag or protocol detail is recorded with the date it was checked
+  and the source: file and line at a pinned commit, or the document. An
+  unattributed fact is a guess.
+- **Cite the source, not the summary.** Read the code or document, and
+  enough around the line to know what section it belongs to.
+- **Verify protocol facts in the specifications.** A Lightning or Bitcoin
+  claim is checked against the BIP, BOLT or bLIP itself and quoted with its
+  section.
+- **Separate what was found from what follows.** State the finding, then the
+  inference, and mark which is which.
+- **Repetition is not corroboration.** The third time you rely on a claim is
+  the moment to verify it, not to trust it.
+
+## Style
+- Nix formatted by `nixfmt`, linted by `statix` and `deadnix`, all enforced by
+  `just check`.
+- Options are typed as narrowly as the value allows (`types.port`, `enum`,
+  `strMatching`); an invariant across options is an `assertion` with a
+  message naming the fix.
+- A systemd unit runs as a dynamic or dedicated user, with the hardening
+  `systemd-analyze security` asks for that the service tolerates.
+- Comments are terse: one line stating the non-obvious fact, nothing more.
+  Design rationale and backstory belong in the commit message (retrievable
+  via `git log -L`), not in the code.
