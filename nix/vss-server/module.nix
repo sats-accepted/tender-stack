@@ -1,3 +1,4 @@
+# Spec 01: VSS, the vss-server module and its own PostgreSQL.
 packages:
 {
   config,
@@ -103,7 +104,7 @@ in
         "trace"
       ];
       default = "info";
-      description = "Log level for vss-server and every crate it links. Failed requests appear only from `debug`, which also logs each PostgreSQL statement with its parameters.";
+      description = "Log level for vss-server and every crate it links. A failed get, put or list appears only from `debug`, a failed delete only from `trace`; `debug` also logs each PostgreSQL statement with its parameters.";
     };
 
     firewall.interfaces = mkOption {

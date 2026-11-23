@@ -1,4 +1,4 @@
-# The module with its defaults: vss-server on loopback, its PostgreSQL on a socket alone.
+# Spec 01: VSS, the module with its defaults.
 { module }:
 {
   name = "vss-server";

@@ -6,6 +6,10 @@ packages and exports as a NixOS module. A host imports the module and
 sets its options, so a desktop and a dedicated host run the same
 configuration.
 
+| Service | Upstream | Module | Spec | Caller |
+| ------- | -------- | ------ | ---- | ------ |
+| VSS | [lightningdevkit/vss-server](https://github.com/lightningdevkit/vss-server) | `nixosModules.vss-server` | [01](specs/01-vss.md) | ldk-node clients |
+
 How to work on this repository is in [AGENTS.md](AGENTS.md).
 
 ## License
