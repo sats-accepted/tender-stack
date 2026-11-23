@@ -59,9 +59,8 @@ sent.
 ## Failure modes
 
 - PostgreSQL exits or crashes: it restarts (an explicit `systemctl stop`
-  leaves it down), and vss-server keeps running
-  and reconnects on its next request (inferred from the code; see
-  Evidence). Requests in between fail, and the client sees the error.
+  leaves it down), and vss-server keeps running and reconnects on its
+  next request. Requests in between fail, and the client sees the error.
 - PostgreSQL cannot start (a permanent fault, the version guard): after
   five starts in a window of five full start-and-stop cycles the unit is
   failed and shows in `systemctl --failed`. vss-server gives up after
@@ -111,7 +110,10 @@ Read 2026-11-23 unless stated; vss-server at 406370659b56.
 - Statement parameters at `debug`: tokio-postgres 0.7.16
   src/query.rs:20-30,45.
 - vss-server reconnects a dead connection before a query:
-  impls/src/postgres_store.rs:122. Not yet exercised by a test.
+  impls/src/postgres_store.rs:122. `tests/vss-server-lan.nix` kills
+  PostgreSQL, sees a request fail with 500 while it is down, then reads
+  the value back once systemd has restarted it, under the same
+  vss-server PID.
 - ldk-node derives a data encryption key and a key obfuscator from the
   seed: ldk-node 349779e (amackillop/ldk-node) src/io/vss_store.rs:106-108.
 - nixpkgs' PostgreSQL unit restarts always under a start limit
