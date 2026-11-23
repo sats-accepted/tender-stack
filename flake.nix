@@ -10,7 +10,12 @@
   };
 
   outputs =
-    { nixpkgs, vss-server, ... }:
+    {
+      self,
+      nixpkgs,
+      vss-server,
+      ...
+    }:
     let
       inherit (nixpkgs) lib;
       forAllSystems = lib.genAttrs [ "x86_64-linux" ];
@@ -26,6 +31,10 @@
           };
         in
         {
+          vss-server = pkgs.testers.runNixOSTest (
+            import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
+          );
+
           nix-style =
             pkgs.runCommand "nix-style"
               {
@@ -44,6 +53,11 @@
               '';
         }
       );
+
+      nixosModules.vss-server = {
+        _file = ./nix/vss-server/module.nix;
+        imports = [ (import ./nix/vss-server/module.nix self.packages) ];
+      };
 
       packages = forAllSystems (system: {
         vss-server = nixpkgs.legacyPackages.${system}.callPackage ./nix/vss-server/package.nix {
