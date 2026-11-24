@@ -12,9 +12,10 @@ is permanent: files, commit messages and their history.
   host names, IP or LAN addresses, domains, MAC addresses, home paths, local
   usernames, ports that reveal a deployment, or names of private projects
   or tooling. The maintainer's public GitHub account, which owns this
-  repository and its forks, is the exception. Deployment specifics live in
-  the host's own configuration, or in sops when this repository must hold
-  them.
+  repository and its forks, is the exception, and so are the public handles
+  and repository paths that cite upstream code and its authors. Deployment
+  specifics live in the host's own configuration, or in sops when this
+  repository must hold them.
 - A caller is described by what it is and what it needs (an ldk-node client
   using signature auth), never named: the services serve any such client.
 - A reader must be able to follow every reason from the repo and the public
@@ -36,9 +37,13 @@ commit. A reason that must outlast the plan goes in the spec it changes,
 or in a commit message.
 
 ## Upstream code
-Upstream code comes in as a flake input pinned to a commit. A patch goes on a
-branch of our fork of that project, and the input moves to the fork's commit;
-fork branches are never force-pushed, and pushes are the maintainer's.
+Upstream code comes in pinned: as a flake input at a commit, or, where
+nixpkgs builds the project from a signed release, as nixpkgs' verified
+source. A patch goes on a branch of our fork of that project. A flake input
+then moves to the fork's commit; a nixpkgs-built package applies the
+branch's commits with `fetchpatch`, the branch cut from that release's tag,
+and asserts nixpkgs' version so a bump stops evaluation. Fork branches are
+never force-pushed, and pushes are the maintainer's.
 
 ## Commands
 `just` lists all recipes. `just check` is the full validation (every flake

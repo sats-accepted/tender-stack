@@ -31,6 +31,18 @@
           };
         in
         {
+          # Builds the patched bitcoind, which flake check alone only evaluates.
+          bitcoind-mutinynet =
+            pkgs.runCommand "bitcoind-mutinynet-patch"
+              { nativeBuildInputs = [ self.packages.${system}.bitcoind-mutinynet ]; }
+              ''
+                export HOME=$TMPDIR
+                bitcoind -help | grep -q -- -signetblocktime
+                if bitcoind -signet -signetblocktime=30 2> err; then exit 1; fi
+                grep -q 'signetblocktime cannot be set without -signetchallenge' err
+                touch $out
+              '';
+
           vss-server = pkgs.testers.runNixOSTest (
             import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
           );
@@ -68,11 +80,16 @@
         imports = [ (import ./nix/vss-server/module.nix self.packages) ];
       };
 
-      packages = forAllSystems (system: {
-        vss-server = nixpkgs.legacyPackages.${system}.callPackage ./nix/vss-server/package.nix {
-          src = vss-server;
-        };
-      });
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          bitcoind-mutinynet = pkgs.callPackage ./nix/bitcoind/package.nix { };
+          vss-server = pkgs.callPackage ./nix/vss-server/package.nix { src = vss-server; };
+        }
+      );
 
       devShells = forAllSystems (system: {
         default = nixpkgs.legacyPackages.${system}.mkShell {
