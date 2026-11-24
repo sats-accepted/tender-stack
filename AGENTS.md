@@ -13,7 +13,8 @@ is permanent: files, commit messages and their history.
   usernames, ports that reveal a deployment, or names of private projects
   or tooling. The maintainer's public GitHub account, which owns this
   repository and its forks, is the exception, and so are the public handles
-  and repository paths that cite upstream code and its authors. Deployment
+  and repository paths that cite upstream code and its authors, and a
+  public network's own parameters, such as its seed peers. Deployment
   specifics live in the host's own configuration, or in sops when this
   repository must hold them.
 - A caller is described by what it is and what it needs (an ldk-node client

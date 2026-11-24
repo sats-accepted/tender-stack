@@ -9,6 +9,7 @@ configuration.
 | Service | Upstream | Module | Spec | Caller |
 | ------- | -------- | ------ | ---- | ------ |
 | VSS | [lightningdevkit/vss-server](https://github.com/lightningdevkit/vss-server) | `nixosModules.vss-server` | [01](specs/01-vss.md) | ldk-node clients |
+| bitcoind | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin), with [a signet block-time patch](https://github.com/amackillop/bitcoin/commit/98946bed9e20b860f89aef39133563d1d863bfc4) for mutinynet | `nixosModules.bitcoind` | [02](specs/02-bitcoind.md) | chain clients on the same host |
 
 How to work on this repository is in [AGENTS.md](AGENTS.md).
 

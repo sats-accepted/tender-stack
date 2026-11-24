@@ -43,6 +43,10 @@
                 touch $out
               '';
 
+          bitcoind = pkgs.testers.runNixOSTest (
+            import ./tests/bitcoind.nix { module = self.nixosModules.bitcoind; }
+          );
+
           vss-server = pkgs.testers.runNixOSTest (
             import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
           );
@@ -74,6 +78,11 @@
               '';
         }
       );
+
+      nixosModules.bitcoind = {
+        _file = ./nix/bitcoind/module.nix;
+        imports = [ (import ./nix/bitcoind/module.nix self.packages) ];
+      };
 
       nixosModules.vss-server = {
         _file = ./nix/vss-server/module.nix;

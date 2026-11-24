@@ -1,0 +1,140 @@
+# Spec 02: bitcoind
+
+## Motivation
+
+The chain source for this repository's services and their clients: an
+Electrum server first, for a wallet that speaks Electrum, and later an
+LDK Server node that reads bitcoind's REST and RPC directly.
+`nixosModules.bitcoind` runs one bitcoind per network under
+`services.lsp.bitcoind.<network>`, on nixpkgs' `services.bitcoind`, whose
+instance name sets the unit, user and data directory. Mutinynet is the
+one network so far.
+
+Rejected:
+- Stock Bitcoin Core for mutinynet: mutinynet's 30 s blocks change the
+  retarget interval, which is consensus, so stock Core rejects its chain.
+- Bitcoin Inquisition 29, the base of the newest upstream copy of the
+  block-time patch: mutinynet does not need its soft forks to be
+  followed, and Inquisition trails Core's releases. See the package's
+  commit message, `git log --grep signetblocktime`.
+- Inbound peers: they would help the network but need a port open on
+  the host's firewall, and an outbound-only node syncs the same chain.
+- A unit of the module's own: any host already running nixpkgs'
+  `services.bitcoind` keeps its data directory when it moves to this
+  module, since both use nixpkgs' instance layout.
+
+## Behaviour
+
+- `services.lsp.bitcoind.mutinynet.enable` runs `bitcoind-mutinynet`
+  from `packages.bitcoind-mutinynet`, Core with `-signetblocktime`, on
+  mutinynet's signet: its challenge, a 30 s block time, its seed peer
+  as `-addnode`, and no DNS seeds.
+- It accepts no inbound peers (`-listen=0`) and makes outbound ones only.
+- RPC listens on loopback alone, 127.0.0.1 and ::1, Core's default, at
+  the network's RPC port (38332 for mutinynet). Clients authenticate
+  with the cookie Core writes under the data directory
+  (`signet/.cookie` for a signet), readable by the unit's user alone.
+- No wallet: the package is built without one.
+- The unit is `Type=notify`: active once bitcoind has loaded its chain
+  state, not when the process starts. It has no start timeout and ten
+  minutes to stop.
+- The unit's exposure under `systemd-analyze security` stays at or below
+  1.4.
+
+## Boundaries
+
+The module owns the bitcoind unit, its flags and its hardening. It does
+not own:
+- the data directory's disk: it lives where nixpkgs puts it,
+  `/var/lib/bitcoind-<network>`;
+- any client: an RPC user, a cookie group or a bind beyond loopback
+  arrives with the client that needs it;
+- the firewall: nothing listens beyond loopback, so nothing is opened.
+
+nixpkgs' `services.bitcoind.<network>` belongs to the module: a host
+that sets it directly, rather than through `services.lsp.bitcoind`, is
+outside this spec.
+
+It assumes the host reaches the internet, since its peers are there,
+and that mutinynet's seed peer answers on first start.
+
+## Failure modes
+
+- bitcoind exits with an error: nixpkgs' `Restart=on-failure` starts it
+  again after 30 s, which keeps it under systemd's default start limit
+  (five starts in ten seconds), so it retries until the fault clears.
+- bitcoind hangs while loading its chain state, on a failing disk for
+  instance: with no start timeout the unit stays activating, never
+  fails, and clients ordered after it never start. The operator sees it
+  in `systemctl status`, not in `systemctl --failed`.
+- The seed peer is down on first start: with DNS seeds off and an empty
+  address book, the node finds no peers and stays at height 0 until the
+  seed returns. Once synced it keeps the addresses peers gave it.
+- The data directory is lost: the node syncs the chain again from its
+  peers. No state is unique to it, since it holds no wallet.
+
+## Constraints
+
+- Mutinynet only. A network joins as an entry with its package, flags
+  and RPC port; mainnet would run stock Core.
+- The node validates mutinynet's blocks without Inquisition's soft forks.
+  It accepts every block an Inquisition node accepts but enforces fewer
+  rules, and it does not relay transactions using their opcodes.
+- `-signetblocktime` takes any positive value, but one above the
+  two-week retarget timespan makes the retarget interval zero, and Core
+  then takes a height modulo zero. The module fixes the value at 30.
+
+## Evidence
+
+Read 2026-11-24.
+- Mutinynet's parameters, `signetchallenge=512102f7…51ae`,
+  `addnode=45.79.52.207:38333`, `dnsseed=0`, `signetblocktime=30`, agree
+  across chrisguida/nix-bitcoin cee2ce8 modules/bitcoind.nix:291-296,
+  kuutamolabs/kld b63e68a87e1e nix/modules/bitcoind.nix:50-53 and
+  btcpayserver/NBXplorer 35dd3164f50c docker-compose.mutiny.yml:18-21.
+- `-signetblocktime` sets `consensus.nPowTargetSpacing` for a custom
+  signet: benthecarman/bitcoin 2fda7bfc027e, ported to v32.1 as
+  amackillop/bitcoin 98946bed9e20 (src/chainparams.cpp,
+  src/kernel/chainparams.cpp).
+- The retarget interval is `nPowTargetTimespan / nPowTargetSpacing`, and
+  retargeting takes the height modulo it: Bitcoin Core v32.1
+  src/consensus/params.h:130, src/pow.cpp:20.
+- "In a soft fork, some structures that were valid under the old rules
+  are no longer valid under the new rules. Structures that were invalid
+  under the old rules continue to be invalid under the new rules":
+  BIP 123, Soft Forks (bitcoin/bips 0d99ffd39fda, bip-0123.mediawiki:50).
+- Core's relay policy discourages upgradable NOPs and OP_SUCCESS: v32.1
+  src/policy/policy.h:121,130.
+- Inquisition's deployments activate only on a block version signalling
+  them: benthecarman/bitcoin 2fda7bfc027e src/kernel/chainparams.cpp:91-116.
+  Mutinynet's 2023 branch set its covenant deployment `ALWAYS_ACTIVE`:
+  benthecarman/bitcoin f036909dbe28 "Activate cov tools".
+- Every signet shares the genesis block
+  00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6;
+  the challenge sets the message start: BIP 325, Genesis Block and
+  Message Start (bip-0325.mediawiki:87,96). `tests/bitcoind.nix` reads
+  that hash and mutinynet's challenge from `getblockchaininfo`.
+- RPC binds "127.0.0.1 and ::1 i.e., localhost" by default: v32.1
+  src/init.cpp:737.
+- systemd's default start limit is five starts in ten seconds
+  (`DefaultStartLimitBurst=5`, `DefaultStartLimitIntervalSec=10s`):
+  systemd-system.conf(5), systemd 260.
+- Core's own unit is `Type=notify` through `-startupnotify` with
+  `NotifyAccess=all` and `TimeoutStartSec=infinity`: v32.1
+  contrib/init/bitcoind.service:21-40.
+- bitcoind sets its block loader to `SCHED_BATCH` with
+  `pthread_setschedparam`: v32.1 src/util/batchpriority.cpp:17-25,
+  src/init.cpp:2104. systemd's `@resources` set holds
+  `sched_setscheduler`: `systemd-analyze syscall-filter @resources`,
+  systemd 260.
+- `systemd-notify` waits until the service manager has processed its
+  message, unless `--no-block`, so a child's notification is not lost
+  under `NotifyAccess=all`: systemd-notify(1), systemd 260.
+- nixpkgs' instance defaults `/var/lib/bitcoind-<name>` and user
+  `bitcoind-<name>`, passes `-rpcport` and `extraCmdlineOptions` on the
+  command line, and restarts on failure: nixos/modules/services/
+  networking/bitcoind.nix:75,81,246-249, nixpkgs 3457b69a.
+
+## Open questions
+
+- Mutinynet's chain size on disk, measured on the first sync.
