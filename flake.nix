@@ -35,6 +35,11 @@
             import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
           );
 
+          vss-server-assertions = import ./tests/vss-server-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.vss-server;
+          };
+
           vss-server-lan = pkgs.testers.runNixOSTest (
             import ./tests/vss-server-lan.nix { module = self.nixosModules.vss-server; }
           );

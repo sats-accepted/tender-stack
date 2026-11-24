@@ -28,7 +28,9 @@ Rejected:
   alone, so no JWT key can switch the scheme.
 - The firewall admits `port` only on the interfaces in
   `firewall.interfaces`. Naming an interface while `bindAddress` is on
-  loopback fails evaluation.
+  loopback fails evaluation, and so does a `bindAddress` beyond loopback
+  while `networking.firewall.enable` is off, even on a host that runs
+  firewalld alone.
 - PostgreSQL runs as `vss-postgresql.service`: no TCP listener, a private
   network namespace, `pg_hba` with peer auth on the socket and TCP
   rejected. vss-server connects through `/run/vss-postgresql` as role
@@ -51,10 +53,11 @@ for its port. It does not own:
 - backups of `/var/lib/vss-postgresql`;
 - upgrading a cluster to a new PostgreSQL major version.
 
-It assumes the host's firewall is on: the module adds a rule to it and
-checks nothing else. It assumes the client encrypts values and
-obfuscates keys, as ldk-node does, since the server stores what it is
-sent.
+It checks `networking.firewall.enable`, not that a firewall started or
+what else the host opens in it: a port allowed on every interface, or a
+trusted interface, admits vss-server's port too. It assumes the client
+encrypts values and obfuscates keys, as ldk-node does, since the server
+stores what it is sent.
 
 ## Failure modes
 
@@ -120,6 +123,18 @@ Read 2026-11-23 unless stated; vss-server at 406370659b56.
   (nixos/modules/services/databases/postgresql.nix:802,866-867) and names
   data directories by `psqlSchema`
   (pkgs/servers/sql/postgresql/generic.nix:557), nixpkgs 3457b69a.
+- NixOS's firewall rules, `networking.firewall.interfaces` among them,
+  apply only under `networking.firewall.enable`, on each backend:
+  nixos/modules/services/networking/firewall-iptables.nix:322,
+  firewall-nftables.nix:62, firewall-firewalld.nix:7. The firewalld
+  daemon runs under `services.firewalld.enable` alone
+  (firewalld/default.nix:42,57). The firewalld backend refuses
+  `networking.firewall.interfaces` (firewall-firewalld.nix:8-15). Read
+  2026-11-24, nixpkgs 3457b69a.
+- Inferred from those: a firewalld host with
+  `networking.firewall.enable` on can bind vss-server beyond loopback
+  but cannot name interfaces; with it off, `firewall.interfaces` would
+  reach no backend.
 - Under DynamicUser, initdb failed on first boot ("could not look up
   effective user ID ... user does not exist"): the module's first VM test
   run, 2026-11-22, recorded in its commit message; no test reproduces it.

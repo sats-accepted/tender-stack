@@ -17,6 +17,7 @@ let
     ;
 
   cfg = config.services.vss-server;
+  onLoopback = lib.hasPrefix "127." cfg.bindAddress;
   package = packages.${pkgs.stdenv.hostPlatform.system}.vss-server;
   postgresql = pkgs.postgresql_18;
 
@@ -180,8 +181,12 @@ in
 
     assertions = [
       {
-        assertion = cfg.firewall.interfaces == [ ] || !lib.hasPrefix "127." cfg.bindAddress;
+        assertion = cfg.firewall.interfaces == [ ] || !onLoopback;
         message = "services.vss-server.firewall.interfaces opens a port vss-server does not listen on: set services.vss-server.bindAddress to an address those interfaces reach, such as 0.0.0.0.";
+      }
+      {
+        assertion = onLoopback || config.networking.firewall.enable;
+        message = "services.vss-server.bindAddress is beyond loopback while networking.firewall.enable is off, so nothing the module can see filters vss-server's port: enable the firewall or bind to 127.0.0.1.";
       }
     ];
 
