@@ -25,6 +25,7 @@ let
     ;
 
   cfg = config.services.lsp.fulcrum;
+  hardening = import ../hardening.nix;
   package = packages.${pkgs.stdenv.hostPlatform.system}.fulcrum;
 
   # Fulcrum's convention for testnet TCP, which it treats signet as.
@@ -83,7 +84,7 @@ in
         wantedBy = [ "multi-user.target" ];
         wants = [ "bitcoind-${name}.service" ];
         after = [ "bitcoind-${name}.service" ];
-        serviceConfig = {
+        serviceConfig = hardening // {
           ExecStart = "${getExe package} ${configFile name}";
           DynamicUser = true;
           SupplementaryGroups = [ config.services.lsp.bitcoind.${name}.rpc.group ];
@@ -92,38 +93,12 @@ in
           Restart = "on-failure";
           RestartSec = "30s";
 
-          CapabilityBoundingSet = "";
-          LockPersonality = true;
-          MemoryDenyWriteExecute = true;
-          NoNewPrivileges = true;
-          PrivateDevices = true;
-          PrivateTmp = true;
           PrivateUsers = true;
-          ProcSubset = "pid";
-          ProtectClock = true;
-          ProtectControlGroups = true;
-          ProtectHome = true;
-          ProtectHostname = true;
-          ProtectKernelLogs = true;
-          ProtectKernelModules = true;
-          ProtectKernelTunables = true;
-          ProtectProc = "invisible";
-          ProtectSystem = "strict";
-          RemoveIPC = true;
           RestrictAddressFamilies = [
             "AF_INET"
             "AF_INET6"
           ];
-          RestrictNamespaces = true;
-          RestrictRealtime = true;
-          RestrictSUIDSGID = true;
-          SystemCallArchitectures = "native";
-          SystemCallFilter = [
-            "@system-service"
-            "~@privileged"
-            "~@resources"
-          ];
-          UMask = "0077";
+          SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
         };
       }
     ) enabled;

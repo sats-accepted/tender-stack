@@ -21,6 +21,7 @@ let
     ;
 
   cfg = config.services.lsp.bitcoind;
+  hardening = import ../hardening.nix;
   notify = getExe' config.systemd.package "systemd-notify";
 
   networks = {
@@ -101,50 +102,37 @@ in
     systemd.services = mapAttrs' (
       name: _:
       nameValuePair "bitcoind-${name}" {
-        serviceConfig = {
-          Type = "notify";
-          # systemd-notify runs as bitcoind's child.
-          NotifyAccess = "all";
-          # Loading the block index can outlast any fixed timeout.
-          TimeoutStartSec = "infinity";
-          TimeoutStopSec = "10min";
-          # Slow enough that systemd's start limit never stops the retries.
-          RestartSec = "30s";
+        # nixpkgs' unit sets these four already, as strings a bool would conflict with.
+        # Its SystemCallFilter stays without ~@resources: bitcoind moves its block loader to SCHED_BATCH.
+        serviceConfig =
+          removeAttrs hardening [
+            "MemoryDenyWriteExecute"
+            "NoNewPrivileges"
+            "PrivateDevices"
+            "PrivateTmp"
+          ]
+          // {
+            Type = "notify";
+            # systemd-notify runs as bitcoind's child.
+            NotifyAccess = "all";
+            # Loading the block index can outlast any fixed timeout.
+            TimeoutStartSec = "infinity";
+            TimeoutStopSec = "10min";
+            # Slow enough that systemd's start limit never stops the retries.
+            RestartSec = "30s";
 
-          CapabilityBoundingSet = "";
-          LockPersonality = true;
-          PrivateUsers = true;
-          ProcSubset = "pid";
-          ProtectClock = true;
-          ProtectControlGroups = true;
-          ProtectHome = true;
-          ProtectHostname = true;
-          ProtectKernelLogs = true;
-          ProtectKernelModules = true;
-          ProtectKernelTunables = true;
-          ProtectProc = "invisible";
-          ProtectSystem = mkForce "strict";
-          ReadWritePaths = [
-            config.services.bitcoind.${name}.dataDir
-            (dirOf cfg.${name}.rpc.cookieFile)
-          ];
-          RemoveIPC = true;
-          RestrictAddressFamilies = [
-            "AF_UNIX"
-            "AF_INET"
-            "AF_INET6"
-          ];
-          RestrictNamespaces = true;
-          RestrictRealtime = true;
-          RestrictSUIDSGID = true;
-          SystemCallArchitectures = "native";
-          # Not ~@resources: bitcoind moves its block loader to SCHED_BATCH.
-          SystemCallFilter = [
-            "@system-service"
-            "~@privileged"
-          ];
-          UMask = "0077";
-        };
+            PrivateUsers = true;
+            ProtectSystem = mkForce "strict";
+            ReadWritePaths = [
+              config.services.bitcoind.${name}.dataDir
+              (dirOf cfg.${name}.rpc.cookieFile)
+            ];
+            RestrictAddressFamilies = [
+              "AF_UNIX"
+              "AF_INET"
+              "AF_INET6"
+            ];
+          };
       }
     ) enabled;
   };
