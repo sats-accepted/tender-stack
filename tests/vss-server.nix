@@ -29,6 +29,20 @@
     listeners = server.succeed("nsenter -t \"$(systemctl show -P MainPID vss-postgresql)\" -n ss -Hltn")
     assert listeners == "", f"PostgreSQL listens on TCP: {listeners!r}"
 
+    # Neither unit can write the host's shared-memory directories.
+    for unit in ["vss-server", "vss-postgresql"]:
+        pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()
+        for d in ["/dev/shm", "/dev/mqueue"]:
+            status, out = server.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
+            assert status != 0 and "Read-only file system" in out, (d, out)
+
+    # A cluster initdb set to posix shared memory, as on a host whose /dev/shm
+    # was writable at initdb, still starts: the command line overrides it.
+    psql = "runuser -u vss-postgresql -- psql --host=/run/vss-postgresql --dbname=vss --tuples-only --no-align"
+    server.succeed("echo 'dynamic_shared_memory_type = posix' >> /var/lib/vss-postgresql/*/postgresql.conf")
+    server.succeed("systemctl restart vss-postgresql")
+    assert server.succeed(f"{psql} --command='SHOW dynamic_shared_memory_type'").strip() == "sysv"
+
     server.succeed("systemctl stop vss-server vss-postgresql")
     cluster = server.succeed("ls /var/lib/vss-postgresql").strip()
     server.succeed(f"mv /var/lib/vss-postgresql/{cluster} /var/lib/vss-postgresql/older")

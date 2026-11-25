@@ -44,6 +44,9 @@ Rejected:
 - The unit is `Type=notify`: active once bitcoind has loaded its chain
   state, not when the process starts. It has no start timeout and ten
   minutes to stop.
+- Neither the host's `/dev/shm` nor its `/dev/mqueue` is writable inside
+  the unit, and its System V IPC and message queues live in a private
+  IPC namespace.
 - The unit's exposure under `systemd-analyze security` stays at or below
   1.4.
 
@@ -158,6 +161,11 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   `bitcoind-<name>`, passes `-rpcport` and `extraCmdlineOptions` on the
   command line, and restarts on failure: nixos/modules/services/
   networking/bitcoind.nix:75,81,246-249, nixpkgs 3457b69a.
+- A unit under `PrivateDevices=true` and `ProtectSystem=strict` still
+  writes the host's `/dev/shm` and `/dev/mqueue` unless they are listed
+  in `ReadOnlyPaths`, and `PrivateIPC=` covers System V IPC and message
+  queues: spec 01's Evidence, 2026-11-25. `tests/bitcoind.nix` tries to
+  write both inside the unit and sees "Read-only file system".
 
 ## Open questions
 

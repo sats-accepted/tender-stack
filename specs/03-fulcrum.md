@@ -37,6 +37,9 @@ Rejected:
   `firewall.interfaces`. Naming an interface while `bindAddress` is on
   loopback fails evaluation, and so does a `bindAddress` beyond loopback
   while `networking.firewall.enable` is off, as in spec 01.
+- Neither the host's `/dev/shm` nor its `/dev/mqueue` is writable inside
+  the unit, and its System V IPC and message queues live in a private
+  IPC namespace.
 - The unit's exposure under `systemd-analyze security` stays at or below
   1.1.
 
@@ -116,6 +119,11 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   `-maxtipage` (src/validation.cpp:3291-3299, src/init.cpp:687-690);
   `tests/fulcrum-lan.nix` raises it so an offline node at genesis is
   not in IBD.
+- A unit under `PrivateDevices=true` and `ProtectSystem=strict` still
+  writes the host's `/dev/shm` and `/dev/mqueue` unless they are listed
+  in `ReadOnlyPaths`, and `PrivateIPC=` covers System V IPC and message
+  queues: spec 01's Evidence, 2026-11-25. `tests/fulcrum-lan.nix` tries to
+  write both inside the unit and sees "Read-only file system".
 
 ## Open questions
 

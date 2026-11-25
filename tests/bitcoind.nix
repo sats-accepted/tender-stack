@@ -42,6 +42,11 @@
       listeners = machine.succeed(f"ss -Hltnp | grep 'pid={pid},' | awk '{{print $4}}'").split()
       assert sorted(listeners) == ["127.0.0.1:${toString rpc.port}", "[::1]:${toString rpc.port}"], listeners
 
+      # The host's shared-memory directories are read-only inside the unit.
+      for d in ["/dev/shm", "/dev/mqueue"]:
+          status, out = machine.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
+          assert status != 0 and "Read-only file system" in out, (d, out)
+
       machine.succeed("systemd-analyze security --threshold=14 bitcoind-mutinynet.service")
     '';
 }

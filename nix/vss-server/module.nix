@@ -113,7 +113,8 @@ in
         KillMode = "mixed";
         TimeoutSec = postgresTimeout;
         ExecStartPre = initdb;
-        ExecStart = "${postgresql}/bin/postgres -D ${dataDir} -c listen_addresses= -c unix_socket_directories=${socketDir}";
+        # /dev/shm is read-only, so a cluster whose initdb chose posix shared memory would not start.
+        ExecStart = "${postgresql}/bin/postgres -D ${dataDir} -c listen_addresses= -c unix_socket_directories=${socketDir} -c dynamic_shared_memory_type=sysv";
         ExecStartPost = ensureDatabase;
       };
     };

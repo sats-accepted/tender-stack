@@ -5,6 +5,7 @@
   MemoryDenyWriteExecute = true;
   NoNewPrivileges = true;
   PrivateDevices = true;
+  PrivateIPC = true;
   PrivateTmp = true;
   ProcSubset = "pid";
   ProtectClock = true;
@@ -16,6 +17,11 @@
   ProtectKernelTunables = true;
   ProtectProc = "invisible";
   ProtectSystem = "strict";
+  # PrivateDevices still bind-mounts the host's world-writable /dev/shm and /dev/mqueue.
+  ReadOnlyPaths = [
+    "/dev/mqueue"
+    "/dev/shm"
+  ];
   RemoveIPC = true;
   RestrictNamespaces = true;
   RestrictRealtime = true;

@@ -80,6 +80,11 @@
       listeners = server.succeed(f"ss -Hltnp | grep 'pid={pid},' | awk '{{print $4}}'").split()
       assert listeners == ["0.0.0.0:${toString port}"], listeners
 
+      # The host's shared-memory directories are read-only inside the unit.
+      for d in ["/dev/shm", "/dev/mqueue"]:
+          status, out = server.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
+          assert status != 0 and "Read-only file system" in out, (d, out)
+
       # eth2 reaches the server but not the port.
       other.succeed("ping -c 1 -W 5 ${eth2}")
       other.fail("nc -z -w 5 ${eth2} ${toString port}")

@@ -35,9 +35,14 @@ Rejected:
   network namespace, `pg_hba` with peer auth on the socket and TCP
   rejected. vss-server connects through `/run/vss-postgresql` as role
   `vss`, which owns database `vss`; each start creates both if missing.
+  Its dynamic shared memory is System V, set on the command line, so a
+  cluster whose `postgresql.conf` says otherwise still starts.
 - A cluster lives in `/var/lib/vss-postgresql/<major>`. While that
   directory holds no cluster and another directory there does, PostgreSQL
   refuses to start.
+- Neither the host's `/dev/shm` nor its `/dev/mqueue` is writable inside
+  either unit, and its System V IPC and message queues live in a private
+  IPC namespace.
 - Logs go to the journal alone, at `logLevel` (default `info`). A failed
   get, put or list appears only from `debug`, a failed delete only from
   `trace`.
@@ -135,6 +140,22 @@ Read 2026-11-23 unless stated; vss-server at 406370659b56.
   `networking.firewall.enable` on can bind vss-server beyond loopback
   but cannot name interfaces; with it off, `firewall.interfaces` would
   reach no backend.
+- Under `PrivateDevices=true` with `ProtectSystem=strict`, a unit still
+  writes the host's world-writable `/dev/shm` and `/dev/mqueue`: a VM
+  unit under `nix/hardening.nix` without its `ReadOnlyPaths` created
+  files there that the host listed while the unit ran, 2026-11-25,
+  systemd 260 (nixpkgs 3457b69a). `RemoveIPC` deletes them only once the
+  unit stops. bitcoinix/bitcoinix da2a8ae2 pkgs/lib.nix makes `/dev`
+  read-only for the same reason.
+- `PrivateIPC=` gives a unit "its own set of System V IPC identifiers
+  and its own POSIX message queue file system": systemd.exec(5), systemd
+  260.
+- With `/dev/shm` read-only, PostgreSQL 18 set to
+  `dynamic_shared_memory_type = posix` stops at start with "could not
+  open shared memory segment ... Read-only file system", and initdb
+  picks `sysv` itself: VM runs, 2026-11-25. A cluster initialized while
+  `/dev/shm` was writable may hold `posix`. `tests/vss-server.nix` writes
+  `posix` into `postgresql.conf` and sees the server start with `sysv`.
 - Under DynamicUser, initdb failed on first boot ("could not look up
   effective user ID ... user does not exist"): the module's first VM test
   run, 2026-11-22, recorded in its commit message; no test reproduces it.
