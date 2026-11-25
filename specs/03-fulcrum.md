@@ -1,0 +1,123 @@
+# Spec 03: Fulcrum
+
+## Motivation
+
+The first caller is a wallet built on ldk-node that reads the chain
+through an Electrum server. `nixosModules.fulcrum` runs Fulcrum over
+this repository's bitcoind (spec 02), one instance per network under
+`services.lsp.fulcrum.<network>`, for clients on the LAN. Mutinynet is
+the one network so far.
+
+Rejected:
+- nixpkgs 26.05's Fulcrum 1.12.0.1: it speaks Electrum protocol up to
+  1.5.3, and ldk-node refuses to start against a server below 1.6 once
+  it uses zero-fee-commitment channels. See the package's commit
+  message, `git log --grep 'Electrum 1.6'`.
+- An RPC user for Fulcrum: it needs a secret in sops and a whitelist of
+  every call Fulcrum makes. The cookie needs neither, and only Fulcrum
+  is in its group.
+- Peering: Fulcrum treats signet as testnet, so it would dial testnet3's
+  Electrum servers, which serve another chain.
+
+## Behaviour
+
+- `services.lsp.fulcrum.<network>.enable` runs `fulcrum-<network>` from
+  `packages.fulcrum` (2.1.4, protocol 1.4 to 1.6) and turns on
+  `services.lsp.bitcoind.<network>` with `txindex`.
+- Fulcrum serves Electrum over plain TCP on `bindAddress:port`,
+  loopback by default, port 60001 for mutinynet. It has no TLS,
+  WebSocket, admin or stats listener, and peering is off.
+- It reaches bitcoind's RPC on 127.0.0.1 with the cookie at bitcoind's
+  `rpc.cookieFile`, as a member of `rpc.group`. It reads the cookie
+  again at each reconnect, so a restarted bitcoind, with a new cookie,
+  serves it again within seconds.
+- Its database lives in `/var/lib/fulcrum-<network>`, under a dynamic
+  user.
+- The firewall admits `port` only on the interfaces in
+  `firewall.interfaces`. Naming an interface while `bindAddress` is on
+  loopback fails evaluation, and so does a `bindAddress` beyond loopback
+  while `networking.firewall.enable` is off, as in spec 01.
+- The unit's exposure under `systemd-analyze security` stays at or below
+  1.1.
+
+## Boundaries
+
+The module owns the Fulcrum unit, its configuration and the firewall
+rule for its port. It does not own:
+- bitcoind, which spec 02 owns; the module only turns it and its
+  txindex on;
+- admission: Electrum has no authentication, so the interfaces named
+  are the gatekeeper and the host decides what reaches them;
+- TLS;
+- backups: the database is derived from bitcoind's chain.
+
+It checks `networking.firewall.enable`, not what else the host opens in
+it, as spec 01 does.
+
+## Failure modes
+
+- bitcoind stops or restarts: Fulcrum keeps running and retries every
+  5 s. Until it reconnects, requests that need bitcoind, a broadcast
+  among them, fail with "Unable to find a good BitcoinD connection";
+  requests its database answers still succeed.
+- Fulcrum exits with an error: `Restart=on-failure` starts it again
+  after 30 s.
+- First start, or bitcoind in initial block download: Fulcrum indexes
+  blocks as bitcoind gets them but opens its port only once bitcoind has
+  left IBD and Fulcrum has caught up. Until then clients cannot connect.
+- txindex turned on for a bitcoind that ran without it: bitcoind builds
+  the index in the background, and until it catches up, fetching an
+  older confirmed transaction fails. Fulcrum checks for the index once
+  and only logs when it is missing.
+- The database is lost: Fulcrum indexes the chain again from bitcoind.
+
+## Constraints
+
+- Plain TCP on a LAN, mutinynet only. Anyone who reaches the port sees
+  which addresses and transactions a wallet asks about, and can
+  broadcast through it.
+- Fulcrum takes signet for testnet: addresses are encoded as testnet's.
+- Where bitcoind has no fee estimate, Fulcrum answers `-1`, and
+  ldk-node then falls back to 1 sat/vB.
+- Fulcrum ignores configuration keys it does not know, so a misspelt key
+  changes nothing; `tests/fulcrum-lan.nix` checks the behaviour each key
+  is there for.
+
+## Evidence
+
+Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
+- Protocol range 1.4 to 1.6: src/ServerMisc.h:30. nixpkgs 3457b69a's
+  1.12.0.1 tops out at 1.5.3: its src/ServerMisc.cpp:6-7.
+- ldk-node checks the negotiated protocol against 1.6 and fails with
+  `ChainSourceNotSupported` when zero-fee-commitment support is
+  required: lightningdevkit/ldk-node fb63dfe src/chain/electrum.rs:49,
+  350-399, src/lib.rs:343-364,421-429.
+- ldk-node falls back to 1 sat/vB when an estimate is missing or lower:
+  ldk-node fb63dfe src/chain/electrum.rs:819-824. Fulcrum answered
+  `blockchain.estimatefee` with `-1` over an offline mutinynet bitcoind,
+  2026-11-25.
+- Fulcrum maps Core's chain `signet` to testnet: src/BTC.cpp:176. With
+  peering on, a testnet server loads `servers_testnet.json`:
+  src/PeerMgr.cpp:97-99.
+- Unknown keys are ignored, `tcp` defaults to `0.0.0.0:50001`, admin and
+  stats default to none, peering to true: doc/fulcrum-example-config.conf:
+  11,123,213,227,454. 60001 is the usual testnet TCP port: :112-113.
+- Fulcrum waits while bitcoind reports height 0 in IBD
+  (src/Controller.cpp:1105-1111), downloads blocks while behind
+  bitcoind's height (:1187-1194), retries once caught up while bitcoind
+  is still in IBD (:1157-1175), and starts its listeners on its first
+  up-to-date (:180-200).
+- It checks txindex once, on its first up-to-date, by fetching
+  transaction 1, and only logs a failure: src/Controller.cpp:216-256.
+- It retries bitcoind every 5 s (src/BitcoinD.cpp:938-951) and reads the
+  cookie again on each reconnect (:967-973). `tests/fulcrum-lan.nix`
+  restarts bitcoind and sees a broadcast reach it again.
+- Bitcoin Core v32.1 leaves IBD once the tip is younger than
+  `-maxtipage` (src/validation.cpp:3291-3299, src/init.cpp:687-690);
+  `tests/fulcrum-lan.nix` raises it so an offline node at genesis is
+  not in IBD.
+
+## Open questions
+
+- Fulcrum's database size on mutinynet, measured on the first sync.
+- TLS, if a client off the LAN ever needs it.
