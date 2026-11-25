@@ -31,9 +31,15 @@ Rejected:
   as `-addnode`, and no DNS seeds.
 - It accepts no inbound peers (`-listen=0`) and makes outbound ones only.
 - RPC listens on loopback alone, 127.0.0.1 and ::1, Core's default, at
-  the network's RPC port (38332 for mutinynet). Clients authenticate
-  with the cookie Core writes under the data directory
-  (`signet/.cookie` for a signet), readable by the unit's user alone.
+  `rpc.port`, the network's RPC port (38332 for mutinynet).
+- Clients authenticate with the cookie at `rpc.cookieFile`,
+  `/run/bitcoind-<network>/cookie`, which bitcoind writes anew at each
+  start. Its directory is mode 0750, owned by the unit's user and by
+  `rpc.group`, `bitcoind-<network>-rpc`, so only that group's members
+  reach the cookie; the file itself is readable by all
+  (`-rpccookieperms=all`). A local client joins `rpc.group`. `rpc.port`,
+  `rpc.cookieFile` and `rpc.group` are read-only, for clients to read.
+- `txindex` (default off) keeps an index of every transaction.
 - No wallet: the package is built without one.
 - The unit is `Type=notify`: active once bitcoind has loaded its chain
   state, not when the process starts. It has no start timeout and ten
@@ -47,8 +53,9 @@ The module owns the bitcoind unit, its flags and its hardening. It does
 not own:
 - the data directory's disk: it lives where nixpkgs puts it,
   `/var/lib/bitcoind-<network>`;
-- any client: an RPC user, a cookie group or a bind beyond loopback
-  arrives with the client that needs it;
+- any client: a client joins `rpc.group` or sets `txindex` itself, and
+  an RPC user or a bind beyond loopback arrives with the client that
+  needs it;
 - the firewall: nothing listens beyond loopback, so nothing is opened.
 
 nixpkgs' `services.bitcoind.<network>` belongs to the module: a host
@@ -70,6 +77,10 @@ and that mutinynet's seed peer answers on first start.
 - The seed peer is down on first start: with DNS seeds off and an empty
   address book, the node finds no peers and stays at height 0 until the
   seed returns. Once synced it keeps the addresses peers gave it.
+- The cookie's directory is missing, or bitcoind cannot write it:
+  bitcoind fails to start, and retries as above. `/run` empties at each
+  boot; systemd-tmpfiles recreates the directory at boot and at each
+  activation.
 - The data directory is lost: the node syncs the chain again from its
   peers. No state is unique to it, since it holds no wallet.
 
@@ -80,13 +91,16 @@ and that mutinynet's seed peer answers on first start.
 - The node validates mutinynet's blocks without Inquisition's soft forks.
   It accepts every block an Inquisition node accepts but enforces fewer
   rules, and it does not relay transactions using their opcodes.
+- Every member of `rpc.group` can call every RPC, `stop` included: the
+  module sets no `-rpcwhitelist`. A client that should not have that
+  much needs an RPC user with a whitelist instead.
 - `-signetblocktime` takes any positive value, but one above the
   two-week retarget timespan makes the retarget interval zero, and Core
   then takes a height modulo zero. The module fixes the value at 30.
 
 ## Evidence
 
-Read 2026-11-24.
+Read 2026-11-24, the cookie and txindex lines 2026-11-25.
 - Mutinynet's parameters, `signetchallenge=512102f7…51ae`,
   `addnode=45.79.52.207:38333`, `dnsseed=0`, `signetblocktime=30`, agree
   across chrisguida/nix-bitcoin cee2ce8 modules/bitcoind.nix:291-296,
@@ -130,6 +144,16 @@ Read 2026-11-24.
 - `systemd-notify` waits until the service manager has processed its
   message, unless `--no-block`, so a child's notification is not lost
   under `NotifyAccess=all`: systemd-notify(1), systemd 260.
+- bitcoind writes the cookie to a temporary file under its umask
+  (0077), renames it over `-rpccookiefile`, then sets the permissions
+  `-rpccookieperms` names, and a failure at any step stops the RPC
+  server from starting: v32.1 src/rpc/request.cpp:105-146,
+  src/httprpc.cpp:255-268. Options: src/init.cpp:739-740.
+- With no `-rpcwhitelist`, RPC users are unrestricted:
+  `-rpcwhitelistdefault`, v32.1 src/init.cpp:748.
+- `-txindex` can be turned on for an existing data directory; the index
+  builds in the background: bitcoin/bitcoin
+  doc/release-notes/release-notes-0.17.0.md:347-351 (in the v32.1 tarball).
 - nixpkgs' instance defaults `/var/lib/bitcoind-<name>` and user
   `bitcoind-<name>`, passes `-rpcport` and `extraCmdlineOptions` on the
   command line, and restarts on failure: nixos/modules/services/
