@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "fulcrum": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1792361439,
+        "narHash": "sha256-YfID94tmNTg+BqEEAmB3if+gNCNrU3NamTOMVfjXAMY=",
+        "owner": "cculianu",
+        "repo": "Fulcrum",
+        "rev": "02e22da92355893d8696305f0741acb7a8bc61f4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "cculianu",
+        "repo": "Fulcrum",
+        "rev": "02e22da92355893d8696305f0741acb7a8bc61f4",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1795031880,
@@ -18,6 +35,7 @@
     },
     "root": {
       "inputs": {
+        "fulcrum": "fulcrum",
         "nixpkgs": "nixpkgs",
         "vss-server": "vss-server"
       }

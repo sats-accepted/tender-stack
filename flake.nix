@@ -3,6 +3,10 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    fulcrum = {
+      url = "github:cculianu/Fulcrum/02e22da92355893d8696305f0741acb7a8bc61f4";
+      flake = false;
+    };
     vss-server = {
       url = "github:lightningdevkit/vss-server/406370659b56dda44cf7c69faf6a0fb7582a731b";
       flake = false;
@@ -13,6 +17,7 @@
     {
       self,
       nixpkgs,
+      fulcrum,
       vss-server,
       ...
     }:
@@ -46,6 +51,16 @@
           bitcoind = pkgs.testers.runNixOSTest (
             import ./tests/bitcoind.nix { module = self.nixosModules.bitcoind; }
           );
+
+          # Builds Fulcrum and checks the protocol range the override exists for.
+          fulcrum =
+            pkgs.runCommand "fulcrum-protocol" { nativeBuildInputs = [ self.packages.${system}.fulcrum ]; }
+              ''
+                Fulcrum --version > version
+                grep -qx 'Fulcrum 2.1.4 (Release)' version
+                grep -qx 'Protocol: version min: 1.4, version max: 1.6' version
+                touch $out
+              '';
 
           vss-server = pkgs.testers.runNixOSTest (
             import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
@@ -96,6 +111,7 @@
         in
         {
           bitcoind-mutinynet = pkgs.callPackage ./nix/bitcoind/package.nix { };
+          fulcrum = pkgs.callPackage ./nix/fulcrum/package.nix { src = fulcrum; };
           vss-server = pkgs.callPackage ./nix/vss-server/package.nix { src = vss-server; };
         }
       );
