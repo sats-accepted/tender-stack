@@ -85,6 +85,10 @@ it, as spec 01 does.
 - Fulcrum ignores configuration keys it does not know, so a misspelt key
   changes nothing; `tests/fulcrum-lan.nix` checks the behaviour each key
   is there for.
+- Fulcrum's database cache is 512 MiB whatever the host's RAM.
+  `ProcSubset=pid` hides `/proc/meminfo`, the one file Fulcrum reads to
+  size its default `db_mem` (a quarter of RAM, capped at 2 GiB, at
+  least 512 MiB), so it takes the floor.
 
 ## Evidence
 
@@ -124,8 +128,16 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   in `ReadOnlyPaths`, and `PrivateIPC=` covers System V IPC and message
   queues: spec 01's Evidence, 2026-11-25. `tests/fulcrum-lan.nix` tries to
   write both inside the unit and sees "Read-only file system".
+- Without `db_mem`, Fulcrum sets its cache to the smaller of 2 GiB and a
+  quarter of total RAM, and no less than 512 MiB: src/App.cpp:1328-1333.
+  Total RAM comes from `/proc/meminfo`, and when the file cannot be
+  opened it is taken as 2 GiB: src/Util.cpp:448-470. On an 8 GiB VM
+  Fulcrum logged "DB memory: 512.00 MiB" under this module and
+  "DB memory: 1986.19 MiB" with `ProcSubset=all`, 2026-11-25.
 
 ## Open questions
 
 - Fulcrum's database size on mutinynet, measured on the first sync.
+- Whether mainnet's Fulcrum needs a larger cache, through `db_mem` or
+  `ProcSubset=all`, measured by its initial sync time.
 - TLS, if a client off the LAN ever needs it.
