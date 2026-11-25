@@ -30,6 +30,8 @@
   SystemCallFilter = [
     "@system-service"
     "~@privileged"
+    # bitcoinix's denials (pkgs/lib.nix) that nothing above already covers.
+    "~@keyring kcmp mbind move_pages name_to_handle_at process_vm_readv process_vm_writev userfaultfd"
   ];
   UMask = "0077";
 }
