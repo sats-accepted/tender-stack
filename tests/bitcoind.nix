@@ -1,4 +1,4 @@
-# Spec 02: bitcoind, a mainnet and a mutinynet instance on one host, started offline at their genesis blocks,
+# Spec 02: bitcoind, a mainnet, a mutinynet and a regtest instance on one host, started offline at their genesis blocks,
 # mainnet's block files on a disk of their own, its REST on and an RPC user.
 { module }:
 let
@@ -12,6 +12,11 @@ let
       flag = "";
       chain = "main";
       genesis = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f";
+    };
+    regtest = {
+      flag = "-regtest";
+      chain = "regtest";
+      genesis = "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206";
     };
     # The signet genesis block every signet shares.
     mutinynet = {
@@ -138,6 +143,10 @@ in
       info = json.loads(machine.succeed(f"{instances['mutinynet']['cli']} getblockchaininfo"))
       assert info["signet_challenge"] == "512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae", info
       machine.succeed("journalctl -u bitcoind-mutinynet | grep -F 'Command-line arg: signetblocktime=\"30\"'")
+
+      # Mining needs no wallet: a coinbase to an anyone-can-spend script.
+      machine.succeed(f"{instances['regtest']['cli']} generatetodescriptor 1 'raw(51)'")
+      assert machine.succeed(f"{instances['regtest']['cli']} getblockcount").strip() == "1"
 
       # The cookie keeps every call, stop included.
       machine.succeed(f"{instances['mainnet']['cli']} stop")

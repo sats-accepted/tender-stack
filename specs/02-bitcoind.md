@@ -8,7 +8,7 @@ LDK Server node that reads bitcoind's REST and RPC directly.
 `nixosModules.bitcoind` runs one bitcoind per network under
 `services.lsp.bitcoind.<network>`, on nixpkgs' `services.bitcoind`, whose
 instance name sets the unit, user and data directory. It runs mainnet
-and mutinynet.
+and mutinynet, and regtest for a client's own VM tests.
 
 Rejected:
 - Stock Bitcoin Core for mutinynet: mutinynet's 30 s blocks change the
@@ -35,10 +35,13 @@ Rejected:
   from `packages.bitcoind-mutinynet`, Core with `-signetblocktime`, on
   mutinynet's signet: its challenge, a 30 s block time, its seed peer
   as `-addnode`, and no DNS seeds.
+- `services.lsp.bitcoind.regtest.enable` runs `bitcoind-regtest` from
+  `packages.bitcoind` with `-regtest`: a private chain with no peers,
+  starting at its genesis block, that the client mines through RPC.
 - It accepts no inbound peers (`-listen=0`) and makes outbound ones only.
 - RPC listens on loopback, 127.0.0.1 and ::1, Core's default, at
   `rpc.port`, the network's RPC port: 8332 for mainnet, 38332 for
-  mutinynet.
+  mutinynet, 18443 for regtest.
 - `rpc.bind` (default none) adds IPv4 addresses RPC and REST listen on,
   and `rpc.allowFrom` the addresses or subnets they accept besides
   loopback; evaluation requires both or neither. Loopback stays bound.
@@ -179,6 +182,14 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   data directory subdirectory empty (src/chainparamsbase.cpp:44), read
   2026-11-26. `tests/bitcoind.nix` reads that hash from
   `getblockchaininfo`.
+- Regtest's genesis block is
+  0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206
+  (v32.1 src/kernel/chainparams.cpp:633), its RPC port 18443 and its
+  data directory subdirectory `regtest` (src/chainparamsbase.cpp:52).
+  `generatetodescriptor` takes a descriptor without a checksum, so a
+  node without a wallet mines to `raw(51)`: src/rpc/mining.cpp:215-218.
+  Read 2026-11-27. `tests/bitcoind.nix` reads that hash, mines a block
+  and sees height 1.
 - systemd's default start limit is five starts in ten seconds
   (`DefaultStartLimitBurst=5`, `DefaultStartLimitIntervalSec=10s`):
   systemd-system.conf(5), systemd 260.

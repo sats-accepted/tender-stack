@@ -37,6 +37,13 @@ let
       args = [ ];
     };
 
+    # A private chain at height 0, which a client's own tests mine.
+    regtest = {
+      package = packages.${pkgs.stdenv.hostPlatform.system}.bitcoind;
+      rpcPort = 18443;
+      args = [ "-regtest" ];
+    };
+
     mutinynet = {
       package = packages.${pkgs.stdenv.hostPlatform.system}.bitcoind-mutinynet;
       rpcPort = 38332;
