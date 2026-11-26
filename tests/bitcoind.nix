@@ -1,5 +1,5 @@
 # Spec 02: bitcoind, a mainnet and a mutinynet instance on one host, started offline at their genesis blocks,
-# mainnet's block files on a disk of their own.
+# mainnet's block files on a disk of their own and its REST on.
 { module }:
 let
   blocksDir = "/mnt/hdd/bitcoind";
@@ -22,26 +22,30 @@ in
 {
   name = "bitcoind";
 
-  nodes.machine = {
-    imports = [ module ];
-    services.lsp.bitcoind = builtins.mapAttrs (_: _: { enable = true; }) networks // {
-      mainnet = {
-        enable = true;
-        inherit blocksDir;
+  nodes.machine =
+    { pkgs, ... }:
+    {
+      imports = [ module ];
+      services.lsp.bitcoind = builtins.mapAttrs (_: _: { enable = true; }) networks // {
+        mainnet = {
+          enable = true;
+          inherit blocksDir;
+          rest.enable = true;
+        };
       };
-    };
-    virtualisation = {
-      memorySize = 2048;
-      emptyDiskImages = [ 512 ];
-      fileSystems."/mnt/hdd" = {
-        device = "/dev/vdb";
-        fsType = "ext4";
-        autoFormat = true;
+      virtualisation = {
+        memorySize = 2048;
+        emptyDiskImages = [ 512 ];
+        fileSystems."/mnt/hdd" = {
+          device = "/dev/vdb";
+          fsType = "ext4";
+          autoFormat = true;
+        };
       };
+      # The host's part: the directory exists and belongs to the unit's user.
+      systemd.tmpfiles.rules = [ "d ${blocksDir} 0750 bitcoind-mainnet bitcoind-mainnet - -" ];
+      environment.systemPackages = [ pkgs.curl ];
     };
-    # The host's part: the directory exists and belongs to the unit's user.
-    systemd.tmpfiles.rules = [ "d ${blocksDir} 0750 bitcoind-mainnet bitcoind-mainnet - -" ];
-  };
 
   testScript =
     { nodes, ... }:
@@ -110,6 +114,13 @@ in
       machine.fail("systemctl start bitcoind-mainnet")
       machine.succeed("journalctl -u bitcoind-mainnet -o cat | grep -F 'Failed to set up mount namespacing: ${blocksDir}: No such file or directory'")
       machine.succeed("mv ${blocksDir}.aside ${blocksDir} && systemctl start bitcoind-mainnet")
+
+      # REST answers without credentials where it is on, and is absent where it is not.
+      rest = "runuser -u nobody -- curl -s http://127.0.0.1:{port}/rest/chaininfo.json"
+      info = json.loads(machine.succeed(rest.format(port=instances["mainnet"]["port"]) + " -f"))
+      assert info["chain"] == "main", info
+      status = machine.succeed(rest.format(port=instances["mutinynet"]["port"]) + " -o /dev/null -w '%{http_code}'")
+      assert status == "404", status
 
       info = json.loads(machine.succeed(f"{instances['mutinynet']['cli']} getblockchaininfo"))
       assert info["signet_challenge"] == "512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae", info

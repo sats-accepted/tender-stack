@@ -47,6 +47,8 @@ Rejected:
   (`-rpccookieperms=all`). A local client joins `rpc.group`. `rpc.port`,
   `rpc.cookieFile` and `rpc.group` are read-only, for clients to read.
 - `txindex` (default off) keeps an index of every transaction.
+- `rest.enable` (default off) serves Core's REST interface, read-only
+  chain and mempool data under `/rest/`, on the RPC port and its binds.
 - `blocksDir` (default unset) moves the block and undo files to
   `<blocksDir>/<chain subdirectory>/blocks`, which is `<blocksDir>/blocks`
   on mainnet; the chain state, block index and indexes stay in the data
@@ -68,9 +70,9 @@ not own:
 - the disks: the data directory lives where nixpkgs puts it,
   `/var/lib/bitcoind-<network>`, and the host creates, owns and mounts
   `blocksDir`;
-- any client: a client joins `rpc.group` or sets `txindex` itself, and
-  an RPC user or a bind beyond loopback arrives with the client that
-  needs it;
+- any client: a client joins `rpc.group` or sets `txindex` or
+  `rest.enable` itself, and an RPC user or a bind beyond loopback
+  arrives with the client that needs it;
 - the firewall: nothing listens beyond loopback, so nothing is opened.
 
 nixpkgs' `services.bitcoind.<network>` belongs to the module: a host
@@ -111,6 +113,9 @@ and that mutinynet's seed peer answers on first start.
 - Every member of `rpc.group` can call every RPC, `stop` included: the
   module sets no `-rpcwhitelist`. A client that should not have that
   much needs an RPC user with a whitelist instead.
+- REST takes no credentials, so with `rest.enable` every local user, in
+  `rpc.group` or not, reads it. Only the RPC binds and allowed addresses
+  limit who reaches it.
 - `-signetblocktime` takes any positive value, but one above the
   two-week retarget timespan makes the retarget interval zero, and Core
   then takes a height modulo zero. The module fixes the value at 30.
@@ -180,6 +185,14 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   block index stays at `<data directory>/blocks/index`:
   src/init.cpp:1212. Read 2026-11-26. `tests/bitcoind.nix` checks both
   locations and the missing-directory failure on a second disk.
+- `-rest` is off by default and registers its handlers under `/rest/` on
+  the RPC's HTTP server, so it shares the RPC port, binds and
+  `-rpcallowip` check, which runs before any handler: v32.1
+  src/init.cpp:172,734,788, src/rest.cpp:1194-1220,
+  src/httpserver.cpp:848. Its document is titled "Unauthenticated REST
+  Interface": doc/REST-interface.md:1-7. Read 2026-11-27. With no
+  handler, a path under `/rest/` gets 404: src/httpserver.cpp:197-199.
+  `tests/bitcoind.nix` reads `/rest/chaininfo.json` as `nobody`.
 - `-txindex` can be turned on for an existing data directory; the index
   builds in the background: bitcoin/bitcoin
   doc/release-notes/release-notes-0.17.0.md:347-351 (in the v32.1 tarball).

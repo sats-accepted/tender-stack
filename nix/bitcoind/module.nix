@@ -71,6 +71,8 @@ in
       description = "Index every transaction, for clients that fetch confirmed transactions by txid, as an Electrum server does.";
     };
 
+    rest.enable = mkEnableOption "Core's REST interface on the RPC port; it takes no credentials, so whoever reaches the port reads it";
+
     rpc = {
       port = mkOption {
         type = types.port;
@@ -111,7 +113,8 @@ in
           "-startupnotify='${notify} --ready'"
           "-shutdownnotify='${notify} --stopping'"
         ]
-        ++ map (dir: "-blocksdir=${dir}") (blocksDirs name);
+        ++ map (dir: "-blocksdir=${dir}") (blocksDirs name)
+        ++ optional cfg.${name}.rest.enable "-rest";
     }) enabled;
 
     systemd.tmpfiles.rules = mapAttrsToList (
