@@ -13,10 +13,11 @@ let
     mkEnableOption
     mkIf
     mkOption
+    mkRenamedOptionModule
     types
     ;
 
-  cfg = config.services.vss-server;
+  cfg = config.services.lsp.vss-server;
   onLoopback = lib.hasPrefix "127." cfg.bindAddress;
   package = packages.${pkgs.stdenv.hostPlatform.system}.vss-server;
   postgresql = pkgs.postgresql_18;
@@ -53,7 +54,10 @@ let
   '';
 in
 {
-  options.services.vss-server = {
+  # The name hosts used before services.lsp; setting it warns.
+  imports = [ (mkRenamedOptionModule [ "services" "vss-server" ] [ "services" "lsp" "vss-server" ]) ];
+
+  options.services.lsp.vss-server = {
     enable = mkEnableOption "vss-server, LDK's Versioned Storage Service, with signature auth and its own PostgreSQL";
 
     bindAddress = mkOption {
@@ -156,11 +160,11 @@ in
     assertions = [
       {
         assertion = cfg.firewall.interfaces == [ ] || !onLoopback;
-        message = "services.vss-server.firewall.interfaces opens a port vss-server does not listen on: set services.vss-server.bindAddress to an address those interfaces reach, such as 0.0.0.0.";
+        message = "services.lsp.vss-server.firewall.interfaces opens a port vss-server does not listen on: set services.lsp.vss-server.bindAddress to an address those interfaces reach, such as 0.0.0.0.";
       }
       {
         assertion = onLoopback || config.networking.firewall.enable;
-        message = "services.vss-server.bindAddress is beyond loopback while networking.firewall.enable is off, so nothing the module can see filters vss-server's port: enable the firewall or bind to 127.0.0.1.";
+        message = "services.lsp.vss-server.bindAddress is beyond loopback while networking.firewall.enable is off, so nothing the module can see filters vss-server's port: enable the firewall or bind to 127.0.0.1.";
       }
     ];
 

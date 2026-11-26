@@ -20,7 +20,7 @@ in
         1
         2
       ];
-      services.vss-server = {
+      services.lsp.vss-server = {
         enable = true;
         bindAddress = "0.0.0.0";
         firewall.interfaces = [ "eth1" ];

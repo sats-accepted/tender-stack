@@ -7,7 +7,7 @@
     { config, pkgs, ... }:
     {
       imports = [ module ];
-      services.vss-server.enable = true;
+      services.lsp.vss-server.enable = true;
       environment.systemPackages = [ pkgs.curl ] ++ config.systemd.services.vss-postgresql.path;
     };
 
