@@ -7,8 +7,8 @@ Electrum server first, for a wallet that speaks Electrum, and later an
 LDK Server node that reads bitcoind's REST and RPC directly.
 `nixosModules.bitcoind` runs one bitcoind per network under
 `services.lsp.bitcoind.<network>`, on nixpkgs' `services.bitcoind`, whose
-instance name sets the unit, user and data directory. Mutinynet is the
-one network so far.
+instance name sets the unit, user and data directory. It runs mainnet
+and mutinynet.
 
 Rejected:
 - Stock Bitcoin Core for mutinynet: mutinynet's 30 s blocks change the
@@ -22,16 +22,23 @@ Rejected:
 - A unit of the module's own: any host already running nixpkgs'
   `services.bitcoind` keeps its data directory when it moves to this
   module, since both use nixpkgs' instance layout.
+- nixpkgs' cached Core with `-disablewallet` for mainnet: it would spare
+  a local build of Core at each nixpkgs bump, but ship the wallet code
+  and leave its absence to a flag.
 
 ## Behaviour
 
+- `services.lsp.bitcoind.mainnet.enable` runs `bitcoind-mainnet` from
+  `packages.bitcoind`, stock Core, with Core's mainnet defaults: DNS
+  seeds, and its data at the top of the data directory.
 - `services.lsp.bitcoind.mutinynet.enable` runs `bitcoind-mutinynet`
   from `packages.bitcoind-mutinynet`, Core with `-signetblocktime`, on
   mutinynet's signet: its challenge, a 30 s block time, its seed peer
   as `-addnode`, and no DNS seeds.
 - It accepts no inbound peers (`-listen=0`) and makes outbound ones only.
 - RPC listens on loopback alone, 127.0.0.1 and ::1, Core's default, at
-  `rpc.port`, the network's RPC port (38332 for mutinynet).
+  `rpc.port`, the network's RPC port: 8332 for mainnet, 38332 for
+  mutinynet.
 - Clients authenticate with the cookie at `rpc.cookieFile`,
   `/run/bitcoind-<network>/cookie`, which bitcoind writes anew at each
   start. Its directory is mode 0750, owned by the unit's user and by
@@ -40,7 +47,7 @@ Rejected:
   (`-rpccookieperms=all`). A local client joins `rpc.group`. `rpc.port`,
   `rpc.cookieFile` and `rpc.group` are read-only, for clients to read.
 - `txindex` (default off) keeps an index of every transaction.
-- No wallet: the package is built without one.
+- No wallet: both packages are built without one.
 - The unit is `Type=notify`: active once bitcoind has loaded its chain
   state, not when the process starts. It has no start timeout and ten
   minutes to stop.
@@ -89,8 +96,7 @@ and that mutinynet's seed peer answers on first start.
 
 ## Constraints
 
-- Mutinynet only. A network joins as an entry with its package, flags
-  and RPC port; mainnet would run stock Core.
+- A network joins as an entry with its package, flags and RPC port.
 - The node validates mutinynet's blocks without Inquisition's soft forks.
   It accepts every block an Inquisition node accepts but enforces fewer
   rules, and it does not relay transactions using their opcodes.
@@ -133,6 +139,12 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   that hash and mutinynet's challenge from `getblockchaininfo`.
 - RPC binds "127.0.0.1 and ::1 i.e., localhost" by default: v32.1
   src/init.cpp:737.
+- Mainnet's genesis block is
+  000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f
+  (v32.1 src/kernel/chainparams.cpp:160), its RPC port 8332 and its
+  data directory subdirectory empty (src/chainparamsbase.cpp:44), read
+  2026-11-26. `tests/bitcoind.nix` reads that hash from
+  `getblockchaininfo`.
 - systemd's default start limit is five starts in ten seconds
   (`DefaultStartLimitBurst=5`, `DefaultStartLimitIntervalSec=10s`):
   systemd-system.conf(5), systemd 260.

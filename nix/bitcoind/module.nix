@@ -25,6 +25,12 @@ let
   notify = getExe' config.systemd.package "systemd-notify";
 
   networks = {
+    mainnet = {
+      package = packages.${pkgs.stdenv.hostPlatform.system}.bitcoind;
+      rpcPort = 8332;
+      args = [ ];
+    };
+
     mutinynet = {
       package = packages.${pkgs.stdenv.hostPlatform.system}.bitcoind-mutinynet;
       rpcPort = 38332;

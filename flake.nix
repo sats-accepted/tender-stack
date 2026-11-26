@@ -131,6 +131,8 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
+          # Spec 02: stock Core, for mainnet.
+          bitcoind = pkgs.bitcoind.override { withWallet = false; };
           bitcoind-mutinynet = pkgs.callPackage ./nix/bitcoind/package.nix { };
           fulcrum = pkgs.callPackage ./nix/fulcrum/package.nix { src = fulcrum; };
           vss-server = pkgs.callPackage ./nix/vss-server/package.nix { src = vss-server; };
