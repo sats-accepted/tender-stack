@@ -36,9 +36,14 @@ Rejected:
   mutinynet's signet: its challenge, a 30 s block time, its seed peer
   as `-addnode`, and no DNS seeds.
 - It accepts no inbound peers (`-listen=0`) and makes outbound ones only.
-- RPC listens on loopback alone, 127.0.0.1 and ::1, Core's default, at
+- RPC listens on loopback, 127.0.0.1 and ::1, Core's default, at
   `rpc.port`, the network's RPC port: 8332 for mainnet, 38332 for
   mutinynet.
+- `rpc.bind` (default none) adds IPv4 addresses RPC and REST listen on,
+  and `rpc.allowFrom` the addresses or subnets they accept besides
+  loopback; evaluation requires both or neither. Loopback stays bound.
+  The start waits up to 60 s for each bound address to be assigned on
+  the host, then fails.
 - Clients authenticate with the cookie at `rpc.cookieFile`,
   `/run/bitcoind-<network>/cookie`, which bitcoind writes anew at each
   start. Its directory is mode 0750, owned by the unit's user and by
@@ -78,7 +83,9 @@ not own:
 - any client: a client joins `rpc.group` or sets `txindex` or
   `rest.enable` itself, and an RPC user or a bind beyond loopback
   arrives with the client that needs it;
-- the firewall: nothing listens beyond loopback, so nothing is opened.
+- the firewall: the module opens no port. A host that sets `rpc.bind`
+  admits its clients in its own firewall, and Core refuses any source
+  outside `rpc.allowFrom`.
 
 nixpkgs' `services.bitcoind.<network>` belongs to the module: a host
 that sets it directly, rather than through `services.lsp.bitcoind`, is
@@ -106,6 +113,11 @@ and that mutinynet's seed peer answers on first start.
 - `blocksDir` is missing: systemd cannot set up the unit's mount
   namespace and fails the start (status 226/NAMESPACE) before bitcoind
   runs, so no block files land anywhere else; it retries as above.
+- An `rpc.bind` address is not assigned, because the interface that
+  holds it is not up yet: the start fails after 60 s and retries as
+  above, each attempt waiting 60 s again. Clients ordered after the
+  unit wait with it. Without the wait, Core would start bound to
+  loopback alone and the clients beyond it would find nothing.
 - The data directory is lost: the node syncs the chain again from its
   peers. No state is unique to it, since it holds no wallet.
 
@@ -216,6 +228,19 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   Interface": doc/REST-interface.md:1-7. Read 2026-11-27. With no
   handler, a path under `/rest/` gets 404: src/httpserver.cpp:197-199.
   `tests/bitcoind.nix` reads `/rest/chaininfo.json` as `nobody`.
+- Core always admits 127.0.0.0/8 and ::1 and adds each `-rpcallowip`:
+  v32.1 src/httpserver.cpp:96-108. It ignores `-rpcbind` unless
+  `-rpcallowip` is set too, and then binds only the `-rpcbind`
+  addresses: src/httpserver.cpp:213-237, src/init.cpp:735,737. It
+  starts if any one bind succeeds: src/httpserver.cpp:1363-1386. Read
+  2026-11-27. `tests/bitcoind-lan.nix` reaches RPC and REST at the
+  bound address from an allowed host, is refused from another, and
+  fails the start while the address is gone.
+- A command prefixed with `+` runs with full privileges, outside the
+  unit's sandboxing: systemd.service(5), systemd 260. Under the unit's
+  `RestrictAddressFamilies`, `ip addr` fails with "Cannot open netlink
+  socket: Address family not supported by protocol", and with `+` it
+  lists the addresses: a throwaway VM test, 2026-11-27.
 - `-txindex` can be turned on for an existing data directory; the index
   builds in the background: bitcoin/bitcoin
   doc/release-notes/release-notes-0.17.0.md:347-351 (in the v32.1 tarball).

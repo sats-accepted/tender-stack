@@ -67,6 +67,10 @@
             module = self.nixosModules.bitcoind;
           };
 
+          bitcoind-lan = pkgs.testers.runNixOSTest (
+            import ./tests/bitcoind-lan.nix { module = self.nixosModules.bitcoind; }
+          );
+
           fulcrum-assertions = import ./tests/fulcrum-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.fulcrum;

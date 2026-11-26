@@ -3,9 +3,9 @@
 let
   inherit (pkgs) lib;
 
-  # The option named first by each services.lsp.bitcoind assertion that fails, for these RPC users.
+  # The option named first by each services.lsp.bitcoind assertion that fails, for these mainnet RPC settings.
   failing =
-    users:
+    rpc:
     let
       inherit
         (pkgs.nixos [
@@ -13,10 +13,7 @@ let
           {
             services.lsp.bitcoind.mainnet = {
               enable = true;
-              rpc.users = lib.genAttrs users (_: {
-                passwordHMAC = "00$" + lib.strings.replicate 64 "0";
-                calls = [ "getblockcount" ];
-              });
+              inherit rpc;
             };
             system.stateVersion = lib.trivial.release;
           }
@@ -28,20 +25,43 @@ let
       lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.bitcoind." a.message) config.assertions
     );
 
+  users =
+    names:
+    lib.genAttrs names (_: {
+      passwordHMAC = "00$" + lib.strings.replicate 64 "0";
+      calls = [ "getblockcount" ];
+    });
+
   wrong = lib.runTests {
     testPlainName = {
-      expr = failing [ "ldk_server-1" ];
+      expr = failing { users = users [ "ldk_server-1" ]; };
       expected = [ ];
     };
     # rpcauth splits on every colon, so Core would refuse to start.
     testColon = {
-      expr = failing [ "a:b" ];
+      expr = failing { users = users [ "a:b" ]; };
       expected = [ "services.lsp.bitcoind.mainnet.rpc.users" ];
     };
     # A whitelist for it would bind every member of rpc.group.
     testCookieUser = {
-      expr = failing [ "__cookie__" ];
+      expr = failing { users = users [ "__cookie__" ]; };
       expected = [ "services.lsp.bitcoind.mainnet.rpc.users" ];
+    };
+    testBindWithAllowFrom = {
+      expr = failing {
+        bind = [ "192.0.2.1" ];
+        allowFrom = [ "192.0.2.2" ];
+      };
+      expected = [ ];
+    };
+    # Core would ignore the bind and stay on loopback.
+    testBindAlone = {
+      expr = failing { bind = [ "192.0.2.1" ]; };
+      expected = [ "services.lsp.bitcoind.mainnet.rpc.bind" ];
+    };
+    testAllowFromAlone = {
+      expr = failing { allowFrom = [ "192.0.2.2" ]; };
+      expected = [ "services.lsp.bitcoind.mainnet.rpc.bind" ];
     };
   };
 in
