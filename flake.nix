@@ -62,6 +62,11 @@
                 touch $out
               '';
 
+          bitcoind-assertions = import ./tests/bitcoind-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.bitcoind;
+          };
+
           fulcrum-assertions = import ./tests/fulcrum-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.fulcrum;

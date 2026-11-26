@@ -8,6 +8,9 @@ packages:
 }:
 let
   inherit (lib)
+    attrNames
+    concatMap
+    concatStringsSep
     filterAttrs
     getExe'
     mapAttrs
@@ -18,6 +21,7 @@ let
     mkOption
     nameValuePair
     optional
+    optionals
     types
     ;
 
@@ -48,6 +52,14 @@ let
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
   # The network's blocksDir, as a list of none or one.
   blocksDirs = name: optional (cfg.${name}.blocksDir != null) cfg.${name}.blocksDir;
+
+  # A user absent from every -rpcwhitelist, the cookie's included, keeps every call.
+  whitelists =
+    users:
+    optionals (users != { }) (
+      [ "-rpcwhitelistdefault=0" ]
+      ++ mapAttrsToList (user: u: "-rpcwhitelist=${user}:${concatStringsSep "," u.calls}") users
+    );
 in
 {
   options.services.lsp.bitcoind = mapAttrs (name: network: {
@@ -94,6 +106,26 @@ in
         readOnly = true;
         description = "Group a local RPC client joins to read `rpc.cookieFile`.";
       };
+
+      users = mkOption {
+        type = types.attrsOf (
+          types.submodule {
+            options = {
+              passwordHMAC = mkOption {
+                type = types.strMatching "[0-9a-f]+\\$[0-9a-f]{64}";
+                description = "`<salt>$<hmac>`, as Core's share/rpcauth/rpcauth.py prints it. It lands in the Nix store, so the password behind it must be long and random.";
+              };
+              calls = mkOption {
+                type = types.nonEmptyListOf (types.strMatching "[a-z.]+");
+                example = [ "getblockheader" ];
+                description = "The RPCs the user may call, and the only ones.";
+              };
+            };
+          }
+        );
+        default = { };
+        description = "RPC users with a password, each limited to its `calls`, for a client outside `rpc.group`. The cookie keeps every call.";
+      };
     };
   }) networks;
 
@@ -101,7 +133,10 @@ in
     services.bitcoind = mapAttrs (name: network: {
       enable = true;
       inherit (network) package;
-      rpc.port = network.rpcPort;
+      rpc = {
+        port = network.rpcPort;
+        users = mapAttrs (_: u: { inherit (u) passwordHMAC; }) cfg.${name}.rpc.users;
+      };
       extraCmdlineOptions =
         network.args
         ++ [
@@ -114,8 +149,17 @@ in
           "-shutdownnotify='${notify} --stopping'"
         ]
         ++ map (dir: "-blocksdir=${dir}") (blocksDirs name)
-        ++ optional cfg.${name}.rest.enable "-rest";
+        ++ optional cfg.${name}.rest.enable "-rest"
+        ++ whitelists cfg.${name}.rpc.users;
     }) enabled;
+
+    assertions = concatMap (
+      name:
+      map (user: {
+        assertion = builtins.match "[A-Za-z0-9_-]+" user != null && user != "__cookie__";
+        message = "services.lsp.bitcoind.${name}.rpc.users names ${user}: a name takes letters, digits, _ and - alone, and __cookie__ is the cookie's.";
+      }) (attrNames cfg.${name}.rpc.users)
+    ) (attrNames enabled);
 
     systemd.tmpfiles.rules = mapAttrsToList (
       name: _:

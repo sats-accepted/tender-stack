@@ -46,6 +46,11 @@ Rejected:
   reach the cookie; the file itself is readable by all
   (`-rpccookieperms=all`). A local client joins `rpc.group`. `rpc.port`,
   `rpc.cookieFile` and `rpc.group` are read-only, for clients to read.
+- `rpc.users.<name>` (default none) adds an RPC user with a password,
+  given as Core's rpcauth `passwordHMAC`, who may make its `calls` and
+  no others; any other call gets HTTP 403. The cookie's user keeps every
+  call. A name takes letters, digits, `_` and `-` alone and is not
+  `__cookie__`, which evaluation enforces.
 - `txindex` (default off) keeps an index of every transaction.
 - `rest.enable` (default off) serves Core's REST interface, read-only
   chain and mempool data under `/rest/`, on the RPC port and its binds.
@@ -110,9 +115,13 @@ and that mutinynet's seed peer answers on first start.
 - The node validates mutinynet's blocks without Inquisition's soft forks.
   It accepts every block an Inquisition node accepts but enforces fewer
   rules, and it does not relay transactions using their opcodes.
-- Every member of `rpc.group` can call every RPC, `stop` included: the
-  module sets no `-rpcwhitelist`. A client that should not have that
-  much needs an RPC user with a whitelist instead.
+- Every member of `rpc.group` can call every RPC, `stop` included: no
+  whitelist covers the cookie's user. A client that should have less
+  gets an entry in `rpc.users` instead.
+- A user's `passwordHMAC` lands in the world-readable Nix store, in the
+  bitcoin.conf nixpkgs writes. The salted HMAC guards the password only
+  as well as the password resists guessing, so it must be long and
+  random.
 - REST takes no credentials, so with `rest.enable` every local user, in
   `rpc.group` or not, reads it. Only the RPC binds and allowed addresses
   limit who reaches it.
@@ -178,7 +187,21 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   server from starting: v32.1 src/rpc/request.cpp:105-146,
   src/httprpc.cpp:255-268. Options: src/init.cpp:739-740.
 - With no `-rpcwhitelist`, RPC users are unrestricted:
-  `-rpcwhitelistdefault`, v32.1 src/init.cpp:748.
+  `-rpcwhitelistdefault`, v32.1 src/init.cpp:748. Once any
+  `-rpcwhitelist` is set, `-rpcwhitelistdefault` defaults to 1 and a user
+  without a whitelist may call nothing; at 0 that user keeps every call:
+  src/httprpc.cpp:107-120,314. A whitelist lists calls separated by
+  commas or spaces after the first colon (src/httprpc.cpp:315-322), and
+  an `-rpcauth` whose name holds a colon fails the start
+  (src/httprpc.cpp:300-310). The cookie's user is `__cookie__`:
+  src/rpc/request.cpp:86. bitcoin-cli reports a refused call as "server
+  returned HTTP error 403": src/bitcoin-cli.cpp:1259. Read 2026-11-27.
+  `tests/bitcoind.nix` makes the user's call, has its `stop` refused,
+  then stops the node with the cookie.
+- nixpkgs writes each `rpc.users` entry as an `rpcauth=` line of a
+  bitcoin.conf in the store, passed with `-conf`:
+  nixos/modules/services/networking/bitcoind.nix:24-35,217-226,239,
+  nixpkgs 3457b69a.
 - `-blocksdir` holds the `blocks` directory of `.dat` files under the
   network's subdirectory, and Core refuses to start when it is missing:
   v32.1 src/common/args.cpp:298-321, src/init.cpp:506,998-1000. The

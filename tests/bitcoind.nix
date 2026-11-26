@@ -1,8 +1,10 @@
 # Spec 02: bitcoind, a mainnet and a mutinynet instance on one host, started offline at their genesis blocks,
-# mainnet's block files on a disk of their own and its REST on.
+# mainnet's block files on a disk of their own, its REST on and an RPC user.
 { module }:
 let
   blocksDir = "/mnt/hdd/bitcoind";
+  # Test-only: share/rpcauth/rpcauth.py probe test-only-password
+  password = "test-only-password";
 
   # What each network's getblockchaininfo reports at genesis.
   networks = {
@@ -31,6 +33,10 @@ in
           enable = true;
           inherit blocksDir;
           rest.enable = true;
+          rpc.users.probe = {
+            passwordHMAC = "266fe04e9f20108a8feb5865ffc98f12$3ed5180ede73841c49950caf2af0bc19e890c76efcbba8ae00f93c76e699e2b5";
+            calls = [ "getblockcount" ];
+          };
         };
       };
       virtualisation = {
@@ -64,6 +70,7 @@ in
           cli = "runuser -u ${bitcoind.user} -- ${bitcoind.package}/bin/bitcoin-cli ${network.flag} -datadir=${bitcoind.dataDir} -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile}";
         }
       ) networks;
+      inherit (nodes.machine.services.bitcoind) mainnet;
     in
     ''
       import json
@@ -122,8 +129,18 @@ in
       status = machine.succeed(rest.format(port=instances["mutinynet"]["port"]) + " -o /dev/null -w '%{http_code}'")
       assert status == "404", status
 
+      # The user calls its calls alone, from outside rpc.group.
+      probe = "runuser -u nobody -- ${mainnet.package}/bin/bitcoin-cli -rpcport=${toString mainnet.rpc.port} -rpcuser=probe -rpcpassword=${password}"
+      assert machine.succeed(f"{probe} getblockcount").strip() == "0"
+      status, out = machine.execute(f"{probe} stop 2>&1")
+      assert status != 0 and "server returned HTTP error 403" in out, out
+
       info = json.loads(machine.succeed(f"{instances['mutinynet']['cli']} getblockchaininfo"))
       assert info["signet_challenge"] == "512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae", info
       machine.succeed("journalctl -u bitcoind-mutinynet | grep -F 'Command-line arg: signetblocktime=\"30\"'")
+
+      # The cookie keeps every call, stop included.
+      machine.succeed(f"{instances['mainnet']['cli']} stop")
+      machine.wait_until_fails("systemctl is-active bitcoind-mainnet")
     '';
 }
