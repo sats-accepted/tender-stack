@@ -17,6 +17,7 @@ let
     mkForce
     mkOption
     nameValuePair
+    optional
     types
     ;
 
@@ -45,10 +46,24 @@ let
   };
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
+  # The network's blocksDir, as a list of none or one.
+  blocksDirs = name: optional (cfg.${name}.blocksDir != null) cfg.${name}.blocksDir;
 in
 {
   options.services.lsp.bitcoind = mapAttrs (name: network: {
     enable = mkEnableOption "bitcoind following ${name}, outbound peers only, RPC on loopback (Core's default)";
+
+    blocksDir = mkOption {
+      type = types.nullOr (
+        types.pathWith {
+          inStore = false;
+          absolute = true;
+        }
+      );
+      default = null;
+      example = "/mnt/hdd/bitcoind";
+      description = "Directory for the block and undo files, apart from the chain state and block index in the data directory: on a hard drive, say. It must exist and belong to the unit's user: nothing here creates it.";
+    };
 
     txindex = mkOption {
       type = types.bool;
@@ -85,15 +100,18 @@ in
       enable = true;
       inherit (network) package;
       rpc.port = network.rpcPort;
-      extraCmdlineOptions = network.args ++ [
-        "-listen=0"
-        "-txindex=${if cfg.${name}.txindex then "1" else "0"}"
-        "-rpccookiefile=${cfg.${name}.rpc.cookieFile}"
-        # The directory gates the cookie: only rpc.group can enter it.
-        "-rpccookieperms=all"
-        "-startupnotify='${notify} --ready'"
-        "-shutdownnotify='${notify} --stopping'"
-      ];
+      extraCmdlineOptions =
+        network.args
+        ++ [
+          "-listen=0"
+          "-txindex=${if cfg.${name}.txindex then "1" else "0"}"
+          "-rpccookiefile=${cfg.${name}.rpc.cookieFile}"
+          # The directory gates the cookie: only rpc.group can enter it.
+          "-rpccookieperms=all"
+          "-startupnotify='${notify} --ready'"
+          "-shutdownnotify='${notify} --stopping'"
+        ]
+        ++ map (dir: "-blocksdir=${dir}") (blocksDirs name);
     }) enabled;
 
     systemd.tmpfiles.rules = mapAttrsToList (
@@ -108,6 +126,7 @@ in
     systemd.services = mapAttrs' (
       name: _:
       nameValuePair "bitcoind-${name}" {
+        unitConfig.RequiresMountsFor = blocksDirs name;
         # nixpkgs' unit sets these four already, as strings a bool would conflict with.
         # Its SystemCallFilter stays without ~@resources: bitcoind moves its block loader to SCHED_BATCH.
         serviceConfig =
@@ -132,7 +151,8 @@ in
             ReadWritePaths = [
               config.services.bitcoind.${name}.dataDir
               (dirOf cfg.${name}.rpc.cookieFile)
-            ];
+            ]
+            ++ blocksDirs name;
             RestrictAddressFamilies = [
               "AF_UNIX"
               "AF_INET"

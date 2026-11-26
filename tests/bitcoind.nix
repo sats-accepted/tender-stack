@@ -1,6 +1,9 @@
-# Spec 02: bitcoind, a mainnet and a mutinynet instance on one host, started offline at their genesis blocks.
+# Spec 02: bitcoind, a mainnet and a mutinynet instance on one host, started offline at their genesis blocks,
+# mainnet's block files on a disk of their own.
 { module }:
 let
+  blocksDir = "/mnt/hdd/bitcoind";
+
   # What each network's getblockchaininfo reports at genesis.
   networks = {
     mainnet = {
@@ -21,8 +24,23 @@ in
 
   nodes.machine = {
     imports = [ module ];
-    services.lsp.bitcoind = builtins.mapAttrs (_: _: { enable = true; }) networks;
-    virtualisation.memorySize = 2048;
+    services.lsp.bitcoind = builtins.mapAttrs (_: _: { enable = true; }) networks // {
+      mainnet = {
+        enable = true;
+        inherit blocksDir;
+      };
+    };
+    virtualisation = {
+      memorySize = 2048;
+      emptyDiskImages = [ 512 ];
+      fileSystems."/mnt/hdd" = {
+        device = "/dev/vdb";
+        fsType = "ext4";
+        autoFormat = true;
+      };
+    };
+    # The host's part: the directory exists and belongs to the unit's user.
+    systemd.tmpfiles.rules = [ "d ${blocksDir} 0750 bitcoind-mainnet bitcoind-mainnet - -" ];
   };
 
   testScript =
@@ -80,6 +98,18 @@ in
               assert status != 0 and "Read-only file system" in out, (name, d, out)
 
           machine.succeed(f"systemd-analyze security --threshold=14 {unit}.service")
+
+      # Block files on the other disk; chain state and block index in the data directory.
+      machine.succeed("test -s ${blocksDir}/blocks/blk00000.dat")
+      machine.succeed("test -d /var/lib/bitcoind-mainnet/blocks/index -a -d /var/lib/bitcoind-mainnet/chainstate")
+      machine.fail("ls /var/lib/bitcoind-mainnet/blocks/blk*.dat")
+      assert "mnt-hdd.mount" in machine.succeed("systemctl show -P RequiresMountsFor -P Requires bitcoind-mainnet").split(), "no mount dependency"
+
+      # Without the directory, systemd fails the start before bitcoind runs.
+      machine.succeed("systemctl stop bitcoind-mainnet && mv ${blocksDir} ${blocksDir}.aside")
+      machine.fail("systemctl start bitcoind-mainnet")
+      machine.succeed("journalctl -u bitcoind-mainnet -o cat | grep -F 'Failed to set up mount namespacing: ${blocksDir}: No such file or directory'")
+      machine.succeed("mv ${blocksDir}.aside ${blocksDir} && systemctl start bitcoind-mainnet")
 
       info = json.loads(machine.succeed(f"{instances['mutinynet']['cli']} getblockchaininfo"))
       assert info["signet_challenge"] == "512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae", info

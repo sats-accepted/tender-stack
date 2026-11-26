@@ -47,6 +47,10 @@ Rejected:
   (`-rpccookieperms=all`). A local client joins `rpc.group`. `rpc.port`,
   `rpc.cookieFile` and `rpc.group` are read-only, for clients to read.
 - `txindex` (default off) keeps an index of every transaction.
+- `blocksDir` (default unset) moves the block and undo files to
+  `<blocksDir>/<chain subdirectory>/blocks`, which is `<blocksDir>/blocks`
+  on mainnet; the chain state, block index and indexes stay in the data
+  directory. The unit requires the mount that holds it.
 - No wallet: both packages are built without one.
 - The unit is `Type=notify`: active once bitcoind has loaded its chain
   state, not when the process starts. It has no start timeout and ten
@@ -61,8 +65,9 @@ Rejected:
 
 The module owns the bitcoind unit, its flags and its hardening. It does
 not own:
-- the data directory's disk: it lives where nixpkgs puts it,
-  `/var/lib/bitcoind-<network>`;
+- the disks: the data directory lives where nixpkgs puts it,
+  `/var/lib/bitcoind-<network>`, and the host creates, owns and mounts
+  `blocksDir`;
 - any client: a client joins `rpc.group` or sets `txindex` itself, and
   an RPC user or a bind beyond loopback arrives with the client that
   needs it;
@@ -91,6 +96,9 @@ and that mutinynet's seed peer answers on first start.
   bitcoind fails to start, and retries as above. `/run` empties at each
   boot; systemd-tmpfiles recreates the directory at boot and at each
   activation.
+- `blocksDir` is missing: systemd cannot set up the unit's mount
+  namespace and fails the start (status 226/NAMESPACE) before bitcoind
+  runs, so no block files land anywhere else; it retries as above.
 - The data directory is lost: the node syncs the chain again from its
   peers. No state is unique to it, since it holds no wallet.
 
@@ -166,6 +174,12 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   src/httprpc.cpp:255-268. Options: src/init.cpp:739-740.
 - With no `-rpcwhitelist`, RPC users are unrestricted:
   `-rpcwhitelistdefault`, v32.1 src/init.cpp:748.
+- `-blocksdir` holds the `blocks` directory of `.dat` files under the
+  network's subdirectory, and Core refuses to start when it is missing:
+  v32.1 src/common/args.cpp:298-321, src/init.cpp:506,998-1000. The
+  block index stays at `<data directory>/blocks/index`:
+  src/init.cpp:1212. Read 2026-11-26. `tests/bitcoind.nix` checks both
+  locations and the missing-directory failure on a second disk.
 - `-txindex` can be turned on for an existing data directory; the index
   builds in the background: bitcoin/bitcoin
   doc/release-notes/release-notes-0.17.0.md:347-351 (in the v32.1 tarball).
