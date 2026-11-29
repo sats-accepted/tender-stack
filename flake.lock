@@ -33,10 +33,28 @@
         "type": "github"
       }
     },
+    "rgs": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1791327894,
+        "narHash": "sha256-WLjdOkPtgZlIRTVvQmbTxzLlLC9oYCZglrHEszK9do4=",
+        "owner": "amackillop",
+        "repo": "rapid-gossip-sync-server",
+        "rev": "5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "amackillop",
+        "repo": "rapid-gossip-sync-server",
+        "rev": "5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "fulcrum": "fulcrum",
         "nixpkgs": "nixpkgs",
+        "rgs": "rgs",
         "vss-server": "vss-server"
       }
     },

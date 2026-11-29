@@ -7,6 +7,10 @@
       url = "github:cculianu/Fulcrum/02e22da92355893d8696305f0741acb7a8bc61f4";
       flake = false;
     };
+    rgs = {
+      url = "github:amackillop/rapid-gossip-sync-server/5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e";
+      flake = false;
+    };
     vss-server = {
       url = "github:lightningdevkit/vss-server/406370659b56dda44cf7c69faf6a0fb7582a731b";
       flake = false;
@@ -18,6 +22,7 @@
       self,
       nixpkgs,
       fulcrum,
+      rgs,
       vss-server,
       ...
     }:
@@ -59,6 +64,17 @@
                 Fulcrum --version > version
                 grep -qx 'Fulcrum 2.1.4 (Release)' version
                 grep -qx 'Protocol: version min: 1.4, version max: 1.6' version
+                touch $out
+              '';
+
+          # Builds RGS; an unknown network is its first panic, before any connection.
+          rapid-gossip-sync-server =
+            pkgs.runCommand "rapid-gossip-sync-server-network"
+              { nativeBuildInputs = [ self.packages.${system}.rapid-gossip-sync-server ]; }
+              ''
+                if RAPID_GOSSIP_SYNC_SERVER_NETWORK=bogus rapid-gossip-sync-server 2> err; then exit 1; else status=$?; fi
+                [ "$status" -eq 134 ]
+                grep -q 'Invalid network' err
                 touch $out
               '';
 
@@ -152,6 +168,7 @@
           bitcoind = pkgs.bitcoind.override { withWallet = false; };
           bitcoind-mutinynet = pkgs.callPackage ./nix/bitcoind/package.nix { };
           fulcrum = pkgs.callPackage ./nix/fulcrum/package.nix { src = fulcrum; };
+          rapid-gossip-sync-server = pkgs.callPackage ./nix/rgs/package.nix { src = rgs; };
           vss-server = pkgs.callPackage ./nix/vss-server/package.nix { src = vss-server; };
         }
       );
