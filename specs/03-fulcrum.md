@@ -35,8 +35,12 @@ Rejected:
   again at each reconnect, so a restarted bitcoind, with a new cookie,
   serves it again within seconds.
 - Its database lives in `/var/lib/fulcrum-<network>`, under a dynamic
-  user. `dbMem` (default unset) sets its cache in MiB, Fulcrum's
-  `db_mem`, from 50 MiB.
+  user, which systemd keeps in `/var/lib/private/fulcrum-<network>`.
+  The unit requires the mount that holds that directory, so a host can
+  put the database on another disk by mounting it there; a mount at
+  `/var/lib/fulcrum-<network>` itself fails evaluation. `dbMem`
+  (default unset) sets its cache in MiB, Fulcrum's `db_mem`, from
+  50 MiB.
 - The firewall admits `port` only on the interfaces in
   `firewall.interfaces`. Naming an interface while `bindAddress` is on
   loopback fails evaluation, and so does a `bindAddress` beyond loopback
@@ -56,7 +60,10 @@ rule for its port. It does not own:
 - admission: Electrum has no authentication, so the interfaces named
   are the gatekeeper and the host decides what reaches them;
 - TLS;
-- backups: the database is derived from bitcoind's chain.
+- backups: the database is derived from bitcoind's chain;
+- the disks: a host that mounts another disk at the database directory
+  owns that mount and the one beneath it, and must declare both, since
+  systemd binds a dependency only to a mount it knows.
 
 It checks `networking.firewall.enable`, not what else the host opens in
 it, as spec 01 does.
@@ -77,6 +84,11 @@ it, as spec 01 does.
   older confirmed transaction fails. Fulcrum checks for the index once
   and only logs when it is missing.
 - The database is lost: Fulcrum indexes the chain again from bitcoind.
+- The mount that holds the database fails: the unit does not start
+  ("Dependency failed"), so Fulcrum writes nothing to the disk beneath
+  the mount point. `Restart=` does not cover a failed dependency: the
+  unit stays down until it is started again, by hand or at the next
+  boot, once the mount succeeds.
 
 ## Constraints
 
@@ -166,6 +178,25 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   opened it is taken as 2 GiB: src/Util.cpp:448-470. On an 8 GiB VM
   Fulcrum logged "DB memory: 512.00 MiB" under this module and
   "DB memory: 1986.19 MiB" with `ProcSubset=all`, 2026-11-25.
+- `StateDirectory=` adds an implicit `RequiresMountsFor=` on its path
+  (systemd.exec(5), Implicit Dependencies, systemd 260), but under
+  `DynamicUser=` that path is the symlink `/var/lib/fulcrum-<network>`,
+  and the unit showed `RequiresMountsFor=/var/lib/fulcrum-mainnet` and
+  no dependency on a mount at `/var/lib/private/fulcrum-mainnet`, so it
+  started without it (VM, 2026-11-29). The module lists the private
+  path itself. A bind mount's missing source is created as a directory
+  (systemd.mount(5), `What=`). A bind whose source's disk has no mount
+  unit systemd knows (masked, in the VM) got no dependency on it and
+  bound a directory of the root disk. `tests/fulcrum-mainnet.nix` binds
+  a directory of a second disk over the database directory and finds
+  the database there; with that disk's mount broken, the start fails
+  with "Dependency failed" and the mount point stays empty; without the
+  module's `RequiresMountsFor` the start succeeds and the test fails.
+  `Restart=` acts when "the service process exits, is killed, or a
+  timeout is reached" (systemd.service(5), systemd 260), and a unit
+  whose dependency failed starts no process. A mount at
+  `/var/lib/fulcrum-<network>` fails evaluation:
+  `tests/fulcrum-assertions.nix`.
 - A `db_mem` key replaces that sizing, in MiB, and Fulcrum refuses a
   value below 50 MiB: src/App.cpp:1316-1327, src/Options.h:209-213. Its
   example config advises raising it for a database on a hard drive

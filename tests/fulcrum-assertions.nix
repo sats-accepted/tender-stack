@@ -50,6 +50,26 @@ let
       };
       expected = [ ];
     };
+    testMountOverSymlink = {
+      expr = failing {
+        fileSystems."/var/lib/fulcrum-mutinynet" = {
+          device = "/mnt/hdd/fulcrum";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ "services.lsp.fulcrum.mutinynet:" ];
+    };
+    testMountOverPrivate = {
+      expr = failing {
+        fileSystems."/var/lib/private/fulcrum-mutinynet" = {
+          device = "/mnt/hdd/fulcrum";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ ];
+    };
   };
 in
 pkgs.runCommand "fulcrum-assertions" { } (

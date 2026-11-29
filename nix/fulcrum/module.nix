@@ -36,6 +36,10 @@ let
     regtest.port = 60401;
   };
 
+  # The state directory, its /var/lib symlink, and where DynamicUser keeps it.
+  stateDir = name: "fulcrum-${name}";
+  privateDir = name: "/var/lib/private/${stateDir name}";
+
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
   onLoopback = name: hasPrefix "127." cfg.${name}.bindAddress;
 
@@ -46,7 +50,7 @@ let
     in
     pkgs.writeText "fulcrum-${name}.conf" (
       ''
-        datadir = /var/lib/fulcrum-${name}
+        datadir = /var/lib/${stateDir name}
         bitcoind = 127.0.0.1:${toString rpc.port}
         rpccookie = ${rpc.cookieFile}
         tcp = ${cfg.${name}.bindAddress}:${toString cfg.${name}.port}
@@ -103,11 +107,13 @@ in
         wantedBy = [ "multi-user.target" ];
         wants = [ "bitcoind-${name}.service" ];
         after = [ "bitcoind-${name}.service" ];
+        # StateDirectory's own mount dependency covers the /var/lib symlink, not the directory behind it.
+        unitConfig.RequiresMountsFor = [ (privateDir name) ];
         serviceConfig = hardening // {
           ExecStart = "${getExe package} ${configFile name}";
           DynamicUser = true;
           SupplementaryGroups = [ config.services.lsp.bitcoind.${name}.rpc.group ];
-          StateDirectory = "fulcrum-${name}";
+          StateDirectory = stateDir name;
           StateDirectoryMode = "0700";
           Restart = "on-failure";
           RestartSec = "30s";
@@ -139,6 +145,11 @@ in
       {
         assertion = onLoopback name || config.networking.firewall.enable;
         message = "services.lsp.fulcrum.${name}.bindAddress is beyond loopback while networking.firewall.enable is off, so nothing the module can see filters Fulcrum's port: enable the firewall or bind to 127.0.0.1.";
+      }
+      {
+        # DynamicUser keeps that path a symlink into /var/lib/private.
+        assertion = !(config.fileSystems ? "/var/lib/${stateDir name}");
+        message = "services.lsp.fulcrum.${name}: fileSystems mounts /var/lib/${stateDir name}, which systemd keeps as a symlink: mount ${privateDir name} instead.";
       }
     ]) (attrNames enabled);
   };

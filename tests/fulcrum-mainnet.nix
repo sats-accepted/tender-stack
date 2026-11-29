@@ -1,5 +1,9 @@
-# Spec 03: Fulcrum on mainnet over an offline bitcoind, on loopback by default.
+# Spec 03: Fulcrum on mainnet over an offline bitcoind, on loopback by default, its database on a host's bind mount.
 { module }:
+let
+  database = "/var/lib/private/fulcrum-mainnet";
+  source = "/mnt/hdd/fulcrum-mainnet";
+in
 {
   name = "fulcrum-mainnet";
 
@@ -16,6 +20,26 @@
         "-maxtipage=2147483647"
         "-minimumchainwork=0"
       ];
+      virtualisation = {
+        emptyDiskImages = [ 512 ];
+        fileSystems = {
+          "/mnt/hdd" = {
+            device = "/dev/vdb";
+            fsType = "ext4";
+            autoFormat = true;
+          };
+          # The host's part: a directory on another disk, bound over the database directory.
+          ${database} = {
+            device = source;
+            fsType = "none";
+            options = [
+              "bind"
+              "nofail"
+            ];
+            depends = [ "/mnt/hdd" ];
+          };
+        };
+      };
       environment.systemPackages = [
         (pkgs.writers.writePython3Bin "electrum-call" { } (builtins.readFile ./electrum-call.py))
       ];
@@ -34,7 +58,12 @@
       import hashlib
       import json
 
+      bind = server.succeed("systemd-escape -p --suffix=mount ${database}").strip()
       server.wait_for_open_port(${toString port})
+
+      # The database is on the other disk, in the bind's source, which systemd made at boot.
+      assert server.succeed("findmnt -n -o SOURCE --target ${database}").strip() == "/dev/vdb[/fulcrum-mainnet]"
+      server.succeed("test -n \"$(ls -A ${source})\"")
 
       assert json.loads(server.succeed("${call} server.version '[\"test\", \"1.6\"]'")) == ["Fulcrum 2.1.4", "1.6"]
 
@@ -55,5 +84,14 @@
       assert listeners == ["127.0.0.1:${toString port}"], listeners
 
       server.succeed("systemd-analyze security --threshold=11 fulcrum-mainnet.service")
+
+      # When the other disk fails to mount, the unit does not start, and nothing lands on the root disk.
+      since = server.succeed("date +%s").strip()
+      server.succeed(f"systemctl stop fulcrum-mainnet '{bind}' mnt-hdd.mount")
+      server.succeed("mkdir -p /run/systemd/system/mnt-hdd.mount.d && printf '[Mount]\\nType=xfs\\n' > /run/systemd/system/mnt-hdd.mount.d/broken.conf && systemctl daemon-reload")
+      server.fail("systemctl start fulcrum-mainnet")
+      server.succeed(f"journalctl --since @{since} -o cat | grep -F 'Dependency failed for Fulcrum, an Electrum server over bitcoind-mainnet.'")
+      server.fail("findmnt ${database}")
+      server.succeed("test -d ${database} && test -z \"$(ls -A ${database})\" && test ! -e ${source}")
     '';
 }
