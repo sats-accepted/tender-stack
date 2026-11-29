@@ -87,8 +87,9 @@ not own:
   `rest.enable` itself, and an RPC user or a bind beyond loopback
   arrives with the client that needs it;
 - the firewall: the module opens no port. A host that sets `rpc.bind`
-  admits its clients in its own firewall, and Core refuses any source
-  outside `rpc.allowFrom`.
+  admits its clients in its own firewall, and Core closes the
+  connection of any source outside `rpc.allowFrom` without an HTTP
+  reply.
 
 nixpkgs' `services.bitcoind.<network>` belongs to the module: a host
 that sets it directly, rather than through `services.lsp.bitcoind`, is
@@ -249,6 +250,16 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   2026-11-27. `tests/bitcoind-lan.nix` reaches RPC and REST at the
   bound address from an allowed host, is refused from another, and
   fails the start while the address is gone.
+- Core 32.1 checks a source against the allow list when it accepts the
+  connection and, if refused, destroys the socket without a reply
+  ("Early address-based allow check": v32.1 src/httpserver.cpp:847-853).
+  31.1 checked it per request and answered 403 (v31.1
+  src/httpserver.cpp:216-222). Read 2026-11-29. curl reports no reply
+  as exit 52 or a reset as 56, and an HTTP error under `-f` as 22:
+  curl(1) EXIT CODES, curl 8.23.0. Which of 52 and 56 a client sees
+  depends on whether its request reached the socket before the close
+  (inferred; 56 seen in the test). `tests/bitcoind-lan.nix` asserts 52
+  or 56 and no HTTP status for RPC and REST from the refused host.
 - A command prefixed with `+` runs with full privileges, outside the
   unit's sandboxing: systemd.service(5), systemd 260. Under the unit's
   `RestrictAddressFamilies`, `ip addr` fails with "Cannot open netlink

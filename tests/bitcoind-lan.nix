@@ -69,10 +69,12 @@ in
       assert json.loads(client.succeed(call))["result"] == 0
       assert json.loads(client.succeed(rest))["chain"] == "main"
 
-      # The stranger reaches the port, and Core closes the connection.
+      # The stranger reaches the port, and Core closes the connection without an HTTP reply.
       stranger.succeed("nc -z -w 5 ${eth1.address} ${toString port}")
-      stranger.fail(call)
-      stranger.fail(rest)
+      for probe in (call, rest):
+          status, code = stranger.execute(probe + " -o /dev/null -w '%{http_code}'")
+          # 52 if the close reaches curl as an empty reply, 56 if as a reset; an HTTP error would be 22.
+          assert status in (52, 56) and code == "000", (status, code)
 
       # Without the address, the start fails after the wait, and the retry succeeds once it is back.
       server.succeed("systemctl stop bitcoind-mainnet")
