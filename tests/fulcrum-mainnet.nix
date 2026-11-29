@@ -7,7 +7,10 @@
     { pkgs, ... }:
     {
       imports = [ module ];
-      services.lsp.fulcrum.mainnet.enable = true;
+      services.lsp.fulcrum.mainnet = {
+        enable = true;
+        dbMem = 256;
+      };
       # Offline at genesis, bitcoind stays in IBD and Fulcrum never serves: a tip of any age and any chain work leaves it.
       services.bitcoind.mainnet.extraCmdlineOptions = [
         "-maxtipage=2147483647"
@@ -40,6 +43,8 @@
       assert tip["height"] == 0, tip
       header_hash = hashlib.sha256(hashlib.sha256(bytes.fromhex(tip["hex"])).digest()).digest()[::-1].hex()
       assert header_hash == "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f", header_hash
+
+      server.succeed("journalctl -u fulcrum-mainnet | grep -q 'DB memory: 256.00 MiB'")
 
       indexes = json.loads(server.succeed("${cli} getindexinfo"))
       assert "txindex" in indexes, indexes

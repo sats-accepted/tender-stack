@@ -21,6 +21,7 @@ let
     mkMerge
     mkOption
     nameValuePair
+    optionalString
     types
     ;
 
@@ -43,13 +44,18 @@ let
     let
       inherit (config.services.lsp.bitcoind.${name}) rpc;
     in
-    pkgs.writeText "fulcrum-${name}.conf" ''
-      datadir = /var/lib/fulcrum-${name}
-      bitcoind = 127.0.0.1:${toString rpc.port}
-      rpccookie = ${rpc.cookieFile}
-      tcp = ${cfg.${name}.bindAddress}:${toString cfg.${name}.port}
-      peering = false
-    '';
+    pkgs.writeText "fulcrum-${name}.conf" (
+      ''
+        datadir = /var/lib/fulcrum-${name}
+        bitcoind = 127.0.0.1:${toString rpc.port}
+        rpccookie = ${rpc.cookieFile}
+        tcp = ${cfg.${name}.bindAddress}:${toString cfg.${name}.port}
+        peering = false
+      ''
+      + optionalString (cfg.${name}.dbMem != null) ''
+        db_mem = ${toString cfg.${name}.dbMem}
+      ''
+    );
 in
 {
   options.services.lsp.fulcrum = mapAttrs (name: network: {
@@ -66,6 +72,15 @@ in
       type = types.port;
       default = network.port;
       description = "Port of Fulcrum's Electrum TCP listener, plain TCP without TLS.";
+    };
+
+    dbMem = mkOption {
+      type = types.nullOr (
+        types.addCheck types.int (mib: mib >= 50) // { description = "integer of at least 50"; }
+      );
+      default = null;
+      example = 4096;
+      description = "MiB of RocksDB cache, Fulcrum's `db_mem`. Unset, the sandbox hides the RAM size from Fulcrum and it takes its 512 MiB floor.";
     };
 
     firewall.interfaces = mkOption {

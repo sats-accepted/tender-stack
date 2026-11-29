@@ -35,7 +35,8 @@ Rejected:
   again at each reconnect, so a restarted bitcoind, with a new cookie,
   serves it again within seconds.
 - Its database lives in `/var/lib/fulcrum-<network>`, under a dynamic
-  user.
+  user. `dbMem` (default unset) sets its cache in MiB, Fulcrum's
+  `db_mem`, from 50 MiB.
 - The firewall admits `port` only on the interfaces in
   `firewall.interfaces`. Naming an interface while `bindAddress` is on
   loopback fails evaluation, and so does a `bindAddress` beyond loopback
@@ -89,11 +90,13 @@ it, as spec 01 does.
 - Fulcrum ignores configuration keys it does not know, so a misspelt key
   changes nothing; `tests/fulcrum-lan.nix` checks the behaviour each key
   is there for.
-- Fulcrum's database cache is 512 MiB whatever the host's RAM.
-  `ProcSubset=pid` hides `/proc/meminfo`, the one file Fulcrum reads to
-  size its default `db_mem` (a quarter of RAM, capped at 2 GiB, at
-  least 512 MiB), so it takes the floor. On mutinynet the floor does
-  not slow the initial sync; on mainnet that is open.
+- Without `dbMem`, Fulcrum's database cache is 512 MiB whatever the
+  host's RAM. `ProcSubset=pid` hides `/proc/meminfo`, the one file
+  Fulcrum reads to size its default `db_mem` (a quarter of RAM, capped
+  at 2 GiB, at least 512 MiB), so it takes the floor. On mutinynet the
+  floor does not slow the initial sync. `dbMem` sizes the cache without
+  exposing `/proc`; a database on a hard drive is the case Fulcrum's
+  example config gives for raising it.
 
 ## Evidence
 
@@ -163,6 +166,13 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   opened it is taken as 2 GiB: src/Util.cpp:448-470. On an 8 GiB VM
   Fulcrum logged "DB memory: 512.00 MiB" under this module and
   "DB memory: 1986.19 MiB" with `ProcSubset=all`, 2026-11-25.
+- A `db_mem` key replaces that sizing, in MiB, and Fulcrum refuses a
+  value below 50 MiB: src/App.cpp:1316-1327, src/Options.h:209-213. Its
+  example config advises raising it for a database on a hard drive
+  (doc/fulcrum-example-config.conf:693-706). Read 2026-11-29.
+  `tests/fulcrum-mainnet.nix` sets `dbMem = 256` and sees "DB memory:
+  256.00 MiB"; `tests/fulcrum-lan.nix` leaves it unset on an 8 GiB VM,
+  where a readable `/proc/meminfo` would give 2 GiB, and sees 512.00.
 - A host's first mutinynet sync, 2026-11-26 to 2026-11-27, with
   bitcoind syncing alongside: Fulcrum logged "Block height 3624477,
   up-to-date" and opened its listener 33 h 37 min after its unit
@@ -177,6 +187,6 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
 
 ## Open questions
 
-- Whether mainnet's Fulcrum needs a larger cache, through `db_mem` or
-  `ProcSubset=all`, measured by its initial sync time.
+- How the cache size bears on mainnet's initial sync, measured by its
+  sync time.
 - TLS, if a client off the LAN ever needs it.

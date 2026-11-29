@@ -10,6 +10,8 @@
         1
         2
       ];
+      # Above 2 GiB, a readable /proc/meminfo would size the cache past its floor.
+      virtualisation.memorySize = 8192;
       services.lsp.fulcrum.mutinynet = {
         enable = true;
         bindAddress = "0.0.0.0";
@@ -60,6 +62,9 @@
       assert tip["height"] == 0, tip
       header_hash = hashlib.sha256(hashlib.sha256(bytes.fromhex(tip["hex"])).digest()).digest()[::-1].hex()
       assert header_hash == "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6", header_hash
+
+      # Without dbMem, Fulcrum cannot read the RAM size and takes its floor.
+      server.succeed("journalctl -u fulcrum-mutinynet | grep -q 'DB memory: 512.00 MiB'")
 
       # Fulcrum turns on its bitcoind's txindex.
       indexes = json.loads(server.succeed("${cli} getindexinfo"))
