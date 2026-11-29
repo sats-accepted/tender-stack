@@ -28,8 +28,11 @@ let
   hardening = import ../hardening.nix;
   package = packages.${pkgs.stdenv.hostPlatform.system}.fulcrum;
 
-  # Fulcrum's convention for testnet TCP, which it treats signet as.
-  networks.mutinynet.port = 60001;
+  # Fulcrum's conventions for mainnet and testnet TCP; it treats signet as testnet.
+  networks = {
+    mainnet.port = 50001;
+    mutinynet.port = 60001;
+  };
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
   onLoopback = name: hasPrefix "127." cfg.${name}.bindAddress;

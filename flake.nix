@@ -80,6 +80,10 @@
             import ./tests/fulcrum-lan.nix { module = self.nixosModules.fulcrum; }
           );
 
+          fulcrum-mainnet = pkgs.testers.runNixOSTest (
+            import ./tests/fulcrum-mainnet.nix { module = self.nixosModules.fulcrum; }
+          );
+
           vss-server = pkgs.testers.runNixOSTest (
             import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
           );

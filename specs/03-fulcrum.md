@@ -5,8 +5,8 @@
 The first caller is a wallet built on ldk-node that reads the chain
 through an Electrum server. `nixosModules.fulcrum` runs Fulcrum over
 this repository's bitcoind (spec 02), one instance per network under
-`services.lsp.fulcrum.<network>`, for clients on the LAN. Mutinynet is
-the one network so far.
+`services.lsp.fulcrum.<network>`, for clients on the LAN or the host. It
+serves mainnet and mutinynet.
 
 Rejected:
 - nixpkgs 26.05's Fulcrum 1.12.0.1: it speaks Electrum protocol up to
@@ -17,7 +17,9 @@ Rejected:
   every call Fulcrum makes. The cookie needs neither, and only Fulcrum
   is in its group.
 - Peering: Fulcrum treats signet as testnet, so it would dial testnet3's
-  Electrum servers, which serve another chain.
+  Electrum servers, which serve another chain. On mainnet it would
+  query public servers and reach out to new ones to build a peer list
+  for clients, and ldk-node never asks for that list.
 
 ## Behaviour
 
@@ -25,8 +27,8 @@ Rejected:
   `packages.fulcrum` (2.1.4, protocol 1.4 to 1.6) and turns on
   `services.lsp.bitcoind.<network>` with `txindex`.
 - Fulcrum serves Electrum over plain TCP on `bindAddress:port`,
-  loopback by default, port 60001 for mutinynet. It has no TLS,
-  WebSocket, admin or stats listener, and peering is off.
+  loopback by default, port 50001 for mainnet and 60001 for mutinynet.
+  It has no TLS, WebSocket, admin or stats listener, and peering is off.
 - It reaches bitcoind's RPC on 127.0.0.1 with the cookie at bitcoind's
   `rpc.cookieFile`, as a member of `rpc.group`. It reads the cookie
   again at each reconnect, so a restarted bitcoind, with a new cookie,
@@ -76,9 +78,10 @@ it, as spec 01 does.
 
 ## Constraints
 
-- Plain TCP on a LAN, mutinynet only. Anyone who reaches the port sees
-  which addresses and transactions a wallet asks about, and can
-  broadcast through it.
+- Plain TCP. Anyone who reaches the port sees which addresses and
+  transactions a wallet asks about, and can broadcast through it. Anyone
+  on the path can also withhold or rewrite replies, a spend among them,
+  so the interfaces named must reach only clients the host trusts.
 - Fulcrum takes signet for testnet: addresses are encoded as testnet's.
 - Where bitcoind has no fee estimate, Fulcrum answers `-1`, and
   ldk-node then falls back to 1 sat/vB.
@@ -109,7 +112,19 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   src/PeerMgr.cpp:97-99.
 - Unknown keys are ignored, `tcp` defaults to `0.0.0.0:50001`, admin and
   stats default to none, peering to true: doc/fulcrum-example-config.conf:
-  11,123,213,227,454. 60001 is the usual testnet TCP port: :112-113.
+  11,123,213,227,454. 50001 and 60001 are the usual mainnet and testnet
+  TCP ports: :112-113. Peering queries other servers for their peer list
+  and reaches out to new ones, so the server can answer clients asking
+  for one; announcing itself also needs `hostname`: :446-463. Neither
+  ldk-node 179b4b2's src/ nor bdk_electrum 0.24.0 nor electrum-client
+  0.25.2 makes a `server.peers.subscribe` call (2026-11-29).
+- Fulcrum needs bitcoind's txindex and no pruning: README.md:34-35
+  (2026-11-29).
+- Mainnet's genesis block is
+  000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f
+  (spec 02's Evidence); `tests/fulcrum-mainnet.nix` hashes the header
+  Fulcrum serves at height 0 and finds it, on 127.0.0.1 alone
+  (2026-11-29).
 - Fulcrum waits while bitcoind reports height 0 in IBD
   (src/Controller.cpp:1105-1111), downloads blocks while behind
   bitcoind's height (:1187-1194), retries once caught up while bitcoind
@@ -123,7 +138,11 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
 - Bitcoin Core v32.1 leaves IBD once the tip is younger than
   `-maxtipage` (src/validation.cpp:3291-3299, src/init.cpp:687-690);
   `tests/fulcrum-lan.nix` raises it so an offline node at genesis is
-  not in IBD.
+  not in IBD. The tip must also carry `-minimumchainwork`
+  (src/chain.h:431-437), which is zero on a custom signet and far above
+  genesis on mainnet (src/kernel/chainparams.cpp:141), so
+  `tests/fulcrum-mainnet.nix` sets both (2026-11-29; without it Fulcrum
+  logged "bitcoind is still downloading headers" for 15 minutes).
 - A unit under `PrivateDevices=true` and `ProtectSystem=strict` still
   writes the host's `/dev/shm` and `/dev/mqueue` unless they are listed
   in `ReadOnlyPaths`, and `PrivateIPC=` covers System V IPC and message
