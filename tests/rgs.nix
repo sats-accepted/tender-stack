@@ -1,0 +1,152 @@
+# Spec 04: RGS on regtest, taking a public channel's gossip from a CLN node and writing a v2 snapshot of it.
+{ module }:
+let
+  # Test-only node secrets; ids from `lightning-hsmtool getnodeid`.
+  nodes = {
+    alice = {
+      byte = "01";
+      id = "026f61d7ee82f937f9697f4f3e44bfaaa25849cc4f526b3a57326130eba6346002";
+      port = 19846;
+    };
+    bob = {
+      byte = "02";
+      id = "02d2386ed5a48892775c839c5f311a12f4b35e557aada2ac726a675b1cef0c19ee";
+      port = 19847;
+    };
+  };
+in
+{
+  name = "rgs";
+
+  nodes.server =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      bitcoind = config.services.bitcoind.regtest;
+      inherit (config.services.lsp.bitcoind.regtest) rpc;
+      bitcoin-cli = pkgs.writeShellScript "bitcoin-cli" ''
+        exec ${bitcoind.package}/bin/bitcoin-cli -rpccookiefile=${rpc.cookieFile} "$@"
+      '';
+    in
+    {
+      imports = [ module ];
+      services.lsp.rgs.regtest = {
+        enable = true;
+        peers = [ "${nodes.alice.id}@127.0.0.1:${toString nodes.alice.port}" ];
+      };
+      virtualisation.memorySize = 2048;
+
+      systemd.services = lib.mapAttrs' (
+        name: node:
+        lib.nameValuePair "cln-${name}" {
+          wantedBy = [ "multi-user.target" ];
+          wants = [ "bitcoind-regtest.service" ];
+          after = [ "bitcoind-regtest.service" ];
+          # The legacy 32-byte secret format, for a fixed node id.
+          preStart = ''
+            mkdir -p /var/lib/cln-${name}/regtest
+            [ -e /var/lib/cln-${name}/regtest/hsm_secret ] ||
+              printf '\x${node.byte}%.0s' $(seq 32) > /var/lib/cln-${name}/regtest/hsm_secret
+          '';
+          serviceConfig = {
+            ExecStart = lib.escapeShellArgs [
+              "${pkgs.clightning}/bin/lightningd"
+              "--network=regtest"
+              "--lightning-dir=/var/lib/cln-${name}"
+              "--addr=127.0.0.1:${toString node.port}"
+              "--bitcoin-cli=${bitcoin-cli}"
+              "--bitcoin-rpcport=${toString rpc.port}"
+              "--developer"
+              "--dev-fast-gossip"
+              "--log-file=-"
+            ];
+            SupplementaryGroups = [ rpc.group ];
+            Restart = "on-failure";
+          };
+        }
+      ) nodes;
+
+      environment.systemPackages = [
+        bitcoind.package
+        pkgs.clightning
+        pkgs.xxd
+      ]
+      ++ config.systemd.services.rgs-regtest-postgresql.path;
+    };
+
+  testScript = ''
+    import json
+
+    def cli(node, command):
+        return json.loads(server.succeed(f"lightning-cli --network=regtest --lightning-dir=/var/lib/cln-{node} {command}"))
+
+    btc = "runuser -u bitcoind-regtest -- bitcoin-cli -regtest -rpccookiefile=/run/bitcoind-regtest/cookie"
+
+    def mine(n, address):
+        server.succeed(f"{btc} generatetoaddress {n} {address}")
+
+    server.wait_for_unit("cln-alice.service")
+    server.wait_for_unit("cln-bob.service")
+    server.wait_until_succeeds("lightning-cli --network=regtest --lightning-dir=/var/lib/cln-alice getinfo")
+    server.wait_until_succeeds("lightning-cli --network=regtest --lightning-dir=/var/lib/cln-bob getinfo")
+    assert cli("alice", "getinfo")["id"] == "${nodes.alice.id}"
+
+    alice_address = cli("alice", "newaddr bech32")["bech32"]
+    mine(101, alice_address)
+    server.wait_until_succeeds(
+        "lightning-cli --network=regtest --lightning-dir=/var/lib/cln-alice getinfo | grep -q '\"blockheight\": 101'"
+    )
+    cli("alice", "connect ${nodes.bob.id}@127.0.0.1:${toString nodes.bob.port}")
+    cli("alice", "-k fundchannel id=${nodes.bob.id} amount=1000000 announce=true")
+    mine(6, alice_address)
+
+    # RGS starts once it has a peer, and snapshots once it has a channel and both its updates.
+    server.wait_until_succeeds("journalctl -u rgs-regtest | grep -q 'caught up with gossip!'", timeout=600)
+    # Each generation links every 3-hour timestamp since 2022, logging each link.
+    server.wait_until_succeeds("journalctl -u rgs-regtest | grep -q 'Sleeping until next snapshot capture'", timeout=900)
+    server.succeed(
+        "journalctl -u rgs-regtest | grep -q "
+        "'Persisting 18446744073709551615-second snapshot: .* (3 messages, 1 announcements, 2 updates'"
+    )
+
+    psql = "runuser -u rgs-regtest-postgresql -- psql --host=/run/rgs-regtest-postgresql --dbname=rgs-regtest --tuples-only --no-align"
+    assert server.succeed(f"{psql} --command='SELECT count(*) FROM channel_announcements'").strip() == "1"
+
+    # A v2 full snapshot: prefix, version, regtest's chain hash, then its reference timestamp.
+    full = "/var/lib/rgs-regtest/symlinks/v2/0.bin"
+    header = server.succeed(f"head -c 40 {full} | xxd -p -c 40").strip()
+    assert header[:8] == "4c444b02", header
+    assert header[8:72] == "06226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f", header
+    reference = int(header[72:80], 16)
+    # The reference timestamp a client asks for next exists for v2 too.
+    server.succeed(f"test -s /var/lib/rgs-regtest/symlinks/v2/{reference}.bin")
+    server.succeed(f"test -s /var/lib/rgs-regtest/symlinks/{reference}.bin")
+
+    assert server.succeed("stat -c '%a %U' /var/lib/rgs-regtest").split() == ["750", "rgs-regtest"]
+    # What the serving unit needs: the group alone reads a snapshot through its link.
+    server.succeed(f"setpriv --reuid=nobody --regid=rgs-regtest --clear-groups head -c 4 {full} | grep -q LDK")
+
+    listeners = server.succeed("nsenter -t \"$(systemctl show -P MainPID rgs-regtest-postgresql)\" -n ss -Hltn")
+    assert listeners == "", f"PostgreSQL listens on TCP: {listeners!r}"
+
+    for unit in ["rgs-regtest", "rgs-regtest-postgresql"]:
+        pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()
+        for d in ["/dev/shm", "/dev/mqueue"]:
+            status, out = server.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
+            assert status != 0 and "Read-only file system" in out, (d, out)
+
+    # A PostgreSQL restart ends RGS's connection, and with it RGS, which systemd restarts.
+    pid = server.succeed("systemctl show -P MainPID rgs-regtest").strip()
+    cursor = server.succeed("journalctl -u rgs-regtest -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    server.succeed("systemctl restart rgs-regtest-postgresql")
+    server.wait_until_succeeds(f"journalctl -u rgs-regtest --after-cursor='{cursor}' | grep -q 'connection error'", timeout=30)
+    server.wait_until_succeeds(f"new=$(systemctl show -P MainPID rgs-regtest); [ \"$new\" != 0 ] && [ \"$new\" != {pid} ]", timeout=60)
+
+    server.succeed("systemd-analyze security --no-pager --threshold=11 rgs-regtest.service")
+    server.succeed("systemd-analyze security --no-pager --threshold=5 rgs-regtest-postgresql.service")
+  '';
+}

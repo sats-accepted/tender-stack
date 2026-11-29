@@ -104,6 +104,8 @@
             import ./tests/fulcrum-regtest.nix { module = self.nixosModules.fulcrum; }
           );
 
+          rgs = pkgs.testers.runNixOSTest (import ./tests/rgs.nix { module = self.nixosModules.rgs; });
+
           vss-server = pkgs.testers.runNixOSTest (
             import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
           );
@@ -149,6 +151,14 @@
           imports = [
             self.nixosModules.bitcoind
             (import ./nix/fulcrum/module.nix self.packages)
+          ];
+        };
+
+        rgs = {
+          _file = ./nix/rgs/module.nix;
+          imports = [
+            self.nixosModules.bitcoind
+            (import ./nix/rgs/module.nix self.packages)
           ];
         };
 

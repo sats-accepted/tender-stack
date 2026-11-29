@@ -1,0 +1,169 @@
+# Spec 04: RGS
+
+## Motivation
+
+The first caller is an ldk-node client whose chain source cannot verify
+gossip: ldk-node builds its P2P gossip verifier only over a bitcoind
+chain source, so on Electrum or Esplora it takes the graph unverified,
+or from a rapid gossip sync (RGS) server, which verifies each channel
+against its own bitcoind. `nixosModules.rgs` runs
+lightningdevkit/rapid-gossip-sync-server for such a client, one
+instance per network: mainnet, mutinynet (a custom signet) and regtest.
+
+The binary carries one patch, upstream PR #109, on the fork's branch
+`v2-reference-symlink`: without it, the empty delta a v2 client asks for
+right after a sync is missing, and the client's next poll fails.
+
+Rejected:
+- Sharing VSS's PostgreSQL (spec 01): RGS never deletes, so on mainnet
+  its database only grows, and VSS's restarts and version guard would
+  take RGS down with it.
+- The host's `services.postgresql`: spec 01's reasons.
+- v1 snapshots alone: they carry no node addresses or features, which
+  a client needs to reach a BOLT12 introduction node it has no channel
+  with.
+
+## Behaviour
+
+- `services.lsp.rgs.<network>.enable` runs `rgs-<network>.service` and
+  its own `rgs-<network>-postgresql.service`, and enables
+  `services.lsp.bitcoind.<network>` with `rest.enable`.
+- RGS reads blocks over bitcoind's REST on loopback, at the RPC port,
+  to verify each channel announcement's funding output.
+- RGS takes gossip from `peers`, as `<node id>@<host>:<port>`. Mainnet
+  and mutinynet default to the five and four nodes in Evidence; regtest
+  has no default and fails evaluation without one.
+- RGS waits for five peers or for every attempt to finish. With none
+  connected it exits, and systemd restarts it after 30 s.
+- Snapshots begin once RGS has taken gossip from a peer and a 5 s window
+  brings fewer than 20 new messages: then every 3 h. Each generation
+  writes v1 and v2 snapshots under `/var/lib/rgs-<network>/snapshots`
+  and links `symlinks/<timestamp>.bin` and `symlinks/v2/<timestamp>.bin`,
+  `0.bin` being the full graph. The snapshot's own reference timestamp
+  is linked in both.
+- A v2 snapshot starts `LDK`, version 2, then the chain hash of the
+  network's genesis block: signet's for mutinynet.
+- PostgreSQL follows spec 01's rules for VSS's instance (peer auth on a
+  socket under `/run/rgs-<network>-postgresql`, no TCP listener, a
+  private network namespace, System V shared memory, the version guard
+  in `/var/lib/rgs-<network>-postgresql/<major>`). RGS connects as role
+  `rgs-<network>`, which owns database `rgs-<network>`.
+- `/var/lib/rgs-<network>` is mode 0750, owned by `rgs-<network>`, and
+  RGS's files in it are readable by group `rgs-<network>`.
+- Neither unit can write the host's `/dev/shm` or `/dev/mqueue`.
+
+## Boundaries
+
+The module owns RGS, its PostgreSQL instance and their state. It does
+not own:
+- bitcoind beyond enabling it with REST; its blocks may sit on a slow
+  disk, which slows only RGS's first sync;
+- the gossip peers: public nodes that may go away or stop answering;
+- pruning: RGS keeps every update it has seen;
+- who reads bitcoind's REST, which it enables: spec 02 lets every local
+  user and every `rpc.allowFrom` source read it without credentials;
+- backups: the graph comes back from peers, so none are needed.
+
+It assumes the peers send the two-week backlog: LDK asks it of the
+first five connections alone, and an eclair node does not answer.
+
+## Failure modes
+
+- No peer connects: RGS exits and restarts every 30 s; no snapshot is
+  written, and old ones stay.
+- PostgreSQL stops or restarts: RGS's connection task panics with
+  "connection error", RGS aborts, and systemd restarts it every 30 s
+  until PostgreSQL is back. It then waits for peers and gossip again
+  before its next snapshot.
+- A crash while RGS rewrites `network_graph.bin` (every 10 min, in
+  place) loses that cache: RGS starts from an empty graph and refills
+  it from peers. The database is kept.
+- Between deleting the old `snapshots` and `symlinks` and renaming the
+  new ones, every 3 h, a request finds nothing.
+- The state is lost: RGS resyncs from peers. Clients see the full graph
+  again only once RGS's first snapshot is written.
+
+## Constraints
+
+- The data is public gossip, signed by its nodes; RGS strips the
+  signatures, so a client trusts the server's verification.
+- The database grows without bound (Evidence). On mainnet it needs
+  room on a disk and an operator watching it.
+- Each generation logs three lines per 3-hour step since 2022, one for
+  the step and one per link: about 43,000 lines at `info` every 3 h on
+  2026-11-30, and 24 more each day.
+
+## Evidence
+
+Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
+3980d6e9), ldk-node at 179b4b26.
+- ldk-node builds the P2P gossip verifier from
+  `chain_source.as_utxo_source()` (src/gossip.rs:40-44), `Some` only for
+  bitcoind (src/chain/mod.rs:288-295).
+- ldk-node's RGS client requests `{server_url}/{timestamp}`,
+  `0` on a fresh graph, hourly, 5 s timeout, 15 MiB cap:
+  src/gossip.rs:79-84, src/builder.rs:2306-2307,
+  src/config.rs:125,144,147.
+- rust-lightning's RGS client reads versions 1 and 2, node details only
+  from 2, and rejects a chain hash unlike its graph's:
+  lightning-rapid-gossip-sync/src/processing.rs:74-89, rust-lightning
+  d7a98064.
+- The network: `bitcoin`, `mainnet`, `testnet`, `signet`, `regtest`;
+  anything else panics with "Invalid network": src/config.rs:55-64. The
+  package's check pins that, and exit status 134 (`panic = "abort"`,
+  Cargo.toml:26).
+- The graph and every snapshot use `ChainHash::using_genesis_block` of
+  that network: src/lib.rs:90,226, src/serialization.rs:132. BIP 325:
+  "The genesis block is the same for all signet networks" (Genesis Block
+  and Message Start).
+- `RAPID_GOSSIP_SYNC_SERVER_CACHES_PATH` is lowercased: src/config.rs:85.
+- Database host, user and name from the environment, a password only if
+  set: src/config.rs:89-106; tokio-postgres 0.7.5 takes a host starting
+  with `/` as a socket directory: src/config.rs:274-284. Plain
+  connection: src/lib.rs:188.
+- REST: `blockhashbyheight/<height>.bin`, then the block:
+  src/verifier.rs:86,103, at `BITCOIN_REST_DOMAIN`, `_PORT`, `_PATH`:
+  src/config.rs:109-117.
+- Default `LN_PEERS` is a single node: src/config.rs:375. RGS waits for
+  five connections (src/config.rs:43, src/tracking.rs:85-93) and panics
+  with none: src/tracking.rs:96.
+- LDK 0.1.7 asks a gossip backlog of its first five connections only:
+  lightning/src/routing/gossip.rs:366-368. eclair answers
+  `gossip_timestamp_filter` without a backlog: eclair#2243.
+- Caught up: fewer than 20 new messages in 5 s, with announcements and
+  updates received: src/tracking.rs:123,147. Snapshots start only after:
+  src/lib.rs:163.
+- Snapshot interval: multiples of 10,800 s: src/config.rs:25,46-52.
+  One link per 3-hour step since 2022-01-01 per version, a line logged
+  for each step and each link: src/snapshot.rs:160,166,194,208.
+  Reference timestamp linked for v1 and v2: src/snapshot.rs:151
+  (PR #109). Delete, then rename: src/snapshot.rs:218-224.
+- Graph cache every 10 min, truncated in place: src/lib.rs:149,176.
+- No DELETE outside the tests: `grep -rn DELETE src`. One mainnet
+  operator reported 67,409,921 `channel_updates` rows: RGS issue #104,
+  2025-11-12. Inferred from the schema: about 20-25 GB at that count.
+- CLN on regtest fakes fee estimates unless told not to:
+  plugins/bcli.c:815-816, CLN v26.04.1, which `tests/rgs.nix` uses.
+- `tests/rgs.nix`, 2026-11-30: two CLN nodes open a public channel on
+  regtest; RGS, peered with one, verifies it over REST, stores it, and
+  serializes one full delta of 1 announcement and 2 updates as v1 and
+  v2 (the log counts v1's: src/snapshot.rs:123-130). The v2 snapshot
+  carries regtest's chain hash (`06226e46…88910f`, internal byte
+  order), its reference timestamp is linked in v1 and v2, and group
+  `rgs-regtest` reads it through its link. The generation logged
+  14,349 steps and 28,698 links. Restarting
+  PostgreSQL makes RGS panic at src/lib.rs:192 ("connection error: db
+  error: FATAL: terminating connection due to administrator command")
+  and systemd start it again.
+- Peers, mainnet (mempool.space connectivity ranking and
+  `/api/v1/lightning/nodes/<id>`, skipping ACINQ, an eclair node):
+  CoinGate, LNT.Thailand, block-iad-1, kappa, Sunny Sarah. Mutinynet
+  (mutinynet.com's ranking, its top ten's clearnet nodes with channels):
+  Faucet LND, Olympus by ZEUS, mutiny-zaprite-2, litd-trader-rajat.
+
+## Open questions
+
+- Mainnet's memory, database size and growth, and the time to the first
+  snapshot: unmeasured.
+- Whether the default peers send a full graph, or RGS needs others.
+- Pruning, once the growth rate is known.
