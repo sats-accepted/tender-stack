@@ -2,9 +2,8 @@
 A Lightning service provider's infrastructure. Each service is an upstream
 program that this flake packages and exports as a NixOS module. The
 repository starts on mutinynet and is headed for mainnet, so no module
-assumes a network: where a service needs one, it is an option. The first
-service is VSS (lightningdevkit/vss-server), for a Lightning node built on
-ldk-node that keeps its state there.
+assumes a network: where a service needs one, it is an option. The
+README lists the services.
 
 **The repository is private, but written as if public.** Everything committed
 is permanent: files, commit messages and their history.
@@ -52,9 +51,14 @@ check) and the commit gate, run by the pre-commit hook, which entering the
 dev shell installs. Use `nix develop -c <command>` if not already in the dev
 shell. If a common workflow has no recipe, add one.
 
-A host operation (`nixos-rebuild`, `home-manager switch`, anything run as
-root on the host) is never run by an agent: it goes in the plan as a manual
-step for the maintainer, with the command and the output to expect.
+Hosts import this flake at its `deployed` ref, which only the maintainer
+moves, so a commit reaches a host only when that ref does. A host operation
+(`nixos-rebuild`, `home-manager switch`, anything run as root on the host)
+is never run by an agent: it goes in the plan as a manual step for the
+maintainer, with the command, the rev to deploy and the output to expect.
+A command longer than one line goes in a script under `.scratch/`
+(ignored), with what to expect in a comment, for the maintainer to pipe
+in.
 
 ## Workflow
 ### Planning
@@ -69,7 +73,6 @@ step for the maintainer, with the command and the output to expect.
   longer applies or how the change preserves it. Pure additions are exempt.
 
 ### Building
-- `just check` MUST PASS before asking for review.
 - A commit message says what changed and why; the diff shows how. Name the
   alternatives a decision rejected and what they would have cost. Then pass
   it through the `humanizer` skill (github.com/blader/humanizer).
@@ -105,14 +108,18 @@ step for the maintainer, with the command and the output to expect.
 - **Facts about third parties decay.** An upstream's config key, default,
   feature flag or protocol detail goes in its spec's Evidence with the date
   it was checked and the source: file and line at a pinned commit, or the
-  document. An unattributed fact is a guess.
-- **Cite the source, not the summary.** Read the code or document, and
-  enough around the line to know what section it belongs to.
+  document, read with enough around the line to know its section. An
+  unattributed fact is a guess.
 - **Verify protocol facts in the specifications.** A Lightning or Bitcoin
   claim is checked against the BIP, BOLT or bLIP itself and quoted with its
   section.
 - **Separate what was found from what follows.** State the finding, then the
-  inference, and mark which is which.
+  inference, and mark which is which. A claim about how systemd, the kernel
+  or an upstream behaves at runtime stays an inference until a VM test
+  shows it, and no host depends on it before then.
+- **Tests pin the outcome, not bare failure.** Assert the status, exit code
+  or log line, so an upstream change in how something fails breaks the
+  test.
 - **Repetition is not corroboration.** The third time you rely on a claim is
   the moment to verify it, not to trust it.
 
@@ -124,6 +131,5 @@ step for the maintainer, with the command and the output to expect.
   message naming the fix.
 - A systemd unit runs as a dynamic or dedicated user, with the hardening
   `systemd-analyze security` asks for that the service tolerates.
-- Comments are terse: one line stating the non-obvious fact, nothing more.
-  Design rationale and backstory belong in the commit message (retrievable
-  via `git log -L`), not in the code.
+- Comments are terse: one line stating the non-obvious fact. Rationale
+  goes in the commit message, where `git log -L` finds it.
