@@ -20,38 +20,15 @@ let
   cfg = config.services.lsp.vss-server;
   onLoopback = lib.hasPrefix "127." cfg.bindAddress;
   package = packages.${pkgs.stdenv.hostPlatform.system}.vss-server;
-  postgresql = pkgs.postgresql_18;
-
-  socketDir = "/run/vss-postgresql";
-  stateDir = "/var/lib/vss-postgresql";
-  postgresTimeout = 120;
-  restartSec = 5;
-  dataDir = "${stateDir}/${postgresql.psqlSchema}";
-
-  initdb = pkgs.writeShellScript "vss-postgresql-init" ''
-    set -euo pipefail
-    [ -e ${dataDir}/PG_VERSION ] && exit 0
-    rm -rf ${dataDir}.new
-    for old in ${stateDir}/*/PG_VERSION; do
-      if [ -e "$old" ]; then
-        echo "$old holds a cluster ${dataDir} lacks: upgrade it with pg_upgrade first" >&2
-        exit 1
-      fi
-    done
-    # initdb writes PG_VERSION before it finishes.
-    initdb --pgdata=${dataDir}.new --auth-local=peer --auth-host=reject \
-      --encoding=UTF8 --locale=C --no-instructions
-    mv -T ${dataDir}.new ${dataDir}
-  '';
-
   hardening = import ../hardening.nix;
+  restartSec = 5;
 
-  ensureDatabase = pkgs.writeShellScript "vss-postgresql-ensure" ''
-    psql --host=${socketDir} --dbname=postgres --no-psqlrc --set=ON_ERROR_STOP=1 <<'SQL'
-    SELECT 'CREATE ROLE vss LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'vss') \gexec
-    SELECT 'CREATE DATABASE vss OWNER vss' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'vss') \gexec
-    SQL
-  '';
+  postgres = import ../postgresql.nix { inherit pkgs hardening; } {
+    name = "vss-postgresql";
+    description = "PostgreSQL for vss-server";
+    role = "vss";
+    inherit restartSec;
+  };
 in
 {
   # The name hosts used before services.lsp; setting it warns.
@@ -93,35 +70,7 @@ in
   };
 
   config = mkIf cfg.enable {
-    systemd.services.vss-postgresql = {
-      description = "PostgreSQL for vss-server";
-      path = [ postgresql ];
-      # Five whole cycles: three start phases and the stop, each up to the timeout, then the pause.
-      startLimitIntervalSec = (4 * postgresTimeout + restartSec) * 5;
-      startLimitBurst = 5;
-      serviceConfig = hardening // {
-        User = "vss-postgresql";
-        StateDirectory = "vss-postgresql";
-        StateDirectoryMode = "0700";
-        RuntimeDirectory = "vss-postgresql";
-        RuntimeDirectoryMode = "0755";
-        # Its socket is a path, which a private network namespace still reaches.
-        IPAddressDeny = "any";
-        PrivateNetwork = true;
-        RestrictAddressFamilies = [ "AF_UNIX" ];
-        Restart = "always";
-        RestartSec = restartSec;
-        Type = "notify";
-        # Fast shutdown: https://www.postgresql.org/docs/current/server-shutdown.html
-        KillSignal = "SIGINT";
-        KillMode = "mixed";
-        TimeoutSec = postgresTimeout;
-        ExecStartPre = initdb;
-        # /dev/shm is read-only, so a cluster whose initdb chose posix shared memory would not start.
-        ExecStart = "${postgresql}/bin/postgres -D ${dataDir} -c listen_addresses= -c unix_socket_directories=${socketDir} -c dynamic_shared_memory_type=sysv";
-        ExecStartPost = ensureDatabase;
-      };
-    };
+    systemd.services.vss-postgresql = postgres.service;
 
     systemd.services.vss-server = {
       description = "vss-server, LDK's Versioned Storage Service";
@@ -135,7 +84,7 @@ in
         VSS_PSQL_USERNAME = "vss";
         VSS_PSQL_PASSWORD = "";
         # Percent-encoded, as the URL host it becomes; `%%` escapes systemd's specifiers.
-        VSS_PSQL_ADDRESS = builtins.replaceStrings [ "%" ] [ "%%" ] (lib.escapeURL socketDir);
+        VSS_PSQL_ADDRESS = builtins.replaceStrings [ "%" ] [ "%%" ] (lib.escapeURL postgres.socketDir);
         VSS_PSQL_DEFAULT_DB = "vss";
         VSS_PSQL_VSS_DB = "vss";
         VSS_LOG_LEVEL = cfg.logLevel;
