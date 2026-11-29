@@ -84,6 +84,10 @@
             import ./tests/fulcrum-mainnet.nix { module = self.nixosModules.fulcrum; }
           );
 
+          fulcrum-regtest = pkgs.testers.runNixOSTest (
+            import ./tests/fulcrum-regtest.nix { module = self.nixosModules.fulcrum; }
+          );
+
           vss-server = pkgs.testers.runNixOSTest (
             import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
           );

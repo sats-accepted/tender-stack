@@ -28,10 +28,11 @@ let
   hardening = import ../hardening.nix;
   package = packages.${pkgs.stdenv.hostPlatform.system}.fulcrum;
 
-  # Fulcrum's conventions for mainnet and testnet TCP; it treats signet as testnet.
+  # Fulcrum's mainnet and testnet TCP ports (it treats signet as testnet), and electrs' regtest port.
   networks = {
     mainnet.port = 50001;
     mutinynet.port = 60001;
+    regtest.port = 60401;
   };
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;

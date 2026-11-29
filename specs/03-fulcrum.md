@@ -6,7 +6,7 @@ The first caller is a wallet built on ldk-node that reads the chain
 through an Electrum server. `nixosModules.fulcrum` runs Fulcrum over
 this repository's bitcoind (spec 02), one instance per network under
 `services.lsp.fulcrum.<network>`, for clients on the LAN or the host. It
-serves mainnet and mutinynet.
+serves mainnet and mutinynet, and regtest for a client's own VM tests.
 
 Rejected:
 - nixpkgs 26.05's Fulcrum 1.12.0.1: it speaks Electrum protocol up to
@@ -27,7 +27,8 @@ Rejected:
   `packages.fulcrum` (2.1.4, protocol 1.4 to 1.6) and turns on
   `services.lsp.bitcoind.<network>` with `txindex`.
 - Fulcrum serves Electrum over plain TCP on `bindAddress:port`,
-  loopback by default, port 50001 for mainnet and 60001 for mutinynet.
+  loopback by default, port 50001 for mainnet, 60001 for mutinynet and
+  60401 for regtest.
   It has no TLS, WebSocket, admin or stats listener, and peering is off.
 - It reaches bitcoind's RPC on 127.0.0.1 with the cookie at bitcoind's
   `rpc.cookieFile`, as a member of `rpc.group`. It reads the cookie
@@ -125,6 +126,13 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   (spec 02's Evidence); `tests/fulcrum-mainnet.nix` hashes the header
   Fulcrum serves at height 0 and finds it, on 127.0.0.1 alone
   (2026-11-29).
+- Fulcrum documents no regtest port; 60401 is electrs' default Electrum
+  port for regtest (romanz/electrs dbf13639 src/config.rs:205-211,
+  2026-11-29). On regtest, with no minimum chain work, bitcoind leaves
+  IBD once a block younger than `-maxtipage` is mined (above);
+  `tests/fulcrum-regtest.nix` mines one, Fulcrum serves it at height 1
+  over regtest's genesis block (spec 02's Evidence), and then follows a
+  second to height 2.
 - Fulcrum waits while bitcoind reports height 0 in IBD
   (src/Controller.cpp:1105-1111), downloads blocks while behind
   bitcoind's height (:1187-1194), retries once caught up while bitcoind
@@ -139,8 +147,9 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   `-maxtipage` (src/validation.cpp:3291-3299, src/init.cpp:687-690);
   `tests/fulcrum-lan.nix` raises it so an offline node at genesis is
   not in IBD. The tip must also carry `-minimumchainwork`
-  (src/chain.h:431-437), which is zero on a custom signet and far above
-  genesis on mainnet (src/kernel/chainparams.cpp:141), so
+  (src/chain.h:431-437), which is zero on a custom signet and on regtest
+  and far above genesis on mainnet (src/kernel/chainparams.cpp:487,617,
+  141), so
   `tests/fulcrum-mainnet.nix` sets both (2026-11-29; without it Fulcrum
   logged "bitcoind is still downloading headers" for 15 minutes).
 - A unit under `PrivateDevices=true` and `ProtectSystem=strict` still
