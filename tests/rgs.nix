@@ -73,6 +73,7 @@ in
       environment.systemPackages = [
         bitcoind.package
         pkgs.clightning
+        pkgs.curl
         pkgs.xxd
       ]
       ++ config.systemd.services.rgs-regtest-postgresql.path;
@@ -126,6 +127,18 @@ in
     server.succeed(f"test -s /var/lib/rgs-regtest/symlinks/v2/{reference}.bin")
     server.succeed(f"test -s /var/lib/rgs-regtest/symlinks/{reference}.bin")
 
+    # Served as ldk-node asks: `<server url>/<timestamp>`, with no suffix.
+    http = "http://127.0.0.1:18011/snapshot/v2"
+    server.wait_for_open_port(18011)
+    server.succeed(f"curl -sSf {http}/0 | cmp - {full}")
+    server.succeed(f"curl -sSf -o /dev/null {http}/{reference}")
+    for path in ["/snapshot/v2/1", "/snapshot/v2/0.bin", "/snapshot/0", "/"]:
+        code = server.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' http://127.0.0.1:18011{path}")
+        assert code == "404", (path, code)
+    server.wait_until_succeeds("journalctl -u rgs-regtest-http | grep -q '\"GET /snapshot/v2/0 HTTP/1.1\" 200'")
+    listeners = server.succeed("ss -Hltn sport = 18011").split()
+    assert listeners[3] == "127.0.0.1:18011" and len(listeners) == 5, listeners
+
     assert server.succeed("stat -c '%a %U' /var/lib/rgs-regtest").split() == ["750", "rgs-regtest"]
     # What the serving unit needs: the group alone reads a snapshot through its link.
     server.succeed(f"setpriv --reuid=nobody --regid=rgs-regtest --clear-groups head -c 4 {full} | grep -q LDK")
@@ -133,7 +146,7 @@ in
     listeners = server.succeed("nsenter -t \"$(systemctl show -P MainPID rgs-regtest-postgresql)\" -n ss -Hltn")
     assert listeners == "", f"PostgreSQL listens on TCP: {listeners!r}"
 
-    for unit in ["rgs-regtest", "rgs-regtest-postgresql"]:
+    for unit in ["rgs-regtest", "rgs-regtest-postgresql", "rgs-regtest-http"]:
         pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()
         for d in ["/dev/shm", "/dev/mqueue"]:
             status, out = server.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
@@ -148,5 +161,6 @@ in
 
     server.succeed("systemd-analyze security --no-pager --threshold=11 rgs-regtest.service")
     server.succeed("systemd-analyze security --no-pager --threshold=5 rgs-regtest-postgresql.service")
+    server.succeed("systemd-analyze security --no-pager --threshold=11 rgs-regtest-http.service")
   '';
 }

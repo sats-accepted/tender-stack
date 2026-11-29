@@ -9,6 +9,8 @@ or from a rapid gossip sync (RGS) server, which verifies each channel
 against its own bitcoind. `nixosModules.rgs` runs
 lightningdevkit/rapid-gossip-sync-server for such a client, one
 instance per network: mainnet, mutinynet (a custom signet) and regtest.
+RGS only writes snapshot files, so the module serves them over HTTP
+with nginx, at the URL shape the client asks for.
 
 The binary carries one patch, upstream PR #109, on the fork's branch
 `v2-reference-symlink`: without it, the empty delta a v2 client asks for
@@ -22,6 +24,11 @@ Rejected:
 - v1 snapshots alone: they carry no node addresses or features, which
   a client needs to reach a BOLT12 introduction node it has no channel
   with.
+- static-web-server for serving: whether it maps `/<timestamp>` to
+  `<timestamp>.bin` is unverified; nginx's `try_files` does, and the
+  test pins it.
+- The host's web server: the module would write another service's
+  configuration, and every host would repeat the rewrite.
 
 ## Behaviour
 
@@ -50,7 +57,18 @@ Rejected:
   `rgs-<network>`, which owns database `rgs-<network>`.
 - `/var/lib/rgs-<network>` is mode 0750, owned by `rgs-<network>`, and
   RGS's files in it are readable by group `rgs-<network>`.
-- Neither unit can write the host's `/dev/shm` or `/dev/mqueue`.
+- `rgs-<network>-http.service` runs nginx as a dynamic user in group
+  `rgs-<network>`, and serves plain HTTP on `bindAddress` (default
+  127.0.0.1) and `port` (mainnet 8011, mutinynet 38011, regtest 18011).
+  `GET /snapshot/v2/<timestamp>` answers `symlinks/v2/<timestamp>.bin`,
+  so a client's server URL is `http://<address>:<port>/snapshot/v2`.
+  Every other path, v1 included, gets 404. Requests are logged to the
+  journal.
+- The module opens `port` on `firewall.interfaces` alone (default
+  none). Evaluation fails if interfaces are named while `bindAddress`
+  is on loopback, or if `bindAddress` is beyond loopback with
+  `networking.firewall.enable` off.
+- No unit can write the host's `/dev/shm` or `/dev/mqueue`.
 
 ## Boundaries
 
@@ -62,7 +80,8 @@ not own:
 - pruning: RGS keeps every update it has seen;
 - who reads bitcoind's REST, which it enables: spec 02 lets every local
   user and every `rpc.allowFrom` source read it without credentials;
-- backups: the graph comes back from peers, so none are needed.
+- backups: the graph comes back from peers, so none are needed;
+- TLS: the snapshots are served in plain HTTP.
 
 It assumes the peers send the two-week backlog: LDK asks it of the
 first five connections alone, and an eclair node does not answer.
@@ -79,14 +98,19 @@ first five connections alone, and an eclair node does not answer.
   place) loses that cache: RGS starts from an empty graph and refills
   it from peers. The database is kept.
 - Between deleting the old `snapshots` and `symlinks` and renaming the
-  new ones, every 3 h, a request finds nothing.
+  new ones, every 3 h, a request gets 404.
+- nginx stops: requests fail until systemd restarts it 30 s later; RGS
+  keeps writing. A `bindAddress` not yet configured at boot fails the
+  same way (inferred, untested).
 - The state is lost: RGS resyncs from peers. Clients see the full graph
   again only once RGS's first snapshot is written.
 
 ## Constraints
 
 - The data is public gossip, signed by its nodes; RGS strips the
-  signatures, so a client trusts the server's verification.
+  signatures, so a client trusts the server's verification. Over plain
+  HTTP it also trusts the path: whoever sits on it can alter the graph,
+  so `firewall.interfaces` names links whose path is trusted.
 - The database grows without bound (Evidence). On mainnet it needs
   room on a disk and an operator watching it.
 - Each generation logs three lines per 3-hour step since 2022, one for
@@ -155,6 +179,16 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   PostgreSQL makes RGS panic at src/lib.rs:192 ("connection error: db
   error: FATAL: terminating connection due to administrator command")
   and systemd start it again.
+- RGS has no HTTP listener: nothing in Cargo.toml's `[dependencies]`
+  serves HTTP, and src binds no socket. Its README serves `symlinks`
+  with `python3 -m http.server 8011` as a demo: README.md:8-28.
+- `tests/rgs.nix`, 2026-11-30: `/snapshot/v2/0` returns the bytes of
+  `symlinks/v2/0.bin`, and the reference timestamp returns 200;
+  `/snapshot/v2/1`, `/snapshot/v2/0.bin`, `/snapshot/0` and `/` return
+  404; nginx listens on 127.0.0.1 alone and logs each request to the
+  unit's journal. `tests/rgs-lan.nix`: a LAN machine on the named
+  interface fetches a snapshot; one on the other interface reaches the
+  host but not the port.
 - Peers, mainnet (mempool.space connectivity ranking and
   `/api/v1/lightning/nodes/<id>`, skipping ACINQ, an eclair node):
   CoinGate, LNT.Thailand, block-iad-1, kappa, Sunny Sarah. Mutinynet

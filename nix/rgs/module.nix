@@ -1,4 +1,4 @@
-# Spec 04: RGS, one rapid gossip sync server per network over services.lsp.bitcoind's REST.
+# Spec 04: RGS, one rapid gossip sync server per network over services.lsp.bitcoind's REST, its v2 snapshots served by nginx.
 packages:
 {
   config,
@@ -16,6 +16,7 @@ let
     getExe
     mapAttrs
     mapAttrs'
+    mapAttrsToList
     mkEnableOption
     mkMerge
     mkOption
@@ -32,6 +33,8 @@ let
   networks = {
     mainnet = {
       rgsNetwork = "bitcoin";
+      # RGS README's demo port.
+      httpPort = 8011;
       # mempool.space's connectivity ranking and each node's announced socket, 2026-11-29 (spec 04).
       peers = [
         "0242a4ae0c5bef18048fbecf995094b74bfb0f7391418d71ed394784373f41e4f3@3.124.63.44:9735"
@@ -45,6 +48,7 @@ let
     # A custom signet: signet's genesis, so signet's chain hash.
     mutinynet = {
       rgsNetwork = "signet";
+      httpPort = 38011;
       # mutinynet.com's connectivity ranking and each node's announced socket, 2026-11-29 (spec 04).
       peers = [
         "02465ed5be53d04fde66c9418ff14a5f2267723810176c9212b722e542dc1afb1b@45.79.52.207:9735"
@@ -55,7 +59,10 @@ let
     };
 
     # No public peers: the host names its own.
-    regtest.rgsNetwork = "regtest";
+    regtest = {
+      rgsNetwork = "regtest";
+      httpPort = 18011;
+    };
   };
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
@@ -69,6 +76,36 @@ let
       inherit restartSec;
     }
   ) enabled;
+
+  # Static files need none of nixpkgs' third-party modules.
+  nginx = pkgs.nginx.override { modules = [ ]; };
+
+  onLoopback = name: lib.hasPrefix "127." cfg.${name}.bindAddress;
+
+  # ldk-node asks for `<server url>/<timestamp>`; RGS writes `<timestamp>.bin`.
+  nginxConfig =
+    name:
+    pkgs.writeText "rgs-${name}-http.conf" ''
+      daemon off;
+      pid /run/rgs-${name}-http/nginx.pid;
+      events {}
+      http {
+        access_log syslog:server=unix:/dev/log,nohostname;
+        server_tokens off;
+        types {}
+        default_type application/octet-stream;
+        server {
+          listen ${cfg.${name}.bindAddress}:${toString cfg.${name}.port};
+          location ~ ^/snapshot/v2/([0-9]+)$ {
+            root /var/lib/rgs-${name}/symlinks;
+            try_files /v2/$1.bin =404;
+          }
+          location / {
+            return 404;
+          }
+        }
+      }
+    '';
 
   users = concatMap (name: [
     "rgs-${name}"
@@ -86,6 +123,26 @@ in
         description = "Lightning nodes RGS takes gossip from, as `<node id>@<host>:<port>`. It asks the two-week backlog of the first five that connect, so name nodes that answer it.";
       }
       // optionalAttrs (network ? peers) { default = network.peers; };
+
+    bindAddress = mkOption {
+      type = types.strMatching "((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
+      default = "127.0.0.1";
+      example = "0.0.0.0";
+      description = "IPv4 address the snapshots are served on.";
+    };
+
+    port = mkOption {
+      # nginx runs unprivileged, so it cannot bind below 1024.
+      type = types.ints.between 1024 65535;
+      default = network.httpPort;
+      description = "Port the snapshots are served on, over plain HTTP at `/snapshot/v2/<timestamp>`.";
+    };
+
+    firewall.interfaces = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      description = "Interfaces whose firewall admits `port`. Plain HTTP carries the graph unsigned, so name links whose path is trusted.";
+    };
   }) networks;
 
   config = {
@@ -145,7 +202,51 @@ in
           };
         }
       ) enabled)
+
+      (mapAttrs' (
+        name: _:
+        nameValuePair "rgs-${name}-http" {
+          description = "HTTP server for rgs-${name}'s snapshots";
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = hardening // {
+            # -e: before reading the config, nginx opens its compiled-in log path.
+            ExecStart = "${getExe nginx} -e stderr -c ${nginxConfig name}";
+            DynamicUser = true;
+            SupplementaryGroups = [ "rgs-${name}" ];
+            RuntimeDirectory = "rgs-${name}-http";
+            Restart = "always";
+            RestartSec = restartSec;
+            PrivateUsers = true;
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+              "AF_UNIX"
+            ];
+            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+          };
+        }
+      ) enabled)
     ];
+
+    assertions = concatMap (name: [
+      {
+        assertion = cfg.${name}.firewall.interfaces == [ ] || !onLoopback name;
+        message = "services.lsp.rgs.${name}.firewall.interfaces opens a port rgs-${name}-http does not listen on: set services.lsp.rgs.${name}.bindAddress to an address those interfaces reach, such as 0.0.0.0.";
+      }
+      {
+        assertion = onLoopback name || config.networking.firewall.enable;
+        message = "services.lsp.rgs.${name}.bindAddress is beyond loopback while networking.firewall.enable is off, so nothing the module can see filters rgs-${name}-http's port: enable the firewall or bind to 127.0.0.1.";
+      }
+    ]) (attrNames enabled);
+
+    networking.firewall.interfaces = mkMerge (
+      mapAttrsToList (
+        name: _:
+        genAttrs cfg.${name}.firewall.interfaces (_: {
+          allowedTCPPorts = [ cfg.${name}.port ];
+        })
+      ) enabled
+    );
 
     users = {
       users = genAttrs users (name: {

@@ -106,6 +106,15 @@
 
           rgs = pkgs.testers.runNixOSTest (import ./tests/rgs.nix { module = self.nixosModules.rgs; });
 
+          rgs-assertions = import ./tests/rgs-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.rgs;
+          };
+
+          rgs-lan = pkgs.testers.runNixOSTest (
+            import ./tests/rgs-lan.nix { module = self.nixosModules.rgs; }
+          );
+
           vss-server = pkgs.testers.runNixOSTest (
             import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
           );
