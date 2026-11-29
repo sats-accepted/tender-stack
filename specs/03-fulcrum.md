@@ -88,7 +88,8 @@ it, as spec 01 does.
 - Fulcrum's database cache is 512 MiB whatever the host's RAM.
   `ProcSubset=pid` hides `/proc/meminfo`, the one file Fulcrum reads to
   size its default `db_mem` (a quarter of RAM, capped at 2 GiB, at
-  least 512 MiB), so it takes the floor.
+  least 512 MiB), so it takes the floor. On mutinynet the floor does
+  not slow the initial sync; on mainnet that is open.
 
 ## Evidence
 
@@ -134,10 +135,20 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   opened it is taken as 2 GiB: src/Util.cpp:448-470. On an 8 GiB VM
   Fulcrum logged "DB memory: 512.00 MiB" under this module and
   "DB memory: 1986.19 MiB" with `ProcSubset=all`, 2026-11-25.
+- A host's first mutinynet sync, 2026-11-26 to 2026-11-27, with
+  bitcoind syncing alongside: Fulcrum logged "Block height 3624477,
+  up-to-date" and opened its listener 33 h 37 min after its unit
+  started. Its log showed 29.4 to 29.8 blocks/s in the first minutes
+  and at 48.9% (height 1,772,000); the whole sync averages 30.0. It used
+  633 s of CPU in its first 16.5 h, about 1% of one core. Its database
+  was 578 MiB at 48.9% and 2.6G at the tip (`du -sh`, 2026-11-29).
+  Inference: the second half kept the first half's rate while the
+  database grew past the 512 MiB cache, and the first half left the CPU
+  near idle, so a wait per block (fetching it over RPC or writing it,
+  not measured) bounds the sync, not the cache.
 
 ## Open questions
 
-- Fulcrum's database size on mutinynet, measured on the first sync.
 - Whether mainnet's Fulcrum needs a larger cache, through `db_mem` or
   `ProcSubset=all`, measured by its initial sync time.
 - TLS, if a client off the LAN ever needs it.

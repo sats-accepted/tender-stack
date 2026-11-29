@@ -143,6 +143,8 @@ and that mutinynet's seed peer answers on first start.
 - `-signetblocktime` takes any positive value, but one above the
   two-week retarget timespan makes the retarget interval zero, and Core
   then takes a height modulo zero. The module fixes the value at 30.
+- Mutinynet's data directory, txindex included, takes about 14 GiB, of
+  which 10.9 GiB is block and undo files.
 
 ## Evidence
 
@@ -264,7 +266,11 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   in `ReadOnlyPaths`, and `PrivateIPC=` covers System V IPC and message
   queues: spec 01's Evidence, 2026-11-25. `tests/bitcoind.nix` tries to
   write both inside the unit and sees "Read-only file system".
+- Measured on a host's first mutinynet sync: `getblockchaininfo`
+  reported `size_on_disk` 11,722,524,429 bytes (block and undo files) at
+  height 3,622,486 on 2026-11-26, and `du -sh` of the data directory,
+  txindex and chain state included, was 14G on 2026-11-29.
 
 ## Open questions
 
-- Mutinynet's chain size on disk, measured on the first sync.
+- None.
