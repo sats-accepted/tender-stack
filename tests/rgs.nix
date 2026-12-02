@@ -39,8 +39,14 @@ in
         peers = [ "${nodes.alice.id}@127.0.0.1:${toString nodes.alice.port}" ];
       };
       virtualisation.memorySize = 2048;
-
-      systemd.services = lib.mapAttrs' (
+      systemd.services = {
+        # A tenth of journald's default: one unfiltered generation would be suppressed.
+        rgs-regtest.serviceConfig = {
+          LogRateLimitIntervalSec = "30s";
+          LogRateLimitBurst = 1000;
+        };
+      }
+      // lib.mapAttrs' (
         name: node:
         lib.nameValuePair "cln-${name}" {
           wantedBy = [ "multi-user.target" ];
@@ -107,8 +113,13 @@ in
 
     # RGS starts once it has a peer, and snapshots once it has a channel and both its updates.
     server.wait_until_succeeds("journalctl -u rgs-regtest | grep -q 'caught up with gossip!'", timeout=600)
-    # Each generation links every 3-hour timestamp since 2022, logging each link.
-    server.wait_until_succeeds("journalctl -u rgs-regtest | grep -q 'Sleeping until next snapshot capture'", timeout=900)
+    # Each generation links every 3-hour timestamp since 2022.
+    server.wait_until_succeeds("test -e /var/lib/rgs-regtest/symlinks/v2/0.bin", timeout=900)
+    # Without the filter, a generation logs about 43,000 lines, whatever their wording.
+    lines = int(server.succeed("journalctl -u rgs-regtest -o cat | wc -l"))
+    assert lines < 2000, lines
+    server.wait_until_succeeds("journalctl -u rgs-regtest | grep -q 'Sleeping until next snapshot capture'", timeout=60)
+    server.succeed("journalctl -u rgs-regtest | grep -q 'Symlinking dummy: '")
     server.succeed(
         "journalctl -u rgs-regtest | grep -q "
         "'Persisting 18446744073709551615-second snapshot: .* (3 messages, 1 announcements, 2 updates'"

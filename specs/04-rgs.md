@@ -48,6 +48,9 @@ Rejected:
   and links `symlinks/<timestamp>.bin` and `symlinks/v2/<timestamp>.bin`,
   `0.bin` being the full graph. The snapshot's own reference timestamp
   is linked in both.
+- RGS logs to the journal, minus the two lines it writes per 3-hour
+  step and per link (`i: …` and `Symlinking: …`): the unit discards
+  them before journald's rate limit counts them.
 - A v2 snapshot starts `LDK`, version 2, then the chain hash of the
   network's genesis block: signet's for mutinynet.
 - PostgreSQL follows spec 01's rules for VSS's instance (peer auth on a
@@ -113,9 +116,13 @@ first five connections alone, and an eclair node does not answer.
   so `firewall.interfaces` names links whose path is trusted.
 - The database grows without bound (Evidence). On mainnet it needs
   room on a disk and an operator watching it.
-- Each generation logs three lines per 3-hour step since 2022, one for
-  the step and one per link: about 43,000 lines at `info` every 3 h on
-  2026-11-30, and 24 more each day.
+- Unfiltered, each generation logs three lines per 3-hour step since
+  2022, one for the step and one per link: about 43,100 at `info` on
+  2026-12-02 (14,371 steps) and 24 more each day. That is past
+  journald's default limit (10,000 per 30 s before disk-space
+  scaling), beyond which it drops RGS's lines, warnings included. The
+  filter matches upstream's wording: if upstream rewords those lines,
+  they come back and `tests/rgs.nix` fails.
 
 ## Evidence
 
@@ -179,6 +186,25 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   PostgreSQL makes RGS panic at src/lib.rs:192 ("connection error: db
   error: FATAL: terminating connection due to administrator command")
   and systemd start it again.
+- journald drops a service's messages past 10,000 in 30 s by default,
+  scaled by free disk space, and logs how many: journald.conf(5),
+  RateLimitIntervalSec=. `LogFilterPatterns=` discards a unit's
+  messages matching a `~` pattern: systemd.exec(5), systemd 253 and
+  later; read 2026-12-02 on systemd 260. On the maintainer's desktop
+  the same day, mutinynet's first generation, unfiltered: "Suppressed
+  20954 messages from rgs-mutinynet.service", 22,744 kept, and
+  "Sleeping until next snapshot capture" among those lost.
+- RGS prints each line as `<level> [<module> : <file>, <line>]
+  <message>`: src/types.rs:38. The filter matches the `] ` ending that
+  prefix, then the message.
+- `tests/rgs.nix`, 2026-12-02, with rgs-regtest's log rate limit at
+  1,000 per 30 s (before journald's disk-space scaling): the filtered
+  unit's journal holds fewer than 2,000 lines after its first
+  generation, and "Sleeping until next snapshot capture", logged right
+  after the last link, arrives. Without the filter, the same test
+  fails on the count: the unit's journal held 11,570 lines. Had the
+  filtered lines counted toward the limit, that line would have been
+  dropped as on the desktop.
 - RGS has no HTTP listener: nothing in Cargo.toml's `[dependencies]`
   serves HTTP, and src binds no socket. Its README serves `symlinks`
   with `python3 -m http.server 8011` as a demo: README.md:8-28.

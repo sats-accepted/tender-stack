@@ -191,6 +191,8 @@ in
             UMask = "0027";
             Restart = "always";
             RestartSec = restartSec;
+            # A line per 3-hour step since 2022 and per link, each generation: past journald's rate limit.
+            LogFilterPatterns = "~] (i: [0-9]+, referenced scope|Symlinking):";
             # Not for PostgreSQL: its peer auth would see this uid as nobody.
             PrivateUsers = true;
             RestrictAddressFamilies = [
