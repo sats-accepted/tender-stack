@@ -38,7 +38,7 @@ Rejected:
 - RGS reads blocks over bitcoind's REST on loopback, at the RPC port,
   to verify each channel announcement's funding output.
 - RGS takes gossip from `peers`, as `<node id>@<host>:<port>`. Mainnet
-  and mutinynet default to the five and four nodes in Evidence; regtest
+  and mutinynet default to the five and seven nodes in Evidence; regtest
   has no default and fails evaluation without one.
 - RGS waits for five peers or for every attempt to finish. With none
   connected it exits, and systemd restarts it after 30 s.
@@ -217,9 +217,25 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   host but not the port.
 - Peers, mainnet (mempool.space connectivity ranking and
   `/api/v1/lightning/nodes/<id>`, skipping ACINQ, an eclair node):
-  CoinGate, LNT.Thailand, block-iad-1, kappa, Sunny Sarah. Mutinynet
-  (mutinynet.com's ranking, its top ten's clearnet nodes with channels):
-  Faucet LND, Olympus by ZEUS, mutiny-zaprite-2, litd-trader-rajat.
+  CoinGate, LNT.Thailand, block-iad-1, kappa, Sunny Sarah.
+- Peers, mutinynet, 2026-12-02 (mutinynet.com's
+  `/api/v1/lightning/nodes/rankings/connectivity` and
+  `/api/v1/lightning/nodes/<id>`): of 2026-11-29's four, chosen from the
+  top ten's clearnet nodes with channels, only Faucet LND accepted a
+  connection. On the maintainer's desktop RGS failed 32 times on each of
+  Olympus by ZEUS, mutiny-zaprite-2 and litd-trader-rajat, and a TCP
+  connect to each (bash `/dev/tcp`, 6 s timeout) was refused. The
+  default is the top 30's clearnet nodes that accepted that connect, by
+  channel count, one per host: Faucet LND (463), an unnamed node whose
+  alias is its id's prefix, 035a4e76 (24), yellowcard-collection-test
+  (23), cumulo-mutinynet (19), arc-remote-signing-node (11), Megalith
+  LSP MutinyNet (10), playground-bridge-mutinynet (9).
+  fulfillment-prod-mutinynet-1 (10) shares arc-remote-signing-node's
+  host. Seven rather than five: RGS warns when it is given five or fewer
+  (src/tracking.rs:72) and waits at startup for five connections or
+  every attempt's end, so a spare keeps one dead peer from holding it
+  up. A TCP accept is not a Lightning handshake or a gossip backlog; the
+  host's RGS log shows those.
 
 ## Open questions
 
