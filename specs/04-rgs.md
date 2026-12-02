@@ -43,7 +43,8 @@ Rejected:
 - RGS waits for five peers or for every attempt to finish. With none
   connected it exits, and systemd restarts it after 30 s.
 - Snapshots begin once RGS has taken gossip from a peer and a 5 s window
-  brings fewer than 20 new messages: then every 3 h. Each generation
+  brings fewer than 20 new messages, and then 5 s after each multiple
+  of 3 h since the Unix epoch (00:00 UTC, 03:00, …). Each generation
   writes v1 and v2 snapshots under `/var/lib/rgs-<network>/snapshots`
   and links `symlinks/<timestamp>.bin` and `symlinks/v2/<timestamp>.bin`,
   `0.bin` being the full graph. The snapshot's own reference timestamp
@@ -123,6 +124,13 @@ first five connections alone, and an eclair node does not answer.
   scaling), beyond which it drops RGS's lines, warnings included. The
   filter matches upstream's wording: if upstream rewords those lines,
   they come back and `tests/rgs.nix` fails.
+- Every generation deletes and recreates its links, 2 × ((t −
+  1,640,995,200) / 10,800 + 1) for reference timestamp t: 28,744 at
+  2026-12-02 09:00 UTC, 16 more each day. Every target but the two
+  dummies' is too long for ext4 to keep in the inode, so on ext4 with
+  4 KiB blocks each link takes a block: 112 MiB per network then (`du`
+  114M with the directories), about 23 MiB more a year. Inferred: that
+  much freed and allocated again each generation.
 
 ## Evidence
 
@@ -165,6 +173,9 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   updates received: src/tracking.rs:123,147. Snapshots start only after:
   src/lib.rs:163.
 - Snapshot interval: multiples of 10,800 s: src/config.rs:25,46-52.
+  A generation's reference timestamp is rounded down to a multiple of
+  the interval, and the next waits for the next multiple plus 5 s:
+  src/snapshot.rs:46,55-60,75.
   One link per 3-hour step since 2022-01-01 per version, a line logged
   for each step and each link: src/snapshot.rs:160,166,194,208.
   Reference timestamp linked for v1 and v2: src/snapshot.rs:151
@@ -205,6 +216,28 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   fails on the count: the unit's journal held 11,570 lines. Had the
   filtered lines counted toward the limit, that line would have been
   dropped as on the desktop.
+- A link's target is `../snapshots/` (v2: `../../snapshots/v2/`) and
+  `snapshot__calculated-at:<timestamp>__range:<scope>-scope__previous-sync:<timestamp>.lngossip`,
+  101 bytes at its shortest (v1, scope 10,800); the reference
+  timestamp's dummy is `empty_delta.lngossip`:
+  src/snapshot.rs:70,95,127,139,153,198. ext4
+  stores a symlink's target in the inode "if the target string is less
+  than 60 bytes long", otherwise in data blocks:
+  Documentation/filesystems/ext4/ifork.rst, linux 693c2e04e3f1, read
+  2026-12-02. On the maintainer's desktop (ext4) that day,
+  `symlinks/v2/0.bin`'s target was 113 bytes in 8 512-byte blocks,
+  the link created at 12:00:05 UTC for reference timestamp 12:00.
+- The maintainer's desktop, mutinynet, 2026-12-02. With one peer
+  connected: caught up 15 s after start, `0.bin` 16,373 bytes. Restarted
+  with the seven default peers: "Connected to 5 Lightning peers", each
+  of the seven connected, 03fd9a37 dropped seven times and reconnected;
+  caught up 35 s after start; the database at 1,494 announcements and
+  1,267 updates (10,070 kB, its data directory 66M); `0.bin` 21,636
+  bytes; MemoryPeak 207 MB for RGS and 156 MB for PostgreSQL;
+  `network_graph.bin` 1.1M, `snapshots` 376K, `symlinks` 114M.
+  mutinynet.com counted 946 open channels that day
+  (`/api/v1/lightning/statistics/latest`); what accounts for the
+  database's 548 more announcements is not known.
 - RGS has no HTTP listener: nothing in Cargo.toml's `[dependencies]`
   serves HTTP, and src binds no socket. Its README serves `symlinks`
   with `python3 -m http.server 8011` as a demo: README.md:8-28.
@@ -255,6 +288,7 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
 ## Open questions
 
 - Mainnet's memory, database size and growth, and the time to the first
-  snapshot: unmeasured.
+  snapshot: unmeasured. Mutinynet's on its first day are in Evidence;
+  its growth is not.
 - Whether the default peers send a full graph, or RGS needs others.
 - Pruning, once the growth rate is known.
