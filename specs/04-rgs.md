@@ -38,7 +38,7 @@ Rejected:
 - RGS reads blocks over bitcoind's REST on loopback, at the RPC port,
   to verify each channel announcement's funding output.
 - RGS takes gossip from `peers`, as `<node id>@<host>:<port>`. Mainnet
-  and mutinynet default to the five and seven nodes in Evidence; regtest
+  and mutinynet default to the seven nodes each in Evidence; regtest
   has no default and fails evaluation without one.
 - RGS waits for five peers or for every attempt to finish. With none
   connected it exits, and systemd restarts it after 30 s.
@@ -215,9 +215,24 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   unit's journal. `tests/rgs-lan.nix`: a LAN machine on the named
   interface fetches a snapshot; one on the other interface reaches the
   host but not the port.
-- Peers, mainnet (mempool.space connectivity ranking and
-  `/api/v1/lightning/nodes/<id>`, skipping ACINQ, an eclair node):
-  CoinGate, LNT.Thailand, block-iad-1, kappa, Sunny Sarah.
+- Peers, mainnet, 2026-12-02 (1ml.com's
+  `/node?order=channelcount&json=true`: its top 50 with each node's
+  announced `addresses` and `last_update`, the newest 2026-12-02
+  11:51 UTC): 2026-11-29's five came from mempool.space's connectivity
+  ranking, whose lightning data stops at 2026-06-16
+  (`/api/v1/lightning/statistics/latest`, and each node's `updated_at`);
+  the ranking now returns `[]`. A TCP connect (bash `/dev/tcp`, 6 s
+  timeout) to the sockets mempool.space gives LNT.Thailand and Sunny
+  Sarah timed out; 1ml.com lists Sunny Sarah at another socket and
+  LNT.Thailand outside its top 50. The default is the first seven, by
+  channel count, of the top 30's nodes with an IPv4 socket that accepted
+  that connect and a node announcement from the last 30 days, one per
+  host and per operator (an alias family, such as LNBiG's Hub-1 to
+  Hub-3), without ACINQ, an eclair node: Kraken (498), block-iad-1
+  (443), LNBiG [Hub-1] (412), CoinGate (379), okx (280), 02a98e8c
+  (alias ed528ad49bedd1f7a638a, 265) and Strike (246). BCash_Is_Trash
+  (279) last announced on 2026-07-19. kappa, in 2026-11-29's five, ranks
+  13th. Seven for the reason given for mutinynet's.
 - Peers, mutinynet, 2026-12-02 (mutinynet.com's
   `/api/v1/lightning/nodes/rankings/connectivity` and
   `/api/v1/lightning/nodes/<id>`): of 2026-11-29's four, chosen from the
