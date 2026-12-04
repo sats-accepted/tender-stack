@@ -76,6 +76,10 @@ Rejected:
   pgBackRest's status is ok.
 - Neither job starts PostgreSQL: while it is stopped, as during a
   restore, they fail. They never run at once: one waits for the other.
+- PostgreSQL starts without a mount that holds `backup.directory`, and
+  orders itself after it at boot (from systemd's documentation; the VM
+  test breaks the mount at runtime only); the backup and the check
+  require that mount and fail without it.
 - `pgbackrest-vss-postgresql` runs pgBackRest with this cluster's config
   and stanza, as user `vss-postgresql`.
 - A `backup.directory` that overlaps `/var/lib/vss-postgresql`, `/tmp`,
@@ -93,7 +97,12 @@ for its port. It does not own:
 - TLS, rate limiting and authentication beyond signatures;
 - anything beyond `backup.directory`: the host ships the repository
   off-site with a tool of its choice, reading as root or as
-  `vss-postgresql`, and the disk under it is the host's. Off-site loss
+  `vss-postgresql`, and the disk under it is the host's. The host
+  declares its mount as a systemd mount unit (`fileSystems`) with
+  `nofail`: without the unit the jobs' requirement binds only to the
+  root mount, and without `nofail` a missing disk stops the boot at
+  `local-fs.target`; `x-systemd.device-timeout` bounds how long
+  PostgreSQL waits for a dead disk at boot. Off-site loss
   is bounded by the tool's interval. A copy restores the newest backup
   it holds whole, with the WAL it holds (inferred, Evidence), so the
   tool skips `*.pgbackrest.tmp` files and does not run across the
@@ -145,6 +154,15 @@ stores what it is sent.
   PostgreSQL keeps the segments in `pg_wal` and retries, VSS keeps
   serving, and the check fails within the hour. `pg_wal` grows on the
   cluster's disk until archiving resumes.
+- The repository's disk is not mounted: PostgreSQL starts and VSS
+  serves; archiving fails, leaving at most an empty directory on the
+  disk beneath, since only the jobs, which require the mount, create a
+  repository (`pgbackrest-vss-postgresql stanza-create` run by hand
+  meanwhile would make one there); the check fails on its next run,
+  within the hour, with "Dependency failed". Once the disk is mounted,
+  archiving catches up without a restart, but until PostgreSQL restarts
+  the whole remounted disk is writable to it wherever file modes allow:
+  the mount reaches its namespace read-write.
 - The repository is damaged: the backup unit fails after its backup,
   with pgBackRest's report (`status: error`) or error in its journal.
 
@@ -302,6 +320,16 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   lock`), since
   pgBackRest's own locks do not wait (src/common/lock.c:198,
   `LOCK_NB`).
+- `tests/vss-server-backup.nix` keeps the repository on a second disk;
+  with that disk's mount broken, PostgreSQL and vss-server start, a
+  write is accepted, PostgreSQL logs "archive command failed", no file
+  appears under the mount point, and the check fails with "Dependency
+  failed"; mounted again, the write's segment reaches the repository
+  under the same PostgreSQL process, whose mount namespace then shows
+  the disk at the mount point read-write over the old bind, 2026-12-04.
+- `WantsMountsFor=` is `RequiresMountsFor=` with `Wants=` in place of
+  `Requires=`: systemd.unit(5), systemd 260.5 (man/systemd.unit.xml:
+  950-956).
 - Inferred from those: a copy of the repository taken at any moment
   restores its newest whole backup with the WAL it holds; pgBackRest's
   documentation does not discuss copying a live repository.

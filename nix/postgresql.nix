@@ -166,6 +166,8 @@ in
         after = [ "${name}.service" ];
         # Never starts the cluster, say mid-restore.
         requisite = [ "${name}.service" ];
+        # Fails without the repository's disk rather than write to the one beneath.
+        unitConfig.RequiresMountsFor = [ backup.directory ];
         serviceConfig = hardening // {
           Type = "oneshot";
           User = name;
@@ -226,6 +228,8 @@ in
               # `-`: makeRepo, the first command, creates it.
               ReadWritePaths = [ "-${backup.directory}" ];
             };
+          # Waits for the repository's disk at boot but serves without it; archiving retries until it is back.
+          unitConfig = optionalAttrs backup.enable { WantsMountsFor = [ backup.directory ]; };
         };
       }
       // optionalAttrs backup.enable {

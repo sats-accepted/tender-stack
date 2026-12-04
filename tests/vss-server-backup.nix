@@ -1,7 +1,7 @@
-# Spec 01: VSS with backups: a write before and one after the base backup survive the cluster's loss through a restore.
+# Spec 01: VSS with backups on a second disk: writes before and after the base backup survive the cluster's loss, and VSS outlives the disk.
 { module }:
 let
-  # Upstream's ping test bodies (.github/workflows/ping-tests.yml:60,64 at 406370659b56), and the same for k2:
+  # Upstream's ping test bodies (.github/workflows/ping-tests.yml:60,64 at 406370659b56), and the same for k2 to k4:
   # put k = "kvv" in store "storeId", unconditionally (version -1), then get k.
   put1 = "0A0773746F726549641A150A026B3110FFFFFFFFFFFFFFFFFF011A046B317631";
   get1 = "0A0773746F7265496412026B31";
@@ -10,8 +10,10 @@ let
   get2 = "0A0773746F7265496412026B32";
   stored2 = "120c0a026b3210011a046b327632";
   put3 = "0A0773746F726549641A150A026B3310FFFFFFFFFFFFFFFFFF011A046B337633";
+  put4 = "0A0773746F726549641A150A026B3410FFFFFFFFFFFFFFFFFF011A046B347634";
   alice = "0100000000000000000000000000000000000000000000000000000000000000";
-  repo = "/var/backup/vss";
+  disk = "/mnt/backup";
+  repo = "${disk}/vss";
 in
 {
   name = "vss-server-backup";
@@ -26,6 +28,16 @@ in
           enable = true;
           directory = repo;
           archiveTimeout = 10;
+        };
+      };
+      virtualisation = {
+        emptyDiskImages = [ 512 ];
+        fileSystems.${disk} = {
+          device = "/dev/vdb";
+          fsType = "ext4";
+          autoFormat = true;
+          # As a host must, or a missing disk stops the boot at local-fs.target.
+          options = [ "nofail" ];
         };
       };
       environment.systemPackages = [
@@ -65,6 +77,7 @@ in
 
     server.wait_for_unit("vss-server.service")
     server.wait_for_open_port(8080)
+    assert server.succeed("findmnt -n -o SOURCE --target ${repo}").strip() == "/dev/vdb"
     assert call("putObjects", "${put1}")[0] == 200
 
     # The check timer's first run, a minute after boot, takes the first backup itself.
@@ -131,6 +144,29 @@ in
     segment = walfile()
     assert call("putObjects", "${put3}")[0] == 200
     server.wait_until_succeeds(archived(segment), timeout=60)
+
+    # The repository's disk fails to mount: PostgreSQL starts and VSS serves, archiving fails without writing a file to
+    # the root disk, and the jobs fail on the mount.
+    mount = server.succeed("systemd-escape -p --suffix=mount ${disk}").strip()
+    server.succeed(f"systemctl stop vss-server vss-postgresql {mount}")
+    server.succeed(f"mkdir -p /run/systemd/system/{mount}.d && printf '[Mount]\\nType=xfs\\n' > /run/systemd/system/{mount}.d/broken.conf && systemctl daemon-reload")
+    c = cursor()
+    server.succeed("systemctl start vss-postgresql vss-server")
+    server.wait_for_open_port(8080)
+    server.fail("findmnt ${disk}")
+    segment = walfile()
+    assert call("putObjects", "${put4}")[0] == 200
+    server.wait_until_succeeds(f"journalctl -u vss-postgresql --after-cursor='{c}' | grep -q 'archive command failed with exit code'", timeout=60)
+    assert server.succeed("find ${disk} -type f").strip() == ""
+    server.fail("systemctl start vss-postgresql-backup-check")
+    after(c, "vss-postgresql-backup-check", "Dependency failed for Check")
+
+    # The disk returns: k4's segment reaches it with no restart of PostgreSQL.
+    pid = server.succeed("systemctl show -P MainPID vss-postgresql").strip()
+    server.succeed(f"rm -r /run/systemd/system/{mount}.d && systemctl daemon-reload && systemctl start {mount}")
+    server.wait_until_succeeds(archived(segment), timeout=120)
+    assert server.succeed("systemctl show -P MainPID vss-postgresql").strip() == pid
+    server.succeed("systemctl start vss-postgresql-backup-check")
 
     # systemd-analyze scores exposure in tenths: fail on any regression.
     server.succeed("systemd-analyze security --no-pager --threshold=5 vss-postgresql.service")
