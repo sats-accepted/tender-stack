@@ -92,6 +92,11 @@ in
         SQL
       '';
 
+      # Until its first checkpoint after a start, PostgreSQL forces no archive_timeout switch (spec 01).
+      wakeCheckpointer = pkgs.writeShellScript "${name}-checkpoint" ''
+        psql --host=${socketDir} --dbname=postgres --no-psqlrc --set=ON_ERROR_STOP=1 --command=CHECKPOINT
+      '';
+
       postgresStart = "${postgresql}/bin/postgres -D ${dataDir} -c listen_addresses= -c unix_socket_directories=${socketDir} -c dynamic_shared_memory_type=sysv";
 
       # Outside the cluster's own directory, so a restore leaves it alone; flock needs no cleanup.
@@ -215,7 +220,7 @@ in
                   "${postgresStart} -c archive_mode=on -c archive_timeout=${toString backup.archiveTimeout} \"-carchive_command=${pgbackrestExe} archive-push %%p\""
                 else
                   postgresStart;
-              ExecStartPost = ensureDatabase;
+              ExecStartPost = [ ensureDatabase ] ++ optionals backup.enable [ "-${wakeCheckpointer}" ];
             }
             // optionalAttrs backup.enable {
               # `-`: makeRepo, the first command, creates it.

@@ -63,7 +63,8 @@ Rejected:
   `vss-postgresql`; pgBackRest writes 0640 files and 0750 directories
   inside it. A segment with writes is closed and archived after
   `backup.archiveTimeout` seconds (default 60), so the repository trails
-  the cluster by at most that.
+  the cluster by at most that, from the moment PostgreSQL starts: the
+  module runs a `CHECKPOINT` after each start.
 - `vss-postgresql-backup.service`, on `backup.schedule` (default daily;
   a run missed while the host was off starts at boot), takes a full
   backup, keeps the newest `backup.retention` (default 7) and the WAL
@@ -262,6 +263,15 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   compressibility: src/backend/access/transam/xlog.c:1324-1349
   (PostgreSQL 18.7). An all-zero 16 MiB segment is 541 bytes under zstd
   level 3 (measured).
+- `archive_timeout` forces no switch until the checkpointer first wakes
+  after a start: with writes every 5 s and no checkpoint, PostgreSQL 18.7
+  (and 17) switched no segment in three minutes, then every 10 s once a
+  `CHECKPOINT` ran, and first at 30 s under `checkpoint_timeout = 30`
+  (run locally); in the VM, no switch came in the 46 s after boot.
+  Inferred: the checkpointer's first sleep is sized while recovery is
+  still in progress, when the archive timeout is skipped
+  (src/backend/postmaster/checkpointer.c:571-582), so it lasts
+  `checkpoint_timeout`, five minutes by default.
 - pgBackRest sets its umask to 0000 and writes repository files 0640
   and directories 0750 (`neutral-umask`, default on:
   src/build/config/config.yaml:852-855, src/build/help/help.xml:320);
@@ -284,9 +294,12 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   backup unit fails and PostgreSQL stays stopped; after the cluster is
   deleted and restored, vss-server returns both writes; a backup file
   with a wrong checksum fails the backup unit with `status: error`, and
-  an unparsable WAL segment with `ERROR: [029]`; the backup and the
-  check started together both finish, and without the module's lock the
-  check fails with `ERROR: [050]: unable to acquire lock`, since
+  an unparsable WAL segment with `ERROR: [029]`; after a restart of
+  PostgreSQL, a write reaches the repository within 60 s (a run with the
+  module's `CHECKPOINT` removed timed out there); the backup and the
+  check started together both finish (a run with the module's lock
+  removed failed the check with `ERROR: [050]: unable to acquire
+  lock`), since
   pgBackRest's own locks do not wait (src/common/lock.c:198,
   `LOCK_NB`).
 - Inferred from those: a copy of the repository taken at any moment

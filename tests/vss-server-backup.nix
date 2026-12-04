@@ -9,6 +9,7 @@ let
   put2 = "0A0773746F726549641A150A026B3210FFFFFFFFFFFFFFFFFF011A046B327632";
   get2 = "0A0773746F7265496412026B32";
   stored2 = "120c0a026b3210011a046b327632";
+  put3 = "0A0773746F726549641A150A026B3310FFFFFFFFFFFFFFFFFF011A046B337633";
   alice = "0100000000000000000000000000000000000000000000000000000000000000";
   repo = "/var/backup/vss";
 in
@@ -56,6 +57,12 @@ in
         import json
         return json.loads(server.succeed(f"{pgbackrest} info --output=json"))[0]
 
+    def walfile():
+        return server.succeed(f"{psql} --command='SELECT pg_walfile_name(pg_current_wal_lsn())'").strip()
+
+    def archived(segment):
+        return f"ls ${repo}/archive/vss-postgresql/18-1/{segment[:16]}/{segment}-*.zst"
+
     server.wait_for_unit("vss-server.service")
     server.wait_for_open_port(8080)
     assert call("putObjects", "${put1}")[0] == 200
@@ -68,9 +75,9 @@ in
 
     # k2 lands after the base backup; archive_timeout alone carries its segment to the repository.
     assert call("putObjects", "${put2}")[0] == 200
-    segment = server.succeed(f"{psql} --command='SELECT pg_walfile_name(pg_current_wal_lsn())'").strip()
+    segment = walfile()
     start = time.monotonic()
-    server.wait_until_succeeds(f"ls ${repo}/archive/vss-postgresql/18-1/{segment[:16]}/{segment}-*.zst", timeout=60)
+    server.wait_until_succeeds(archived(segment), timeout=60)
     print(f"{segment} archived after {time.monotonic() - start:.0f} s")
 
     # The module's directory is owner-only; pgBackRest's neutral umask makes its files 0640 inside it.
@@ -117,6 +124,13 @@ in
     server.succeed(f"head -c 16777216 /dev/zero | zstd -q -c > {first}")
     server.fail("systemctl start vss-postgresql-backup")
     after(c, "vss-postgresql-backup", "ERROR: \\[029\\]: first page header in WAL file is expected to be in long format")
+
+    # Right after a start, only archive_timeout can switch the segment k3 lands in.
+    server.succeed("systemctl restart vss-postgresql vss-server")
+    server.wait_for_open_port(8080)
+    segment = walfile()
+    assert call("putObjects", "${put3}")[0] == 200
+    server.wait_until_succeeds(archived(segment), timeout=60)
 
     # systemd-analyze scores exposure in tenths: fail on any regression.
     server.succeed("systemd-analyze security --no-pager --threshold=5 vss-postgresql.service")
