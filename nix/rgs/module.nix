@@ -85,7 +85,7 @@ let
   # Static files need none of nixpkgs' third-party modules.
   nginx = pkgs.nginx.override { modules = [ ]; };
 
-  onLoopback = name: lib.hasPrefix "127." cfg.${name}.bindAddress;
+  listener = import ../listener.nix lib;
 
   # ldk-node asks for `<server url>/<timestamp>`; RGS writes `<timestamp>.bin`.
   nginxConfig =
@@ -118,6 +118,24 @@ let
   ]) (attrNames enabled);
 in
 {
+  imports = [
+    {
+      options.services.lsp.rgs = mapAttrs (
+        _: network:
+        listener.options {
+          bindAddress = "IPv4 address the snapshots are served on.";
+          port = {
+            # nginx runs unprivileged, so it cannot bind below 1024.
+            type = types.ints.between 1024 65535;
+            default = network.httpPort;
+            description = "Port the snapshots are served on, over plain HTTP at `/snapshot/v2/<timestamp>`.";
+          };
+          interfaces = "Interfaces whose firewall admits `port`. Plain HTTP carries the graph unsigned, so name links whose path is trusted.";
+        }
+      ) networks;
+    }
+  ];
+
   options.services.lsp.rgs = mapAttrs (name: network: {
     enable = mkEnableOption "a rapid gossip sync server for ${name}, over services.lsp.bitcoind.${name}'s REST, which it enables, with its own PostgreSQL";
 
@@ -128,26 +146,6 @@ in
         description = "Lightning nodes RGS takes gossip from, as `<node id>@<host>:<port>`. It asks the two-week backlog of the first five that connect, so name nodes that answer it.";
       }
       // optionalAttrs (network ? peers) { default = network.peers; };
-
-    bindAddress = mkOption {
-      type = types.strMatching "((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
-      default = "127.0.0.1";
-      example = "0.0.0.0";
-      description = "IPv4 address the snapshots are served on.";
-    };
-
-    port = mkOption {
-      # nginx runs unprivileged, so it cannot bind below 1024.
-      type = types.ints.between 1024 65535;
-      default = network.httpPort;
-      description = "Port the snapshots are served on, over plain HTTP at `/snapshot/v2/<timestamp>`.";
-    };
-
-    firewall.interfaces = mkOption {
-      type = types.listOf types.str;
-      default = [ ];
-      description = "Interfaces whose firewall admits `port`. Plain HTTP carries the graph unsigned, so name links whose path is trusted.";
-    };
   }) networks;
 
   config = {
@@ -235,24 +233,18 @@ in
       ) enabled)
     ];
 
-    assertions = concatMap (name: [
-      {
-        assertion = cfg.${name}.firewall.interfaces == [ ] || !onLoopback name;
-        message = "services.lsp.rgs.${name}.firewall.interfaces opens a port rgs-${name}-http does not listen on: set services.lsp.rgs.${name}.bindAddress to an address those interfaces reach, such as 0.0.0.0.";
+    assertions = concatMap (
+      name:
+      listener.assertions {
+        cfg = cfg.${name};
+        firewallEnabled = config.networking.firewall.enable;
+        path = "services.lsp.rgs.${name}";
+        server = "rgs-${name}-http";
       }
-      {
-        assertion = onLoopback name || config.networking.firewall.enable;
-        message = "services.lsp.rgs.${name}.bindAddress is beyond loopback while networking.firewall.enable is off, so nothing the module can see filters rgs-${name}-http's port: enable the firewall or bind to 127.0.0.1.";
-      }
-    ]) (attrNames enabled);
+    ) (attrNames enabled);
 
     networking.firewall.interfaces = mkMerge (
-      mapAttrsToList (
-        name: _:
-        genAttrs cfg.${name}.firewall.interfaces (_: {
-          allowedTCPPorts = [ cfg.${name}.port ];
-        })
-      ) enabled
+      mapAttrsToList (name: _: listener.rules cfg.${name}) enabled
     );
 
     users = {

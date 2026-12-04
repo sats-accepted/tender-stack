@@ -18,7 +18,7 @@ let
     ;
 
   cfg = config.services.lsp.vss-server;
-  onLoopback = lib.hasPrefix "127." cfg.bindAddress;
+  listener = import ../listener.nix lib;
   package = packages.${pkgs.stdenv.hostPlatform.system}.vss-server;
   hardening = import ../hardening.nix;
   restartSec = 5;
@@ -31,24 +31,23 @@ let
   };
 in
 {
-  # The name hosts used before services.lsp; setting it warns.
-  imports = [ (mkRenamedOptionModule [ "services" "vss-server" ] [ "services" "lsp" "vss-server" ]) ];
+  imports = [
+    # The name hosts used before services.lsp; setting it warns.
+    (mkRenamedOptionModule [ "services" "vss-server" ] [ "services" "lsp" "vss-server" ])
+    {
+      options.services.lsp.vss-server = listener.options {
+        bindAddress = "IPv4 address vss-server listens on.";
+        port = {
+          default = 8080;
+          description = "Port vss-server listens on; the endpoint is `http://<address>:<port>/vss`.";
+        };
+        interfaces = "Interfaces whose firewall admits `port`. Signature auth admits any key, so these are its gatekeeper.";
+      };
+    }
+  ];
 
   options.services.lsp.vss-server = {
     enable = mkEnableOption "vss-server, LDK's Versioned Storage Service, with signature auth and its own PostgreSQL";
-
-    bindAddress = mkOption {
-      type = types.strMatching "((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
-      default = "127.0.0.1";
-      example = "0.0.0.0";
-      description = "IPv4 address vss-server listens on.";
-    };
-
-    port = mkOption {
-      type = types.port;
-      default = 8080;
-      description = "Port vss-server listens on; the endpoint is `http://<address>:<port>/vss`.";
-    };
 
     logLevel = mkOption {
       type = types.enum [
@@ -60,12 +59,6 @@ in
       ];
       default = "info";
       description = "Log level for vss-server and every crate it links. A failed get, put or list appears only from `debug`, a failed delete only from `trace`; `debug` also logs each PostgreSQL statement with its parameters.";
-    };
-
-    firewall.interfaces = mkOption {
-      type = types.listOf types.str;
-      default = [ ];
-      description = "Interfaces whose firewall admits `port`. Signature auth admits any key, so these are its gatekeeper.";
     };
   };
 
@@ -106,16 +99,12 @@ in
       };
     };
 
-    assertions = [
-      {
-        assertion = cfg.firewall.interfaces == [ ] || !onLoopback;
-        message = "services.lsp.vss-server.firewall.interfaces opens a port vss-server does not listen on: set services.lsp.vss-server.bindAddress to an address those interfaces reach, such as 0.0.0.0.";
-      }
-      {
-        assertion = onLoopback || config.networking.firewall.enable;
-        message = "services.lsp.vss-server.bindAddress is beyond loopback while networking.firewall.enable is off, so nothing the module can see filters vss-server's port: enable the firewall or bind to 127.0.0.1.";
-      }
-    ];
+    assertions = listener.assertions {
+      inherit cfg;
+      firewallEnabled = config.networking.firewall.enable;
+      path = "services.lsp.vss-server";
+      server = "vss-server";
+    };
 
     users = {
       users = genAttrs [ "vss" "vss-postgresql" ] (name: {
@@ -125,8 +114,6 @@ in
       groups = genAttrs [ "vss" "vss-postgresql" ] (_: { });
     };
 
-    networking.firewall.interfaces = genAttrs cfg.firewall.interfaces (_: {
-      allowedTCPPorts = [ cfg.port ];
-    });
+    networking.firewall.interfaces = listener.rules cfg;
   };
 }
