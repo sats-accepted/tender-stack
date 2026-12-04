@@ -9,6 +9,7 @@ packages:
 let
   inherit (lib)
     attrNames
+    attrValues
     concatMap
     concatStringsSep
     filterAttrs
@@ -72,13 +73,17 @@ let
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
 
+  postgresql = import ../postgresql.nix { inherit lib pkgs hardening; };
+
   postgres = mapAttrs (
     name: _:
-    (import ../postgresql.nix { inherit lib pkgs hardening; }).cluster {
+    postgresql.cluster {
       name = "rgs-${name}-postgresql";
       description = "PostgreSQL for rgs-${name}";
       role = "rgs-${name}";
       inherit restartSec;
+      inherit (cfg.${name}) backup;
+      backupOption = "services.lsp.rgs.${name}.backup";
     }
   ) enabled;
 
@@ -146,6 +151,8 @@ in
         description = "Lightning nodes RGS takes gossip from, as `<node id>@<host>:<port>`. It asks the two-week backlog of the first five that connect, so name nodes that answer it.";
       }
       // optionalAttrs (network ? peers) { default = network.peers; };
+
+    backup = postgresql.backupOptions "rgs-${name}-postgresql";
   }) networks;
 
   config = {
@@ -155,9 +162,7 @@ in
     }) enabled;
 
     systemd.services = mkMerge [
-      (mapAttrs' (
-        name: _: nameValuePair "rgs-${name}-postgresql" postgres.${name}.services."rgs-${name}-postgresql"
-      ) enabled)
+      (mkMerge (map (p: p.services) (attrValues postgres)))
 
       (mapAttrs' (
         name: network:
@@ -235,6 +240,10 @@ in
       ) enabled)
     ];
 
+    systemd.timers = mkMerge (map (p: p.timers) (attrValues postgres));
+
+    environment.systemPackages = concatMap (p: p.packages) (attrValues postgres);
+
     assertions = concatMap (
       name:
       listener.assertions {
@@ -243,6 +252,7 @@ in
         path = "services.lsp.rgs.${name}";
         server = "rgs-${name}-http";
       }
+      ++ postgres.${name}.assertions
     ) (attrNames enabled);
 
     networking.firewall.interfaces = mkMerge (

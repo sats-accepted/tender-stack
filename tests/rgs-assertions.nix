@@ -78,6 +78,65 @@ let
       };
       expected = [ "services.lsp.rgs.regtest.firewall.interfaces" ];
     };
+    testBackupInState = {
+      expr = failing {
+        services.lsp.rgs.mutinynet.backup = {
+          enable = true;
+          directory = "/var/lib/rgs-mutinynet-postgresql/backup";
+        };
+      };
+      expected = [ "services.lsp.rgs.mutinynet.backup.directory" ];
+    };
+    # Mainnet's backup is checked beside mutinynet's.
+    testBackupInStateMainnet = {
+      expr = failing {
+        services.lsp.rgs.mainnet = {
+          enable = true;
+          backup = {
+            enable = true;
+            directory = "/tmp/rgs-mainnet";
+          };
+        };
+        services.lsp.rgs.mutinynet.backup = {
+          enable = true;
+          directory = "/mnt/backup/rgs-mutinynet";
+        };
+      };
+      expected = [ "services.lsp.rgs.mainnet.backup.directory" ];
+    };
+    # Each network's cluster takes its own setting: mutinynet's on, mainnet's off.
+    testBackupPerNetwork = {
+      expr =
+        let
+          config = evaluate {
+            services.lsp.rgs = {
+              mainnet.enable = true;
+              mutinynet = {
+                enable = true;
+                backup = {
+                  enable = true;
+                  directory = "/mnt/backup/rgs-mutinynet";
+                };
+              };
+            };
+          };
+          archives =
+            unit: lib.hasInfix "archive_mode=on" config.systemd.services.${unit}.serviceConfig.ExecStart;
+        in
+        {
+          mutinynet = archives "rgs-mutinynet-postgresql";
+          mainnet = archives "rgs-mainnet-postgresql";
+          timers = lib.filter (lib.hasPrefix "rgs-") (lib.attrNames config.systemd.timers);
+        };
+      expected = {
+        mutinynet = true;
+        mainnet = false;
+        timers = [
+          "rgs-mutinynet-postgresql-backup"
+          "rgs-mutinynet-postgresql-backup-check"
+        ];
+      };
+    };
     testRegtestNeedsPeers = {
       expr =
         let

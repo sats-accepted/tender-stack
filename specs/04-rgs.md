@@ -59,6 +59,9 @@ Rejected:
   private network namespace, System V shared memory, the version guard
   in `/var/lib/rgs-<network>-postgresql/<major>`). RGS connects as role
   `rgs-<network>`, which owns database `rgs-<network>`.
+- `backup.*` (default off) backs that cluster up as spec 01 does VSS's,
+  under unit and wrapper names from `rgs-<network>-postgresql`; each
+  network's setting reaches its own cluster alone.
 - `/var/lib/rgs-<network>` is mode 0750, owned by `rgs-<network>`, and
   RGS's files in it are readable by group `rgs-<network>`.
 - `rgs-<network>-http.service` runs nginx as a dynamic user in group
@@ -84,7 +87,11 @@ not own:
 - pruning: RGS keeps every update it has seen;
 - who reads bitcoind's REST, which it enables: spec 02 lets every local
   user and every `rpc.allowFrom` source read it without credentials;
-- backups: the graph comes back from peers, so none are needed;
+- backups beyond spec 01's: the graph comes back from peers, so the
+  module needs none and leaves `backup.enable` off; a host turns it on
+  to restart from a backup rather than resync, at the cost of
+  `retention` full copies of a database that is never pruned, plus WAL
+  archived every `archiveTimeout` while gossip arrives;
 - TLS: the snapshots are served in plain HTTP.
 
 It assumes the peers send the two-week backlog: LDK asks it of the
@@ -292,3 +299,5 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   its growth is not.
 - Whether the default peers send a full graph, or RGS needs others.
 - Pruning, once the growth rate is known.
+- Whether mutinynet's backup is cheap enough to turn on: its WAL rate
+  is unmeasured.
