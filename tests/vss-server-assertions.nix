@@ -24,6 +24,28 @@ let
       lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.vss-server." a.message) config.assertions
     );
 
+  backupIn = directory: {
+    services.lsp.vss-server.backup = {
+      enable = true;
+      inherit directory;
+    };
+  };
+
+  # Whether the directory's type admits it.
+  admitted =
+    directory:
+    let
+      inherit
+        (pkgs.nixos [
+          module
+          { system.stateVersion = lib.trivial.release; }
+          (backupIn directory)
+        ])
+        config
+        ;
+    in
+    (builtins.tryEval config.services.lsp.vss-server.backup.directory).success;
+
   wrong = lib.runTests {
     testLoopbackWithoutFirewall = {
       expr = failing {
@@ -64,6 +86,45 @@ let
         };
       };
       expected = [ ];
+    };
+    testBackupOnAnotherDisk = {
+      expr = failing (backupIn "/mnt/backup/vss");
+      expected = [ ];
+    };
+    testBackupInState = {
+      expr = failing (backupIn "/var/lib/vss-postgresql/backup");
+      expected = [ "services.lsp.vss-server.backup.directory" ];
+    };
+    testBackupAboveState = {
+      expr = failing (backupIn "/var/lib");
+      expected = [ "services.lsp.vss-server.backup.directory" ];
+    };
+    # Each unit has its own /tmp, and /run's directories go at stop.
+    testBackupInTmp = {
+      expr = failing (backupIn "/tmp/vss");
+      expected = [ "services.lsp.vss-server.backup.directory" ];
+    };
+    testBackupInRun = {
+      expr = failing (backupIn "/run/vss");
+      expected = [ "services.lsp.vss-server.backup.directory" ];
+    };
+    testBackupTypes = {
+      expr = map admitted [
+        "/mnt/backup/vss"
+        "/mnt/backup/vss/"
+        "/mnt/../var/lib/vss-postgresql"
+        "/mnt/./vss"
+        "relative/vss"
+        "/mnt/back up"
+      ];
+      expected = [
+        true
+        false
+        false
+        false
+        false
+        false
+      ];
     };
     testOldNameReachesOption = {
       expr = failing { services.vss-server.firewall.interfaces = [ "eth1" ]; };

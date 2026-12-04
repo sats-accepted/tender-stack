@@ -23,11 +23,14 @@ let
   hardening = import ../hardening.nix;
   restartSec = 5;
 
-  postgres = import ../postgresql.nix { inherit pkgs hardening; } {
+  postgresql = import ../postgresql.nix { inherit lib pkgs hardening; };
+  postgres = postgresql.cluster {
     name = "vss-postgresql";
     description = "PostgreSQL for vss-server";
     role = "vss";
     inherit restartSec;
+    inherit (cfg) backup;
+    backupOption = "services.lsp.vss-server.backup";
   };
 in
 {
@@ -60,51 +63,59 @@ in
       default = "info";
       description = "Log level for vss-server and every crate it links. A failed get, put or list appears only from `debug`, a failed delete only from `trace`; `debug` also logs each PostgreSQL statement with its parameters.";
     };
+
+    backup = postgresql.backupOptions "vss-postgresql";
   };
 
   config = mkIf cfg.enable {
-    systemd.services.vss-postgresql = postgres.service;
+    systemd.timers = postgres.timers;
 
-    systemd.services.vss-server = {
-      description = "vss-server, LDK's Versioned Storage Service";
-      wantedBy = [ "multi-user.target" ];
-      startLimitIntervalSec = 60;
-      startLimitBurst = 5;
-      wants = [ "vss-postgresql.service" ];
-      after = [ "vss-postgresql.service" ];
-      environment = {
-        VSS_BIND_ADDRESS = "${cfg.bindAddress}:${toString cfg.port}";
-        VSS_PSQL_USERNAME = "vss";
-        VSS_PSQL_PASSWORD = "";
-        # Percent-encoded, as the URL host it becomes; `%%` escapes systemd's specifiers.
-        VSS_PSQL_ADDRESS = builtins.replaceStrings [ "%" ] [ "%%" ] (lib.escapeURL postgres.socketDir);
-        VSS_PSQL_DEFAULT_DB = "vss";
-        VSS_PSQL_VSS_DB = "vss";
-        VSS_LOG_LEVEL = cfg.logLevel;
-        VSS_LOG_FILE = "/dev/null";
-      };
-      serviceConfig = hardening // {
-        User = "vss";
-        SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
-        ExecStart = getExe package;
-        # Not for PostgreSQL: its peer auth would see this uid as nobody.
-        PrivateUsers = true;
-        Restart = "on-failure";
-        RestartSec = restartSec;
-        RestrictAddressFamilies = [
-          "AF_INET"
-          "AF_INET6"
-          "AF_UNIX"
-        ];
+    environment.systemPackages = postgres.packages;
+
+    systemd.services = postgres.services // {
+      vss-server = {
+        description = "vss-server, LDK's Versioned Storage Service";
+        wantedBy = [ "multi-user.target" ];
+        startLimitIntervalSec = 60;
+        startLimitBurst = 5;
+        wants = [ "vss-postgresql.service" ];
+        after = [ "vss-postgresql.service" ];
+        environment = {
+          VSS_BIND_ADDRESS = "${cfg.bindAddress}:${toString cfg.port}";
+          VSS_PSQL_USERNAME = "vss";
+          VSS_PSQL_PASSWORD = "";
+          # Percent-encoded, as the URL host it becomes; `%%` escapes systemd's specifiers.
+          VSS_PSQL_ADDRESS = builtins.replaceStrings [ "%" ] [ "%%" ] (lib.escapeURL postgres.socketDir);
+          VSS_PSQL_DEFAULT_DB = "vss";
+          VSS_PSQL_VSS_DB = "vss";
+          VSS_LOG_LEVEL = cfg.logLevel;
+          VSS_LOG_FILE = "/dev/null";
+        };
+        serviceConfig = hardening // {
+          User = "vss";
+          SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+          ExecStart = getExe package;
+          # Not for PostgreSQL: its peer auth would see this uid as nobody.
+          PrivateUsers = true;
+          Restart = "on-failure";
+          RestartSec = restartSec;
+          RestrictAddressFamilies = [
+            "AF_INET"
+            "AF_INET6"
+            "AF_UNIX"
+          ];
+        };
       };
     };
 
-    assertions = listener.assertions {
-      inherit cfg;
-      firewallEnabled = config.networking.firewall.enable;
-      path = "services.lsp.vss-server";
-      server = "vss-server";
-    };
+    assertions =
+      listener.assertions {
+        inherit cfg;
+        firewallEnabled = config.networking.firewall.enable;
+        path = "services.lsp.vss-server";
+        server = "vss-server";
+      }
+      ++ postgres.assertions;
 
     users = {
       users = genAttrs [ "vss" "vss-postgresql" ] (name: {

@@ -17,6 +17,17 @@ Rejected:
   first boot, and PostgreSQL's peer auth resolves vss-server's uid to a
   name the same way (the second inferred). See the module's commit
   message, `git log --grep DynamicUser`.
+- Nightly `pg_dump` for backups: up to a day of writes lost, and a store
+  restored to any earlier point can make a client broadcast a revoked
+  commitment (Failure modes).
+- Archiving with PostgreSQL's own `archive_command` and `pg_basebackup`:
+  the durable copy, idempotent re-push, history files, retention and
+  verification become this repository's shell and tests; pgBackRest
+  already does each.
+- nixpkgs' `services.pgbackrest`: one global config, tied to
+  `services.postgresql`.
+- The module shipping backups off-site: provider settings and
+  credentials would become options.
 
 ## Behaviour
 
@@ -46,6 +57,30 @@ Rejected:
 - Logs go to the journal alone, at `logLevel` (default `info`). A failed
   get, put or list appears only from `debug`, a failed delete only from
   `trace`.
+- With `backup.enable` (default off), PostgreSQL archives every WAL
+  segment through pgBackRest into the repository at `backup.directory`,
+  zstd-compressed. The directory is 0700 and owned by
+  `vss-postgresql`; pgBackRest writes 0640 files and 0750 directories
+  inside it. A segment with writes is closed and archived after
+  `backup.archiveTimeout` seconds (default 60), so the repository trails
+  the cluster by at most that.
+- `vss-postgresql-backup.service`, on `backup.schedule` (default daily;
+  a run missed while the host was off starts at boot), takes a full
+  backup, keeps the newest `backup.retention` (default 7) and the WAL
+  back to the oldest of them, then verifies the repository and fails if
+  pgBackRest reports any damage.
+- `vss-postgresql-backup-check.service`, a minute after it is activated
+  and hourly, takes a full backup if the repository has none, forces a
+  WAL switch and waits for that segment to arrive, and fails unless
+  pgBackRest's status is ok.
+- Neither job starts PostgreSQL: while it is stopped, as during a
+  restore, they fail. They never run at once: one waits for the other.
+- `pgbackrest-vss-postgresql` runs pgBackRest with this cluster's config
+  and stanza, as user `vss-postgresql`.
+- A `backup.directory` that overlaps `/var/lib/vss-postgresql`, `/tmp`,
+  `/var/tmp` or `/run`, or has a `.` or `..` component, fails
+  evaluation. With backups off, the units are those of a module without
+  the option.
 
 ## Boundaries
 
@@ -55,7 +90,13 @@ for its port. It does not own:
   create storage, so the interfaces named are the gatekeeper and the host
   decides what reaches them;
 - TLS, rate limiting and authentication beyond signatures;
-- backups of `/var/lib/vss-postgresql`;
+- anything beyond `backup.directory`: the host ships the repository
+  off-site with a tool of its choice, reading as root or as
+  `vss-postgresql`, and the disk under it is the host's. Off-site loss
+  is bounded by the tool's interval. A copy restores the newest backup
+  it holds whole, with the WAL it holds (inferred, Evidence), so the
+  tool skips `*.pgbackrest.tmp` files and does not run across the
+  backup's schedule;
 - upgrading a cluster to a new PostgreSQL major version.
 
 It checks `networking.firewall.enable`, not that a firewall started or
@@ -73,9 +114,38 @@ stores what it is sent.
   five starts in a window of five full start-and-stop cycles the unit is
   failed and shows in `systemctl --failed`. vss-server gives up after
   five starts in a minute.
-- The cluster is lost: every node's state in it is lost, and a node that
-  restores from VSS sees an empty store. On mutinynet that costs test
-  coins; on mainnet it would cost channel state.
+- The cluster is lost without backups: every node's state in it is
+  lost, and a node that restores from VSS sees an empty store. On
+  mutinynet that costs test coins; on mainnet it would cost channel
+  state.
+- The cluster is lost with backups: the restore below brings back every
+  write up to the last archived segment. Writes after it are lost: up to
+  `archiveTimeout`, plus the segment still open if `pg_wal` went with
+  the cluster.
+- A restore costs a client that wrote after the restore point more than
+  those writes (inferred from rust-lightning, Evidence): its stored
+  ChannelManager is normally behind its monitors, so at startup LDK
+  force-closes and broadcasts the monitor's newest commitment, which the
+  client has since revoked, and BOLT 5 lets the peer take the channel.
+  Otherwise it refuses to start or aborts at reconnect. Such a client
+  must not start against the restored store; it recovers by LDK's
+  procedure (an empty ChannelManager and no monitors, after the peer
+  force-closes). A client cannot detect the rollback itself: ldk-node
+  writes every key unconditionally.
+- Restore: `systemctl stop vss-server vss-postgresql`; move the damaged
+  `/var/lib/vss-postgresql/<major>` aside if it is still there; `runuser
+  -u vss-postgresql -- pgbackrest-vss-postgresql restore`, which takes
+  the newest backup and replays every archived segment; `systemctl
+  start vss-postgresql` and then `vss-postgresql-backup`, since the
+  restored cluster starts a new timeline. Start vss-server only once
+  every client that wrote after the restore point has been told not to
+  start its node.
+- Archiving fails (the directory unwritable or missing, its disk full):
+  PostgreSQL keeps the segments in `pg_wal` and retries, VSS keeps
+  serving, and the check fails within the hour. `pg_wal` grows on the
+  cluster's disk until archiving resumes.
+- The repository is damaged: the backup unit fails after its backup,
+  with pgBackRest's report (`status: error`) or error in its journal.
 
 ## Constraints
 
@@ -160,9 +230,75 @@ Read 2026-11-23 unless stated; vss-server at 406370659b56.
   effective user ID ... user does not exist"): the module's first VM test
   run, 2026-11-22, recorded in its commit message; no test reproduces it.
 
+Backups, read 2026-12-04 unless stated. ldk-node 179b4b26 and
+rust-lightning d7a98064 are the revisions lightningdevkit/ldk-server
+ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
+(pkgs/by-name/pg/pgbackrest/package.nix:23), read in its source.
+- ldk-node writes every key with version -1 and no global version:
+  src/io/vss_store.rs:568,576 (deletes :614); reads drop the stored
+  version (:551). vss-server resets a key's version to 1 on each such
+  write: impls/src/postgres_store.rs:397,470-476. The protocol leaves
+  global versioning to clients that store it: api/src/proto/vss.proto:50-67.
+- A ChannelManager stale against its monitor: "The channel will be
+  force-closed and the latest commitment transaction from the
+  ChannelMonitor broadcast": lightning/src/ln/channelmanager.rs:19619-19647,
+  carried out by chain/channelmonitor.rs:4365-4378. A monitor stale
+  against the manager fails the read with `DangerousValue`
+  (channelmanager.rs:19991-20006). Proof at reconnect that the node is
+  behind panics before any broadcast: ln/channel.rs:10825-10838.
+- Inferred from those: monitors persist before each message and the
+  manager lazily, so a store restored to before a client's last channel
+  update holds a monitor whose newest commitment the client has revoked.
+- BOLT 5, "Revoked Transaction Close Handling": "the other node in the
+  channel can use its revocation private key to claim all the funds
+  from the channel's original funding transaction"; "Failing a Channel",
+  Requirements: "if the node knows or assumes its channel state is
+  outdated: MUST NOT broadcast its *last commitment transaction*."
+  lightning/bolts 191462825ae3.
+- `archive_timeout`: "archived files that are closed early due to a
+  forced switch are still the same length as completely full files ...
+  settings of a minute or so are usually reasonable": PostgreSQL 18
+  docs, 19.5.3 Archiving. A switched segment's remainder is zeroed for
+  compressibility: src/backend/access/transam/xlog.c:1324-1349
+  (PostgreSQL 18.7). An all-zero 16 MiB segment is 541 bytes under zstd
+  level 3 (measured).
+- pgBackRest sets its umask to 0000 and writes repository files 0640
+  and directories 0750 (`neutral-umask`, default on:
+  src/build/config/config.yaml:852-855, src/build/help/help.xml:320);
+  the VM test reads those modes.
+- pgBackRest connects by libpq to `pg1-socket-path` (src/db/helper.c:35);
+  `archive-push` takes no lock (src/build/config/config.yaml,
+  `archive-push`); repository files are written to
+  `*.pgbackrest.tmp`, synced and renamed (src/storage/posix/write.c:
+  200-225), and a backup's manifest last (src/command/backup/backup.c:
+  2463-2470); `verify` writes its report only under `--output=text`
+  (its default is `none`: src/build/config/config.yaml, `output`), only
+  when it counts damage, and exits 0 either way
+  (src/command/verify/verify.c:1853-1886; a backup file with a wrong
+  checksum gave `status: error` and exit 0, run locally); a WAL segment
+  it cannot parse is an error exit instead; `restore` creates a missing
+  data directory (src/command/restore/restore.c:1167).
+- `tests/vss-server-backup.nix`, 2026-12-04: the check's first run takes
+  the first backup; a write after it reaches the repository in about 10
+  s with `archiveTimeout = 10`, unforced; with PostgreSQL stopped the
+  backup unit fails and PostgreSQL stays stopped; after the cluster is
+  deleted and restored, vss-server returns both writes; a backup file
+  with a wrong checksum fails the backup unit with `status: error`, and
+  an unparsable WAL segment with `ERROR: [029]`; the backup and the
+  check started together both finish, and without the module's lock the
+  check fails with `ERROR: [050]: unable to acquire lock`, since
+  pgBackRest's own locks do not wait (src/common/lock.c:198,
+  `LOCK_NB`).
+- Inferred from those: a copy of the repository taken at any moment
+  restores its newest whole backup with the WAL it holds; pgBackRest's
+  documentation does not discuss copying a live repository.
+
 ## Open questions
 
-- Backups of `/var/lib/vss-postgresql` before the store holds anything
-  worth more than test coins.
+- A synchronous replica, which loses no committed write, before the
+  store holds mainnet channel state: any rollback costs the clients
+  active in its window.
+- Rollback detection in ldk-node: send and persist `global_version`, and
+  compare it before reading channel state.
 - A patch scoping `logLevel` to vss-server's own crates, if the journal's
   size at `debug` becomes a problem.

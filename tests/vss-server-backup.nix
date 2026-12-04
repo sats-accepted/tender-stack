@@ -1,0 +1,126 @@
+# Spec 01: VSS with backups: a write before and one after the base backup survive the cluster's loss through a restore.
+{ module }:
+let
+  # Upstream's ping test bodies (.github/workflows/ping-tests.yml:60,64 at 406370659b56), and the same for k2:
+  # put k = "kvv" in store "storeId", unconditionally (version -1), then get k.
+  put1 = "0A0773746F726549641A150A026B3110FFFFFFFFFFFFFFFFFF011A046B317631";
+  get1 = "0A0773746F7265496412026B31";
+  stored1 = "120c0a026b3110011a046b317631";
+  put2 = "0A0773746F726549641A150A026B3210FFFFFFFFFFFFFFFFFF011A046B327632";
+  get2 = "0A0773746F7265496412026B32";
+  stored2 = "120c0a026b3210011a046b327632";
+  alice = "0100000000000000000000000000000000000000000000000000000000000000";
+  repo = "/var/backup/vss";
+in
+{
+  name = "vss-server-backup";
+
+  nodes.server =
+    { config, pkgs, ... }:
+    {
+      imports = [ module ];
+      services.lsp.vss-server = {
+        enable = true;
+        backup = {
+          enable = true;
+          directory = repo;
+          archiveTimeout = 10;
+        };
+      };
+      environment.systemPackages = [
+        (pkgs.writers.writePython3Bin "vss-call" {
+          libraries = [ pkgs.python3Packages.coincurve ];
+        } (builtins.readFile ./vss-call.py))
+      ]
+      ++ config.systemd.services.vss-postgresql.path
+      ++ [ pkgs.zstd ];
+    };
+
+  testScript = ''
+    import time
+
+    pgbackrest = "runuser -u vss-postgresql -- /run/current-system/sw/bin/pgbackrest-vss-postgresql"
+    psql = "runuser -u vss-postgresql -- psql --host=/run/vss-postgresql --dbname=postgres --tuples-only --no-align"
+
+    def call(path, body):
+        status, _, response = server.succeed(f"vss-call http://127.0.0.1:8080/vss/{path} ${alice} {body}").strip().partition(" ")
+        return int(status), response
+
+    def after(cursor, unit, text):
+        server.succeed(f"journalctl -u {unit} --after-cursor='{cursor}' | grep -q '{text}'")
+
+    def cursor():
+        return server.succeed("journalctl --show-cursor -n 0 | sed -n 's/^-- cursor: //p'").strip()
+
+    def info():
+        import json
+        return json.loads(server.succeed(f"{pgbackrest} info --output=json"))[0]
+
+    server.wait_for_unit("vss-server.service")
+    server.wait_for_open_port(8080)
+    assert call("putObjects", "${put1}")[0] == 200
+
+    # The check timer's first run, a minute after boot, takes the first backup itself.
+    server.wait_until_succeeds("journalctl -u vss-postgresql-backup-check | grep -q 'backup command end: completed successfully'", timeout=180)
+    server.wait_until_succeeds("systemctl show -P Result vss-postgresql-backup-check | grep -qx success")
+    status = info()
+    assert status["status"]["code"] == 0 and [b["type"] for b in status["backup"]] == ["full"], status
+
+    # k2 lands after the base backup; archive_timeout alone carries its segment to the repository.
+    assert call("putObjects", "${put2}")[0] == 200
+    segment = server.succeed(f"{psql} --command='SELECT pg_walfile_name(pg_current_wal_lsn())'").strip()
+    start = time.monotonic()
+    server.wait_until_succeeds(f"ls ${repo}/archive/vss-postgresql/18-1/{segment[:16]}/{segment}-*.zst", timeout=60)
+    print(f"{segment} archived after {time.monotonic() - start:.0f} s")
+
+    # The module's directory is owner-only; pgBackRest's neutral umask makes its files 0640 inside it.
+    label = status["backup"][0]["label"]
+    modes = server.succeed(
+        f"stat -c '%a %U' ${repo} ${repo}/archive/vss-postgresql ${repo}/archive/vss-postgresql/18-1/{segment[:16]}/{segment}-*.zst ${repo}/backup/vss-postgresql/{label}/backup.manifest"
+    ).split("\n")
+    assert modes[:4] == ["700 vss-postgresql", "750 vss-postgresql", "640 vss-postgresql", "640 vss-postgresql"], modes
+
+    # The jobs never start the cluster: a timer firing mid-restore must not.
+    server.succeed("systemctl stop vss-server vss-postgresql")
+    c = cursor()
+    server.fail("systemctl start vss-postgresql-backup")
+    after(c, "vss-postgresql-backup", "Dependency failed for Full pgBackRest backup")
+    assert server.succeed("systemctl is-active vss-postgresql || true").strip() == "inactive"
+
+    # Lose the cluster, restore it, and read both writes back through vss-server.
+    cluster = server.succeed("ls /var/lib/vss-postgresql | grep -vx pgbackrest").strip()
+    server.succeed(f"rm -rf /var/lib/vss-postgresql/{cluster}")
+    server.succeed(f"{pgbackrest} restore")
+    server.succeed("systemctl start vss-postgresql vss-server")
+    server.wait_for_open_port(8080)
+    assert call("getObject", "${get1}") == (200, "${stored1}"), call("getObject", "${get1}")
+    assert call("getObject", "${get2}") == (200, "${stored2}"), call("getObject", "${get2}")
+
+    # Archiving resumes on the restored cluster's new timeline. Started together, as the timers can at midnight,
+    # the backup and the check queue on one lock rather than fail on pgBackRest's.
+    c = cursor()
+    server.succeed("systemctl start --no-block vss-postgresql-backup vss-postgresql-backup-check")
+    for unit in ["vss-postgresql-backup", "vss-postgresql-backup-check"]:
+        server.wait_until_succeeds(f"journalctl -u {unit} --after-cursor='{c}' | grep -q -e 'Finished' -e 'Failed'", timeout=120)
+        after(c, unit, "Finished")
+    assert len(info()["backup"]) == 2
+
+    # A backup file whose content no longer matches its checksum: verify counts it, prints the report and exits 0.
+    c = cursor()
+    server.succeed(f"echo 17 | zstd -q -c > ${repo}/backup/vss-postgresql/{label}/pg_data/PG_VERSION.zst")
+    server.fail("systemctl start vss-postgresql-backup")
+    after(c, "vss-postgresql-backup", "status: error")
+
+    # A WAL segment it cannot parse: verify exits with an error instead.
+    first = server.succeed("ls ${repo}/archive/vss-postgresql/18-1/0000000100000000/*.zst | head -1").strip()
+    c = cursor()
+    server.succeed(f"head -c 16777216 /dev/zero | zstd -q -c > {first}")
+    server.fail("systemctl start vss-postgresql-backup")
+    after(c, "vss-postgresql-backup", "ERROR: \\[029\\]: first page header in WAL file is expected to be in long format")
+
+    # systemd-analyze scores exposure in tenths: fail on any regression.
+    server.succeed("systemd-analyze security --no-pager --threshold=5 vss-postgresql.service")
+    server.succeed("systemd-analyze security --no-pager --threshold=5 vss-postgresql-backup.service")
+    server.succeed("systemd-analyze security --no-pager --threshold=5 vss-postgresql-backup-check.service")
+  '';
+}

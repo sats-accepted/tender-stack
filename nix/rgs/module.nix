@@ -74,7 +74,7 @@ let
 
   postgres = mapAttrs (
     name: _:
-    import ../postgresql.nix { inherit pkgs hardening; } {
+    (import ../postgresql.nix { inherit lib pkgs hardening; }).cluster {
       name = "rgs-${name}-postgresql";
       description = "PostgreSQL for rgs-${name}";
       role = "rgs-${name}";
@@ -155,7 +155,9 @@ in
     }) enabled;
 
     systemd.services = mkMerge [
-      (mapAttrs' (name: _: nameValuePair "rgs-${name}-postgresql" postgres.${name}.service) enabled)
+      (mapAttrs' (
+        name: _: nameValuePair "rgs-${name}-postgresql" postgres.${name}.services."rgs-${name}-postgresql"
+      ) enabled)
 
       (mapAttrs' (
         name: network:
