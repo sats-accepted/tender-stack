@@ -266,20 +266,8 @@ in
 
       packages = optionals backup.enable [ pgbackrest ];
 
-      # The cluster's own state, and places each unit sees its own copy of or loses at stop.
-      assertions = optionals backup.enable (
-        map
-          (dir: {
-            assertion =
-              !lib.hasPrefix "${dir}/" "${backup.directory}/" && !lib.hasPrefix "${backup.directory}/" "${dir}/";
-            message = "${backupOption}.directory overlaps ${dir}: ${backup.directory} must be outside it, ideally on another disk.";
-          })
-          [
-            stateDir
-            "/tmp"
-            "/var/tmp"
-            "/run"
-          ]
-      );
+      # For nix/backups.nix.
+      backupDirectories = optionalAttrs backup.enable { "${backupOption}.directory" = backup.directory; };
+      stateDirectories = [ stateDir ];
     };
 }

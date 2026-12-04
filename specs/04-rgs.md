@@ -61,7 +61,9 @@ Rejected:
   `rgs-<network>`, which owns database `rgs-<network>`.
 - `backup.*` (default off) backs that cluster up as spec 01 does VSS's,
   under unit and wrapper names from `rgs-<network>-postgresql`; each
-  network's setting reaches its own cluster alone.
+  network's setting reaches its own cluster alone. A repository may not
+  enter `/var/lib/rgs-<network>`, which no cluster's user can reach,
+  nor overlap another cluster's.
 - `/var/lib/rgs-<network>` is mode 0750, owned by `rgs-<network>`, and
   RGS's files in it are readable by group `rgs-<network>`.
 - `rgs-<network>-http.service` runs nginx as a dynamic user in group

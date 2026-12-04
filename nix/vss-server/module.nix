@@ -35,6 +35,7 @@ let
 in
 {
   imports = [
+    ../backups.nix
     # The name hosts used before services.lsp; setting it warns.
     (mkRenamedOptionModule [ "services" "vss-server" ] [ "services" "lsp" "vss-server" ])
     {
@@ -69,6 +70,10 @@ in
 
   config = mkIf cfg.enable {
     systemd.timers = postgres.timers;
+
+    services.lsp.internal = {
+      inherit (postgres) backupDirectories stateDirectories;
+    };
 
     environment.systemPackages = postgres.packages;
 
@@ -108,14 +113,12 @@ in
       };
     };
 
-    assertions =
-      listener.assertions {
-        inherit cfg;
-        firewallEnabled = config.networking.firewall.enable;
-        path = "services.lsp.vss-server";
-        server = "vss-server";
-      }
-      ++ postgres.assertions;
+    assertions = listener.assertions {
+      inherit cfg;
+      firewallEnabled = config.networking.firewall.enable;
+      path = "services.lsp.vss-server";
+      server = "vss-server";
+    };
 
     users = {
       users = genAttrs [ "vss" "vss-postgresql" ] (name: {

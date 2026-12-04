@@ -82,10 +82,11 @@ Rejected:
   require that mount and fail without it.
 - `pgbackrest-vss-postgresql` runs pgBackRest with this cluster's config
   and stanza, as user `vss-postgresql`.
-- A `backup.directory` that overlaps `/var/lib/vss-postgresql`, `/tmp`,
-  `/var/tmp` or `/run`, or has a `.` or `..` component, fails
-  evaluation. With backups off, the units are those of a module without
-  the option.
+- A `backup.directory` that overlaps `/tmp`, `/var/tmp`, `/run`, the
+  state of a PostgreSQL cluster or RGS instance this flake runs on the
+  host, or another cluster's backup directory, or that has a `.` or
+  `..` component, fails evaluation. With backups off, the units are
+  those of a module without the option.
 
 ## Boundaries
 

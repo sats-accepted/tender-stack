@@ -124,6 +124,7 @@ let
 in
 {
   imports = [
+    ../backups.nix
     {
       options.services.lsp.rgs = mapAttrs (
         _: network:
@@ -242,6 +243,14 @@ in
 
     systemd.timers = mkMerge (map (p: p.timers) (attrValues postgres));
 
+    services.lsp.internal = {
+      backupDirectories = mkMerge (map (p: p.backupDirectories) (attrValues postgres));
+      # RGS's state is 0750 to rgs-<network>, which no cluster's user can traverse.
+      stateDirectories =
+        concatMap (p: p.stateDirectories) (attrValues postgres)
+        ++ map (name: "/var/lib/rgs-${name}") (attrNames enabled);
+    };
+
     environment.systemPackages = concatMap (p: p.packages) (attrValues postgres);
 
     assertions = concatMap (
@@ -252,7 +261,6 @@ in
         path = "services.lsp.rgs.${name}";
         server = "rgs-${name}-http";
       }
-      ++ postgres.${name}.assertions
     ) (attrNames enabled);
 
     networking.firewall.interfaces = mkMerge (

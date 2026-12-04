@@ -1,5 +1,10 @@
 # Spec 04: RGS, the module's assertions and regtest's missing peers, evaluated without a VM.
-{ pkgs, module }:
+{
+  pkgs,
+  module,
+  # For backup repositories that clash across modules.
+  vss,
+}:
 let
   inherit (pkgs) lib;
 
@@ -103,6 +108,75 @@ let
         };
       };
       expected = [ "services.lsp.rgs.mainnet.backup.directory" ];
+    };
+    testBackupsShareDirectory = {
+      expr = failing {
+        services.lsp.rgs.mainnet = {
+          enable = true;
+          backup = {
+            enable = true;
+            directory = "/mnt/backup/rgs";
+          };
+        };
+        services.lsp.rgs.mutinynet.backup = {
+          enable = true;
+          directory = "/mnt/backup/rgs/mutinynet";
+        };
+      };
+      expected = [
+        "services.lsp.rgs.mainnet.backup.directory"
+        "services.lsp.rgs.mutinynet.backup.directory"
+      ];
+    };
+    # RGS's state is 0750 to rgs-mutinynet: mainnet's cluster could not reach a repository in it.
+    testBackupInOtherState = {
+      expr = failing {
+        services.lsp.rgs.mainnet = {
+          enable = true;
+          backup = {
+            enable = true;
+            directory = "/var/lib/rgs-mutinynet/backup";
+          };
+        };
+      };
+      expected = [ "services.lsp.rgs.mainnet.backup.directory" ];
+    };
+    # Both modules load nix/backups.nix once and check each other's repositories.
+    testBackupShareWithVss = {
+      expr =
+        let
+          inherit
+            (pkgs.nixos [
+              module
+              vss
+              { system.stateVersion = lib.trivial.release; }
+              {
+                services.lsp.vss-server = {
+                  enable = true;
+                  backup = {
+                    enable = true;
+                    directory = "/mnt/backup";
+                  };
+                };
+                services.lsp.rgs.mutinynet = {
+                  enable = true;
+                  backup = {
+                    enable = true;
+                    directory = "/mnt/backup/rgs";
+                  };
+                };
+              }
+            ])
+            config
+            ;
+        in
+        map (a: lib.head (lib.splitString " " a.message)) (
+          lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp." a.message) config.assertions
+        );
+      expected = [
+        "services.lsp.rgs.mutinynet.backup.directory"
+        "services.lsp.vss-server.backup.directory"
+      ];
     };
     # Each network's cluster takes its own setting: mutinynet's on, mainnet's off.
     testBackupPerNetwork = {

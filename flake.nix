@@ -109,6 +109,7 @@
           rgs-assertions = import ./tests/rgs-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.rgs;
+            vss = self.nixosModules.vss-server;
           };
 
           rgs-lan = pkgs.testers.runNixOSTest (
