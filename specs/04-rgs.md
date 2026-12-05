@@ -247,6 +247,14 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   mutinynet.com counted 946 open channels that day
   (`/api/v1/lightning/statistics/latest`); what accounts for the
   database's 548 more announcements is not known.
+- The maintainer's desktop, mutinynet, 2026-12-05, unarchived (WAL
+  position, `pg_stat_wal`): the database 38 MB, its data directory 94M;
+  426 MB of WAL in 2 days 19 h since initdb (152 MB a day, the first
+  sync included), 0.98 MB in a 15-minute window (94 MB a day); 67,442
+  full-page images among 534,058 records. Inferred with spec 01's
+  Evidence (a switched segment's zeroed remainder is 541 bytes under
+  zstd): archived, that WAL after zst plus under 1 MB a day of
+  switches.
 - RGS has no HTTP listener: nothing in Cargo.toml's `[dependencies]`
   serves HTTP, and src binds no socket. Its README serves `symlinks`
   with `python3 -m http.server 8011` as a demo: README.md:8-28.
@@ -301,5 +309,5 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   its growth is not.
 - Whether the default peers send a full graph, or RGS needs others.
 - Pruning, once the growth rate is known.
-- Whether mutinynet's backup is cheap enough to turn on: its WAL rate
-  is unmeasured.
+- Mutinynet's archived WAL a day, read from its repository rather than
+  inferred from one unarchived window.

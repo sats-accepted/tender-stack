@@ -331,6 +331,21 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
 - `WantsMountsFor=` is `RequiresMountsFor=` with `Wants=` in place of
   `Requires=`: systemd.unit(5), systemd 260.5 (man/systemd.unit.xml:
   950-956).
+- The maintainer's desktop, 2026-12-05, 16 h after archiving began: 948
+  segments archived in 956 minutes, so `archiveTimeout` switched one
+  nearly every minute; the repository 753M, of which the two full
+  backups are 9.4 and 10 MB, so about 1.1 GB of WAL a day after zst;
+  the cluster 37.9 MB, the `vss` database 15 MB; `pg_stat_wal` 4,859 MB
+  in 11 days 21 h since initdb, 257,084 full-page images among 6.2M
+  records. The WAL position moved 251,658,368 bytes (15 segments) in 15
+  minutes: each switch skips to the segment's end, so it counts 16 MiB a
+  minute whatever was written.
+- The same host, 2026-12-05: a restore of the newest full backup into a
+  scratch directory took 12.6 s, and replaying its 14 h of WAL (about
+  860 segments) 50 s; the restored `vss_db` matched the live one on its
+  164 rows and largest `sort_order`, and its newest `last_updated_at`
+  was 60 s behind the live one. `pg_ctl -w` returns once recovery
+  starts, before replay ends, even with `hot_standby` off.
 - Inferred from those: a copy of the repository taken at any moment
   restores its newest whole backup with the WAL it holds; pgBackRest's
   documentation does not discuss copying a live repository.
@@ -342,5 +357,8 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   active in its window.
 - Rollback detection in ldk-node: send and persist `global_version`, and
   compare it before reading channel state.
+- What rewrites the store every minute, at about 1.1 GB of archived WAL
+  a day for a 15 MB database, and whether `wal_compression` would cut
+  the full-page images.
 - A patch scoping `logLevel` to vss-server's own crates, if the journal's
   size at `debug` becomes a problem.
