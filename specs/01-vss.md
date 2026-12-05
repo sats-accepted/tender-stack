@@ -346,6 +346,16 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   164 rows and largest `sort_order`, and its newest `last_updated_at`
   was 60 s behind the live one. `pg_ctl -w` returns once recovery
   starts, before replay ends, even with `hot_standby` off.
+- The same host, 2026-12-05, over five minutes (`pg_stat_user_tables`,
+  `vss_db`): 6 to 9 small updates a minute, and in four of the minutes
+  one 733,568-byte value rewritten (368 TOAST chunks inserted and 368
+  deleted); at that rate about 0.85 GB a day, most of the 1.1 GB of WAL
+  archived a day. ldk-node rewrites its BDK wallet's whole merged
+  `tx_graph` under one key whenever a persist's change set touches it
+  (src/wallet/persist.rs:180-183), and syncs the on-chain wallet every
+  80 s by default (src/config.rs:28). Inferred: the value is one
+  client's `tx_graph`, rewritten on each sync; its ciphertext does not
+  compress.
 - Inferred from those: a copy of the repository taken at any moment
   restores its newest whole backup with the WAL it holds; pgBackRest's
   documentation does not discuss copying a live repository.
@@ -357,8 +367,9 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   active in its window.
 - Rollback detection in ldk-node: send and persist `global_version`, and
   compare it before reading channel state.
-- What rewrites the store every minute, at about 1.1 GB of archived WAL
-  a day for a 15 MB database, and whether `wal_compression` would cut
-  the full-page images.
+- Archived WAL grows with each client's wallet history times its sync
+  rate, since ldk-node rewrites the whole `tx_graph` (Evidence): most of
+  1.1 GB a day for one client's 733 KB. Writing only the change would be
+  a client-side change.
 - A patch scoping `logLevel` to vss-server's own crates, if the journal's
   size at `debug` becomes a problem.
