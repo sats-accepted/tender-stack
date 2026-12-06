@@ -79,6 +79,12 @@ Rejected:
   supports them, and forwards A. With a channel, it splices that much of
   its own coins in, sends `splice_locked` at once, and forwards A once
   the client has sent its own, at the client's `inbound_splice_min_depth`.
+- A force-close by the LSP broadcasts its zero-fee commitment (version 3,
+  no fee, a 0-sat P2A output) with a child that pays for both, from the
+  wallet's confirmed coins, through bitcoind's `submitpackage`. Once the
+  client's `to_self_delay` on the LSP's output has passed (144 blocks
+  from an LDK Node client by default, at most `maxClientToSelfDelay`),
+  the node sweeps that output to its wallet.
 - The node keeps its state in `/var/lib/ldk-server-<network>`, mode 0700:
   ldk-node's SQLite store, the admin API's TLS key and macaroons, and
   `keys_mnemonic`, the seed, written 0600 on first start. The seed's
@@ -286,12 +292,28 @@ pinned in LS Cargo.lock:1412-1414, 1585-1587.
   127.0.0.1:13536 alone. `systemd-analyze security`: 1.1. With the
   password file gone, the start fails with status 243 and "Failed to set
   up credentials".
+- `tests/ldk-server-lsps2.nix`, 2026-12-06, force-close: the LSP's
+  bitcoind peers with a second Core v32.1 node alone, which mines every
+  block from here on. With a confirmed coin in the LSP's wallet, its
+  force-close of the 8,004 sat channel reaches that node by P2P: a
+  version 3 commitment spending the funding output, with base fee 0 and
+  outputs of 0 sat to `OP_1 <0x4e73>`, 4,000 to the client and 4,004 to
+  the LSP, and a child, spending the anchor, that pays the fee. One
+  block mined there holds both. The wallet's anchor reserve falls from
+  50,000 sat (two channels) to 25,000. The LSP's 4,004 sat becomes
+  claimable 143 blocks after the confirmation, when the node broadcasts
+  a sweep of it. Once the sweep has six confirmations, the channel has
+  left `lightning_balances` and the wallet holds the sweep's output;
+  `pending_balances_from_channel_closures` still lists the sweep,
+  which LDK prunes only 4,037 blocks after it confirms
+  (`PRUNE_DELAY_BLOCKS`, RL lightning/src/util/sweep.rs:46-47,628-640).
 
 ## Open questions
 
 - Mutinynet's relay path for a zero-fee commitment package: every hop
   from our bitcoind to the block producer needs Core v29's policy, and
-  the producer must mine it.
+  the producer must mine it. The VM test shows one hop, between two
+  Core v32.1 nodes.
 - Whether a payment below 1,010,102 msat fails at the channel, as the
   client's 1,000 sat reserve on the LSP's side implies (inferred: RL
   lightning/src/ln/channel.rs:7268, 5949-5950); the test shows 1,010,102

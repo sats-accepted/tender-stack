@@ -1,4 +1,4 @@
-# Spec 05: the LSP serves LSPS2 on regtest to an LDK Node client: LSPS0 discovery, JIT invoices, a zero-conf open, then splices.
+# Spec 05: the LSP serves LSPS2 on regtest to an LDK Node client: LSPS0 discovery, JIT invoices, a zero-conf open, splices, a force-close.
 { module, package }:
 let
   # Test-only: share/rpcauth/rpcauth.py ldk-server-regtest test-only-password
@@ -10,6 +10,9 @@ let
     "client"
     "payer"
   ];
+
+  minerPort = 18544;
+  minerRpcPort = 18545;
 in
 {
   name = "ldk-server-lsps2";
@@ -46,17 +49,43 @@ in
       environment.etc."ldk-server-regtest-rpc-password".text = password;
       virtualisation.memorySize = 2048;
 
-      systemd.services = lib.genAttrs (map (p: "ldk-${p}") peers) (name: {
-        serviceConfig = {
-          Type = "notify";
-          ExecStart = "${lib.getExe package} /var/lib/${name}/config.toml";
-          StateDirectory = name;
+      services.bitcoind = {
+        # The module's bitcoind learns blocks and relays transactions only through this peer.
+        regtest.extraCmdlineOptions = [ "-connect=127.0.0.1:${toString minerPort}" ];
+        # Test-only: a second bitcoind, standing in for a network's block producer.
+        miner = {
+          enable = true;
+          inherit (bitcoind) package;
+          port = minerPort;
+          rpc.port = minerRpcPort;
+          extraCmdlineOptions = [
+            "-regtest"
+            "-bind=127.0.0.1"
+          ];
         };
-      });
+      };
+
+      systemd.services =
+        lib.genAttrs (map (p: "ldk-${p}") peers) (name: {
+          serviceConfig = {
+            Type = "notify";
+            ExecStart = "${lib.getExe package} /var/lib/${name}/config.toml";
+            StateDirectory = name;
+          };
+        })
+        // {
+          bitcoind-regtest = {
+            wants = [ "bitcoind-miner.service" ];
+            after = [ "bitcoind-miner.service" ];
+          };
+        };
 
       environment.systemPackages = [
         (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
           exec ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
+        '')
+        (pkgs.writeShellScriptBin "bitcoin-cli-miner" ''
+          exec ${bitcoind.package}/bin/bitcoin-cli -regtest -datadir=/var/lib/bitcoind-miner -rpcport=${toString minerRpcPort} "$@"
         '')
       ]
       ++ map (
@@ -114,6 +143,7 @@ in
         server.succeed(f"systemctl start ldk-{name}")
 
     server.wait_for_unit("ldk-server-regtest.service")
+    server.wait_until_succeeds("bitcoin-cli-regtest getconnectioncount | grep -qx 1", timeout=60)
     server.succeed("bitcoin-cli-regtest generatetodescriptor 101 'raw(51)'")
     lsp_id = call(lsp, "get-node-info")["node_id"]
 
@@ -183,6 +213,22 @@ in
     def wait_log(unit, line):
         server.wait_until_succeeds(f"journalctl -u {unit} -o cat | grep -F {shlex.quote(line)}", timeout=60)
 
+    def mine_with(txid, n):
+        """Mines n blocks once txid is in the mempool."""
+        server.wait_until_succeeds(f"bitcoin-cli-regtest getmempoolentry {txid}", timeout=60)
+        mine(n)
+
+    def broadcast_splice(nth):
+        """The txid of the LSP's nth splice, once broadcast."""
+        # LDK logs one of two lines, depending on whether the client's tx_signatures arrive before the LSP's own.
+        txids = (
+            "journalctl -u ldk-server-regtest -o cat"
+            " | grep -oE 'Broadcasting (signed interactive funding transaction|interactively funded transaction with txid) [0-9a-f]{64}'"
+            " | grep -oE '[0-9a-f]{64}$'"
+        )
+        server.wait_until_succeeds(f"[ $({txids} | wc -l) -ge {nth} ]", timeout=60)
+        return server.succeed(f"{txids} | sed -n {nth}p").strip()
+
     def lsp_wallet_synced():
         """Waits for the LSP's on-chain wallet to sync after now, so it sees the coins just mined."""
         now = int(server.succeed("date +%s"))
@@ -198,8 +244,9 @@ in
         server.wait_until_succeeds(f"{lsp} get-balances | grep -q '\"spendable_onchain_balance_sats\": [1-9]'", timeout=120)
         server.wait_until_succeeds("ldk-payer get-balances | grep -q '\"spendable_onchain_balance_sats\": [1-9]'", timeout=120)
         server.succeed(f"ldk-payer open-channel {lsp_id} 127.0.0.1:19735 1000000sat")
-        server.wait_until_succeeds("bitcoin-cli-regtest getmempoolinfo | grep -q '\"size\": 1,'", timeout=60)
-        mine(6)
+        retry(lambda _: [c.get("funding_txo") is not None for c in channels("ldk-payer")] == [True], timeout_seconds=60)
+        [opened] = channels("ldk-payer")
+        mine_with(opened["funding_txo"]["txid"], 6)
         server.wait_until_succeeds("ldk-payer list-channels | grep -q '\"is_usable\": true'", timeout=120)
 
     with subtest("first receive, at the minimum: a zero-conf zero-fee channel"):
@@ -228,7 +275,7 @@ in
         wait_log("ldk-server-regtest", "Splicing 2000sats into channel")
         wait_log("ldk-server-regtest", "to our peer upon exchanging tx_signatures")
         wait_log("ldk-client", "Waiting for enough confirmations to send splice_locked")
-        mine(6)
+        mine_with(broadcast_splice(1), 6)
         assert outcome(payment) == "SUCCEEDED"
         channel = the_channel()
         assert channel["channel_value_sats"] == 4002, channel
@@ -243,12 +290,94 @@ in
         wait_log("ldk-server-regtest", "back rather than opening a channel beside its channel: AboveHtlcMaximum")
         payment = pay(2020203)
         wait_log("ldk-server-regtest", "Splicing 4000sats into channel")
-        mine(6)
+        mine_with(broadcast_splice(2), 6)
         assert outcome(payment) == "SUCCEEDED"
         channel = the_channel()
         assert channel["channel_value_sats"] == 8004, channel
         assert channel["outbound_capacity_msat"] == 4000000, channel
         assert channel["counterparty_outbound_htlc_maximum_msat"] == 2000000, channel
         assert len(payments("ldk-client")) == 3
+
+    def mempool(cli):
+        return json.loads(server.succeed(f"{cli} getrawmempool true"))
+
+    def mine_at_miner(n):
+        """Mines on the second bitcoind only, then waits for the LSP's to follow."""
+        server.succeed(f"bitcoin-cli-miner generatetodescriptor {n} 'raw(51)'")
+        tip = server.succeed("bitcoin-cli-miner getbestblockhash").strip()
+        server.wait_until_succeeds(f"bitcoin-cli-regtest getbestblockhash | grep -qx {tip}", timeout=60)
+        return tip
+
+    def closing_balances(field, kind):
+        """The LSP's balances of that kind from the closed channel."""
+        return [
+            body
+            for b in call(lsp, "get-balances")[field]
+            for k, body in b["balance_type"].items()
+            if k == kind and body.get("channel_id") == closing["channel_id"]
+        ]
+
+    def closing_balance(field, kind):
+        """The one such balance, once there is one."""
+        retry(lambda _: closing_balances(field, kind) != [], timeout_seconds=120)
+        [balance] = closing_balances(field, kind)
+        return balance
+
+    with subtest("the LSP force-closes: its zero-fee commitment and P2A child reach the miner by P2P and confirm"):
+        tip = server.succeed("bitcoin-cli-regtest getbestblockhash").strip()
+        server.wait_until_succeeds(f"bitcoin-cli-miner getbestblockhash | grep -qx {tip}", timeout=60)
+        lsp_wallet_synced()
+        [closing] = [c for c in channels(lsp) if c["counterparty_node_id"] == client_id]
+        assert closing["force_close_spend_delay"] == 144, closing
+        assert call(lsp, "get-balances")["total_anchor_channels_reserve_sats"] == 2 * 25000
+        server.succeed(f"{lsp} force-close-channel {closing['user_channel_id']} {client_id}")
+        server.wait_until_succeeds("bitcoin-cli-miner getmempoolinfo | grep -q '\"size\": 2,'", timeout=60)
+        package = mempool("bitcoin-cli-miner")
+        [commitment] = [t for t, e in package.items() if e["depends"] == []]
+        [child] = [t for t, e in package.items() if e["depends"] == [commitment]]
+        assert package[commitment]["fees"]["base"] == 0 and package[child]["fees"]["base"] > 0, package
+        tx = json.loads(server.succeed(f"bitcoin-cli-miner getrawtransaction {commitment} 1"))
+        assert tx["version"] == 3, tx
+        funding = closing["funding_txo"]
+        assert [(i["txid"], i["vout"]) for i in tx["vin"]] == [(funding["txid"], funding["vout"])], tx
+        # A 0-sat P2A anchor, the client's 4,000 sat and the LSP's 4,004.
+        outputs = [(o["scriptPubKey"]["type"], round(o["value"] * 1e8)) for o in tx["vout"]]
+        assert outputs == [("anchor", 0), ("witness_v0_keyhash", 4000), ("witness_v0_scripthash", 4004)], outputs
+        assert tx["vout"][0]["scriptPubKey"]["hex"] == "51024e73", tx
+        tip = mine_at_miner(1)
+        assert json.loads(server.succeed(f"bitcoin-cli-miner getblock {tip} 1"))["tx"][1:] == [commitment, child]
+        confirmed_at = int(server.succeed("bitcoin-cli-miner getblockcount"))
+
+    with subtest("after its delay, the LSP sweeps its side of the commitment"):
+        awaiting = closing_balance("lightning_balances", "claimable_awaiting_confirmations")
+        assert awaiting["amount_satoshis"] == 4004, awaiting
+        assert awaiting["confirmation_height"] == confirmed_at + 143, awaiting
+        assert call(lsp, "get-balances")["total_anchor_channels_reserve_sats"] == 25000
+        lsp_wallet_synced()
+        before = call(lsp, "get-balances")["total_onchain_balance_sats"]
+        mine_at_miner(awaiting["confirmation_height"] - confirmed_at)
+        sweep = closing_balance("pending_balances_from_channel_closures", "broadcast_awaiting_confirmation")["latest_spending_txid"]
+        server.wait_until_succeeds(f"bitcoin-cli-miner getmempoolentry {sweep}", timeout=60)
+        tip = mine_at_miner(1)
+        swept = json.loads(server.succeed(f"bitcoin-cli-miner getrawtransaction {sweep} 1 {tip}"))
+        assert [(i["txid"], i["vout"]) for i in swept["vin"]] == [(commitment, 2)], swept
+        [output] = swept["vout"]
+        swept_at = int(server.succeed("bitcoin-cli-miner getblockcount"))
+        mine_at_miner(5)
+
+        retry(
+            lambda _: all(
+                b.get("channel_id") != closing["channel_id"]
+                for x in call(lsp, "get-balances")["lightning_balances"]
+                for b in x["balance_type"].values()
+            ),
+            timeout_seconds=120,
+        )
+        # LDK lists a confirmed sweep until it prunes it, thousands of blocks later.
+        done = closing_balance("pending_balances_from_channel_closures", "awaiting_threshold_confirmations")
+        assert (done["latest_spending_txid"], done["confirmation_height"], done["amount_satoshis"]) == (sweep, swept_at, 4004), done
+        lsp_wallet_synced()
+        after = call(lsp, "get-balances")["total_onchain_balance_sats"]
+        assert after - before == round(output["value"] * 1e8), (before, after, output)
   '';
 }
