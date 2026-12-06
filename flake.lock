@@ -17,6 +17,23 @@
         "type": "github"
       }
     },
+    "ldk-server": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796217256,
+        "narHash": "sha256-N2KqAviJFRDIIllpAT6BF8BrEAetdksM2Sey5qVHPeY=",
+        "owner": "amackillop",
+        "repo": "ldk-server",
+        "rev": "86a22ab31f9334472ce03446ef3a76c1172f79d3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "amackillop",
+        "repo": "ldk-server",
+        "rev": "86a22ab31f9334472ce03446ef3a76c1172f79d3",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1795031880,
@@ -53,6 +70,7 @@
     "root": {
       "inputs": {
         "fulcrum": "fulcrum",
+        "ldk-server": "ldk-server",
         "nixpkgs": "nixpkgs",
         "rgs": "rgs",
         "vss-server": "vss-server"

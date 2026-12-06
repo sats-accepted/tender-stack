@@ -7,6 +7,11 @@
       url = "github:cculianu/Fulcrum/02e22da92355893d8696305f0741acb7a8bc61f4";
       flake = false;
     };
+    # Tag tender-lsp-1, on the fork's wallet-0.3 branch (LDK 0.3).
+    ldk-server = {
+      url = "github:amackillop/ldk-server/86a22ab31f9334472ce03446ef3a76c1172f79d3";
+      flake = false;
+    };
     rgs = {
       url = "github:amackillop/rapid-gossip-sync-server/5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e";
       flake = false;
@@ -22,6 +27,7 @@
       self,
       nixpkgs,
       fulcrum,
+      ldk-server,
       rgs,
       vss-server,
       ...
@@ -64,6 +70,29 @@
                 Fulcrum --version > version
                 grep -qx 'Fulcrum 2.1.4 (Release)' version
                 grep -qx 'Protocol: version min: 1.4, version max: 1.6' version
+                touch $out
+              '';
+
+          # Builds LDK Server from the tag; the LSPS2 feature makes its service section mandatory.
+          ldk-server =
+            pkgs.runCommand "ldk-server-lsps2"
+              {
+                nativeBuildInputs = [ self.packages.${system}.ldk-server ];
+                config = pkgs.writeText "ldk-server.toml" ''
+                  [node]
+                  network = "regtest"
+                  [bitcoind]
+                  rpc_address = "127.0.0.1:18443"
+                  rpc_user = "user"
+                  rpc_password = "password"
+                '';
+              }
+              ''
+                ldk-server --version | grep -qx 'ldk-server 0.1.0 (${ldk-server.rev})'
+                ldk-server-cli --version | grep -qx 'ldk-server-cli 0.1.0 (${ldk-server.rev})'
+                if ldk-server $config 2> err; then exit 1; else status=$?; fi
+                [ "$status" -eq 255 ]
+                grep -qx 'Invalid configuration: `liquidity.lsps2_service` must be defined in config if enabling `experimental-lsps2-support` feature.' err
                 touch $out
               '';
 
@@ -192,6 +221,7 @@
           bitcoind = pkgs.bitcoind.override { withWallet = false; };
           bitcoind-mutinynet = pkgs.callPackage ./nix/bitcoind/package.nix { };
           fulcrum = pkgs.callPackage ./nix/fulcrum/package.nix { src = fulcrum; };
+          ldk-server = pkgs.callPackage ./nix/ldk-server/package.nix { src = ldk-server; };
           rapid-gossip-sync-server = pkgs.callPackage ./nix/rgs/package.nix { src = rgs; };
           vss-server = pkgs.callPackage ./nix/vss-server/package.nix { src = vss-server; };
         }
