@@ -307,6 +307,12 @@ pinned in LS Cargo.lock:1412-1414, 1585-1587.
   `pending_balances_from_channel_closures` still lists the sweep,
   which LDK prunes only 4,037 blocks after it confirms
   (`PRUNE_DELAY_BLOCKS`, RL lightning/src/util/sweep.rs:46-47,628-640).
+- `tests/ldk-server-lan.nix`, 2026-12-06: with `bindAddress = "0.0.0.0"`
+  and `firewall.interfaces = [ "eth1" ]`, the node listens on
+  0.0.0.0:19735 and 127.0.0.1:13536 alone. A VM on eth1's network
+  connects to the P2P port; a VM on eth2's network reaches the node by
+  ping, and its connection to the P2P port is dropped until it times
+  out.
 
 ## Open questions
 

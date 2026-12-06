@@ -112,6 +112,10 @@
             module = self.nixosModules.ldk-server;
           };
 
+          ldk-server-lan = pkgs.testers.runNixOSTest (
+            import ./tests/ldk-server-lan.nix { module = self.nixosModules.ldk-server; }
+          );
+
           # Builds RGS; an unknown network is its first panic, before any connection.
           rapid-gossip-sync-server =
             pkgs.runCommand "rapid-gossip-sync-server-network"
