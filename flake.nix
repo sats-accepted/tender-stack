@@ -7,9 +7,9 @@
       url = "github:cculianu/Fulcrum/02e22da92355893d8696305f0741acb7a8bc61f4";
       flake = false;
     };
-    # Tag tender-lsp-1, on the fork's wallet-0.3 branch (LDK 0.3).
+    # Tag tender-lsp-2, on the fork's wallet-0.3 branch (LDK 0.3).
     ldk-server = {
-      url = "github:amackillop/ldk-server/86a22ab31f9334472ce03446ef3a76c1172f79d3";
+      url = "github:amackillop/ldk-server/ba5c446e3abdb38ea4bdc68e3c7512ee5becbf4e";
       flake = false;
     };
     rgs = {

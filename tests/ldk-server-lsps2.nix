@@ -229,6 +229,26 @@ in
         server.wait_until_succeeds(f"[ $({txids} | wc -l) -ge {nth} ]", timeout=60)
         return server.succeed(f"{txids} | sed -n {nth}p").strip()
 
+    def splice_tx(txid):
+        """The fee a splice pays and the LSP's change from it, once it is in the mempool."""
+        server.wait_until_succeeds(f"bitcoin-cli-regtest getmempoolentry {txid}", timeout=60)
+        fee = json.loads(server.succeed(f"bitcoin-cli-regtest getmempoolentry {txid}"))["fees"]["base"]
+        tx = json.loads(server.succeed(f"bitcoin-cli-regtest getrawtransaction {txid} 1"))
+        [change] = [o["value"] for o in tx["vout"] if o["scriptPubKey"]["type"] == "witness_v0_keyhash"]
+        fee, change = round(fee * 1e8), round(change * 1e8)
+        print(f"splice {txid}: pays {fee} sat, leaves the LSP {change} sat of change")
+        return fee, change
+
+    def splice_amounts(nth, before):
+        """The LSP's computed amount for its nth splice, and how much the channel grew by it."""
+        computed = int(server.succeed(
+            "journalctl -u ldk-server-regtest -o cat | grep -oE 'Splicing [0-9]+sats into channel'"
+            f" | sed -n {nth}p | grep -oE '[0-9]+'"
+        ))
+        grown = the_channel()["channel_value_sats"] - before
+        print(f"splice {nth}: the LSP computed {computed} sat, the channel grew {grown} sat")
+        return computed, grown
+
     def lsp_wallet_synced():
         """Waits for the LSP's on-chain wallet to sync after now, so it sees the coins just mined."""
         now = int(server.succeed("date +%s"))
@@ -275,27 +295,38 @@ in
         wait_log("ldk-server-regtest", "Splicing 2000sats into channel")
         wait_log("ldk-server-regtest", "to our peer upon exchanging tx_signatures")
         wait_log("ldk-client", "Waiting for enough confirmations to send splice_locked")
-        mine_with(broadcast_splice(1), 6)
+        splice = broadcast_splice(1)
+        fee, change = splice_tx(splice)
+        mine_with(splice, 6)
         assert outcome(payment) == "SUCCEEDED"
+        # The channel grows 2 sat beyond the LSP's amount (spec 05, Evidence).
+        assert splice_amounts(1, 2000) == (2000, 2002)
+        assert fee == 251, fee
         channel = the_channel()
         assert channel["channel_value_sats"] == 4002, channel
         assert channel["outbound_capacity_msat"] == 2000000, channel
-        # The client's max_htlc_value_in_flight, fixed at the open: 100% of 2,000 sat.
-        assert channel["counterparty_outbound_htlc_maximum_msat"] == 2000000, channel
+        # The client's in-flight limit follows the splice: the value less the 354 sat it requires the LSP to keep.
+        assert channel["counterparty_unspendable_punishment_reserve"] == 354, channel
+        assert channel["counterparty_outbound_htlc_maximum_msat"] == 3648000, channel
         assert len(payments("ldk-client")) == 2
 
-    with subtest("the first channel's in-flight maximum caps every later splice"):
+    with subtest("a receive above the first channel's value splices in and is paid"):
         lsp_wallet_synced()
-        assert outcome(pay(2020204)) == "FAILED"
-        wait_log("ldk-server-regtest", "back rather than opening a channel beside its channel: AboveHtlcMaximum")
-        payment = pay(2020203)
-        wait_log("ldk-server-regtest", "Splicing 4000sats into channel")
-        mine_with(broadcast_splice(2), 6)
+        payment = pay(3030304)
+        wait_log("ldk-server-regtest", "Splicing 6000sats into channel")
+        splice = broadcast_splice(2)
+        fee, rest = splice_tx(splice)
+        mine_with(splice, 6)
         assert outcome(payment) == "SUCCEEDED"
+        assert splice_amounts(2, 4002) == (6000, 6002)
+        assert fee == 251, fee
+        assert change - rest == 6253, (change, rest)
         channel = the_channel()
-        assert channel["channel_value_sats"] == 8004, channel
-        assert channel["outbound_capacity_msat"] == 4000000, channel
-        assert channel["counterparty_outbound_htlc_maximum_msat"] == 2000000, channel
+        assert channel["channel_value_sats"] == 10004, channel
+        assert channel["outbound_capacity_msat"] == 5000000, channel
+        assert channel["counterparty_outbound_htlc_maximum_msat"] == 9650000, channel
+        received = next(p for p in payments("ldk-client") if p["kind"]["kind"]["bolt11"]["counterparty_skimmed_fee_msat"] == 30304)
+        assert received["amount_msat"] == 3000000 and received["status"] == "SUCCEEDED", received
         assert len(payments("ldk-client")) == 3
 
     def mempool(cli):
@@ -340,9 +371,9 @@ in
         assert tx["version"] == 3, tx
         funding = closing["funding_txo"]
         assert [(i["txid"], i["vout"]) for i in tx["vin"]] == [(funding["txid"], funding["vout"])], tx
-        # A 0-sat P2A anchor, the client's 4,000 sat and the LSP's 4,004.
+        # A 0-sat P2A anchor, the client's 5,000 sat and the LSP's 5,004.
         outputs = [(o["scriptPubKey"]["type"], round(o["value"] * 1e8)) for o in tx["vout"]]
-        assert outputs == [("anchor", 0), ("witness_v0_keyhash", 4000), ("witness_v0_scripthash", 4004)], outputs
+        assert outputs == [("anchor", 0), ("witness_v0_keyhash", 5000), ("witness_v0_scripthash", 5004)], outputs
         assert tx["vout"][0]["scriptPubKey"]["hex"] == "51024e73", tx
         tip = mine_at_miner(1)
         assert json.loads(server.succeed(f"bitcoin-cli-miner getblock {tip} 1"))["tx"][1:] == [commitment, child]
@@ -350,7 +381,7 @@ in
 
     with subtest("after its delay, the LSP sweeps its side of the commitment"):
         awaiting = closing_balance("lightning_balances", "claimable_awaiting_confirmations")
-        assert awaiting["amount_satoshis"] == 4004, awaiting
+        assert awaiting["amount_satoshis"] == 5004, awaiting
         assert awaiting["confirmation_height"] == confirmed_at + 143, awaiting
         assert call(lsp, "get-balances")["total_anchor_channels_reserve_sats"] == 25000
         lsp_wallet_synced()
@@ -375,7 +406,7 @@ in
         )
         # LDK lists a confirmed sweep until it prunes it, thousands of blocks later.
         done = closing_balance("pending_balances_from_channel_closures", "awaiting_threshold_confirmations")
-        assert (done["latest_spending_txid"], done["confirmation_height"], done["amount_satoshis"]) == (sweep, swept_at, 4004), done
+        assert (done["latest_spending_txid"], done["confirmation_height"], done["amount_satoshis"]) == (sweep, swept_at, 5004), done
         lsp_wallet_synced()
         after = call(lsp, "get-balances")["total_onchain_balance_sats"]
         assert after - before == round(output["value"] * 1e8), (before, after, output)

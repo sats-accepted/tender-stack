@@ -10,7 +10,7 @@ LSPS2 (bLIP-52) JIT channels and, once a client has a channel, splices
 the LSP's funds into it instead of opening a second one. One instance
 runs per network: mutinynet (a custom signet) and regtest.
 
-The package is the fork's tag `tender-lsp-1` (86a22ab, branch
+The package is the fork's tag `tender-lsp-2` (ba5c446, branch
 `wallet-0.3`, LDK 0.3), built with `experimental-lsps2-support`. Only
 tagged revs are packaged.
 
@@ -76,9 +76,15 @@ Rejected:
 - Paid with no channel to the client, the LSP opens one at 0
   confirmations, of ⌊A × (1 + `overProvisioningPpm` / 10⁶) / 1000⌋ sat
   for A = P less the fee, with zero-fee commitments if the client
-  supports them, and forwards A. With a channel, it splices that much of
-  its own coins in, sends `splice_locked` at once, and forwards A once
-  the client has sent its own, at the client's `inbound_splice_min_depth`.
+  supports them, and forwards A. With a channel whose client advertises
+  a `max_htlc_value_in_flight_msat` with room for A beside the HTLCs
+  already in flight to it, it splices that much of its own coins in,
+  sends `splice_locked` at once, and forwards A once the client has sent
+  its own, at the client's `inbound_splice_min_depth`. The channel grows
+  by a few sat more than the LSP's amount (Evidence). An LDK Node client
+  built on the fork's rust-lightning (`tender-lsp-2`'s) advertises no
+  limit beyond the channel's value, so each splice raises what its
+  channel carries.
 - A force-close by the LSP broadcasts its zero-fee commitment (version 3,
   no fee, a 0-sat P2A output) with a child that pays for both, from the
   wallet's confirmed coins, through bitcoind's `submitpackage`. Once the
@@ -136,11 +142,14 @@ does not own:
   arrives before its last open or splice confirms fails back, unless the
   wallet holds another confirmed coin: the LSP's coins in several
   outputs carry several buys per block.
-- A splice does not raise the client's `max_htlc_value_in_flight_msat`,
-  fixed at the open at 100% of the first channel's value. A later buy
-  whose A exceeds it fails back (`splice_fallback = "fail_payment"`), on
-  that channel, for good: at 100% over-provisioning, every receive after
-  the first is capped near twice the first's.
+- A client whose advertised `max_htlc_value_in_flight_msat` does not
+  follow splices caps its channel there: an LDK client set below 100%
+  of an unannounced channel, which advertises a share of the opening
+  value, or a client on an LDK without the fork's change (RL d94367cb),
+  which advertises the opening value at 100%. So
+  does every channel the LSP opened on `tender-lsp-1`, which keeps the
+  limit it stored then. A buy whose A exceeds the limit fails back
+  (`splice_fallback = "fail_payment"`) before anything is spliced.
 - bitcoind is down when the node starts: the node fails to build and
   systemd retries every 30 s (inferred).
 
@@ -156,9 +165,16 @@ does not own:
 
 ## Evidence
 
-Read 2026-12-05 unless stated; LDK Server fork at 86a22ab (LS), its
-ldk-node fork at ed9f725a (LN), rust-lightning fork at 1040fee8 (RL),
-pinned in LS Cargo.lock:1412-1414, 1585-1587.
+Read 2026-12-05 unless stated, at LDK Server fork 86a22ab
+(`tender-lsp-1`), its ldk-node fork ed9f725a and rust-lightning fork
+1040fee8; re-checked 2026-12-07 at `tender-lsp-2`: LDK Server fork
+ba5c446 (LS), its ldk-node fork 681da29 (LN), rust-lightning fork
+d94367cb (RL), pinned in LS Cargo.lock:1412-1414, 1585-1587. Of the
+files cited, between the two tags LS changes only a comment in contrib/
+ldk-server-config.toml, at the same lines; LN only src/liquidity/
+service/lsps2.rs, whose citations below were re-read at 681da29; RL
+lightning/src/ln/channel.rs and lightning/src/util/config.rs, cited
+below at their new lines.
 - The LSPS2 splice-in is the fork's: LN 4fb8fc4 ("lsps2: Splice JIT
   buys into existing client channels", 2026-12-02), not in upstream
   ldk-node's main at 6a47fb1 (2026-11-23), whose log has no LSPS2 splice
@@ -224,7 +240,7 @@ pinned in LS Cargo.lock:1412-1414, 1585-1587.
   nothing is broadcast (:401-417). `anchor_per_channel_reserve_sats`
   defaults to 25,000 (contrib/ldk-server-config.toml:12). RL proposes
   zero-fee commitments only to a peer that supports them, else anchors
-  (RL lightning/src/ln/channel.rs:16893-16898).
+  (RL lightning/src/ln/channel.rs:16917-16922).
 - The opening fee: bLIP-52 "Computing The `opening_fee`" (bLIPs
   ca04f374) gives `opening_fee = ((payment_size_msat * proportional) +
   999999) / 10000000`, then at least `min_fee_msat`; its note says "the
@@ -237,19 +253,30 @@ pinned in LS Cargo.lock:1412-1414, 1585-1587.
   (src/liquidity/client/lsps2/mod.rs:532), logs the fee of the one it
   chooses (:569), and fails with "Failed to request inbound liquidity."
   (src/error.rs:190) when none fits.
-- Splices: LN plans one only into a channel whose HTLC maximum, the
-  smaller of the client's `max_htlc_value_in_flight_msat` and the value
-  less both reserves, carries A; "A splice does not raise the client's
-  `max_htlc_value_in_flight_msat`, which LDK fixes at the channel's
-  open" (LN src/liquidity/service/lsps2.rs:1753-1760,1781-1786,
-  1838-1846); else `fail_payment` fails the buy back, logging "Failing
-  LSPS2 buy {} of {} back rather than opening a channel beside its
-  channel: {:?}" (:1221-1223). The client accepts LSPS2 channels at LDK's
-  100% unannounced in-flight default (LN src/event.rs:2268-2279). LDK
+- Splices, read 2026-12-07: LN plans one only into a channel whose
+  client's `max_htlc_value_in_flight_msat`, as the client advertised it,
+  carries A (LN src/liquidity/service/lsps2.rs:1697, 1781-1786,
+  1839-1857); else `fail_payment` fails the buy back,
+  `AboveMaxHtlcValueInFlight` (:1753-1758, 1865), logging "Failing LSPS2
+  buy {} of {} back rather than opening a channel beside its channel:
+  {:?}" (:1221-1223). RL reports the advertised value as
+  `ChannelCounterparty::outbound_max_htlc_value_in_flight_msat`
+  (lightning/src/ln/channel_state.rs:279-289) and enforces it capped at
+  each funding's value (channel.rs:5498-5503). At 100% it advertises
+  `u64::MAX` (channel.rs:7243-7247), where 1040fee8 advertised the
+  opening value (its channel.rs:7225): "the limit follows the channel's
+  value across splices. Below `100`, the limit is a share of the
+  channel's value at open, which splices do not change"
+  (util/config.rs:85-88). A channel opened before keeps the value it
+  stored, capped at the opening value (channel_state.rs:284-285; RL
+  commit b0f7f31e, "Channels opened before this change keep the clamped
+  value they stored"). The client accepts LSPS2 channels at LDK's 100%
+  unannounced in-flight default (LN src/event.rs:2268-2279). LDK
   Server sets the depths only for the LSP's own client channels
   (ldk-server/src/util/config.rs:1171-1174); a client node built on it
   keeps LDK's default of 6.
-- `tests/ldk-server-lsps2.nix`, 2026-12-06: an LDK Node client (a second
+- `tests/ldk-server-lsps2.nix`, 2026-12-06, re-run 2026-12-07 at
+  `tender-lsp-2`: an LDK Node client (a second
   LDK Server, same build) naming the LSP logs "Discovered protocols for
   LSP <id>: [2]"; at 1,010,101 msat, under a 1,010,102 msat minimum, it
   logs the skip and the CLI fails with "Failed to request inbound
@@ -265,22 +292,39 @@ pinned in LS Cargo.lock:1412-1414, 1585-1587.
   open's unconfirmed change. After one block it splices 2,000 sat in;
   the LSP sends `splice_locked` on exchanging `tx_signatures`, the
   client "Waiting for enough confirmations to send splice_locked"; six
-  blocks later the payment succeeds, the channel at 4,002 sat (2 sat
-  above the open plus the splice, not traced) and an HTLC maximum of
-  2,000,000 msat. At 2,020,204 msat (A = 2,000,001) the buy fails back
-  with `AboveHtlcMaximum`; at 2,020,203 (A = 2,000,000) 4,000 sat are
-  spliced in, the channel reaches 8,004 sat, and the HTLC maximum stays
-  2,000,000 msat.
+  blocks later the payment succeeds. Run 2026-12-07 at `tender-lsp-2`:
+  the channel is then 4,002 sat, and the LSP's HTLC maximum to the client
+  3,648,000 msat, the value less the 354 sat the client requires the LSP
+  to keep. A receive of 3,030,304 msat (A = 3,000,000, above the first
+  channel's value) splices 6,000 sat in; the client claims 3,000,000
+  msat, 30,304 skimmed, and the channel reaches 10,004 sat with an HTLC
+  maximum of 9,650,000 msat.
+- The splices' 2 sat, same run. The test logs, per splice, the LSP's
+  amount ("Splicing {}sats into channel") and the channel's growth:
+  2,000 and 2,002 sat, then 6,000 and 6,002. Each splice transaction
+  pays 251 sat; the second takes the first's change and
+  leaves 6,253 sat less of it, 6,000 + 253. Found in the source: LDK adds
+  to the channel its contribution's inputs less its outputs, change
+  included, less its own fee estimate (RL lightning/src/ln/channel.rs
+  :13792, lightning/src/ln/funding.rs:1391-1420, the estimate
+  :2035-2042), while LN's coin selection sets that change from BDK's fee
+  for the same transaction (LN src/wallet/mod.rs:2697-2790, the feerate
+  :2743, the change :2783). Inferred: BDK charged 253 sat where LDK
+  estimated 251, so the transaction pays LDK's estimate and the 2 sat
+  left over go into the channel. They are the LSP's: the client holds
+  5,000,000 msat of the 10,004 sat channel, and the LSP's force-close
+  output below is 5,004 sat.
 - Splice depths: `inbound_splice_min_depth` counts "splices this node
   does not contribute inputs or outputs to", `outbound_` those it does
   (LN src/config.rs:384-395); at zero "the splice can be considered
   locked in before its funding transaction confirms, so RBFing splices
-  will not be possible" (RL lightning/src/util/config.rs:650-665).
+  will not be possible" (RL lightning/src/util/config.rs:656-671).
 - Electrum and Esplora sources submit v3 packages too, and LN checks the
   server supports it (LN src/chain/electrum.rs:414,
   src/chain/esplora.rs:96-110, src/chain/mod.rs:714-731). Read
   2026-12-06.
-- `tests/ldk-server.nix`, 2026-12-06: on regtest the unit becomes active
+- `tests/ldk-server.nix`, 2026-12-06, re-run 2026-12-07 at
+  `tender-lsp-2`: on regtest the unit becomes active
   and the node follows 101 mined blocks, then one more after bitcoind
   restarts, with the same PID, as RPC user `ldk-server-regtest` with its
   13 calls. The generated file holds the schedule, the defaults in
@@ -292,22 +336,24 @@ pinned in LS Cargo.lock:1412-1414, 1585-1587.
   127.0.0.1:13536 alone. `systemd-analyze security`: 1.1. With the
   password file gone, the start fails with status 243 and "Failed to set
   up credentials".
-- `tests/ldk-server-lsps2.nix`, 2026-12-06, force-close: the LSP's
+- `tests/ldk-server-lsps2.nix`, force-close, run 2026-12-07 at
+  `tender-lsp-2`: the LSP's
   bitcoind peers with a second Core v32.1 node alone, which mines every
   block from here on. With a confirmed coin in the LSP's wallet, its
-  force-close of the 8,004 sat channel reaches that node by P2P: a
+  force-close of the 10,004 sat channel reaches that node by P2P: a
   version 3 commitment spending the funding output, with base fee 0 and
-  outputs of 0 sat to `OP_1 <0x4e73>`, 4,000 to the client and 4,004 to
+  outputs of 0 sat to `OP_1 <0x4e73>`, 5,000 to the client and 5,004 to
   the LSP, and a child, spending the anchor, that pays the fee. One
   block mined there holds both. The wallet's anchor reserve falls from
-  50,000 sat (two channels) to 25,000. The LSP's 4,004 sat becomes
+  50,000 sat (two channels) to 25,000. The LSP's 5,004 sat becomes
   claimable 143 blocks after the confirmation, when the node broadcasts
   a sweep of it. Once the sweep has six confirmations, the channel has
   left `lightning_balances` and the wallet holds the sweep's output;
   `pending_balances_from_channel_closures` still lists the sweep,
   which LDK prunes only 4,037 blocks after it confirms
   (`PRUNE_DELAY_BLOCKS`, RL lightning/src/util/sweep.rs:46-47,628-640).
-- `tests/ldk-server-lan.nix`, 2026-12-06: with `bindAddress = "0.0.0.0"`
+- `tests/ldk-server-lan.nix`, 2026-12-06, re-run 2026-12-07 at
+  `tender-lsp-2`: with `bindAddress = "0.0.0.0"`
   and `firewall.interfaces = [ "eth1" ]`, the node listens on
   0.0.0.0:19735 and 127.0.0.1:13536 alone. A VM on eth1's network
   connects to the P2P port; a VM on eth2's network reaches the node by
@@ -322,6 +368,7 @@ pinned in LS Cargo.lock:1412-1414, 1585-1587.
   Core v32.1 nodes.
 - Whether a payment below 1,010,102 msat fails at the channel, as the
   client's 1,000 sat reserve on the LSP's side implies (inferred: RL
-  lightning/src/ln/channel.rs:7268, 5949-5950); the test shows 1,010,102
+  lightning/src/ln/channel.rs:7290, 5966-5967); the test shows 1,010,102
   msat sufficient, not necessary.
-- The 2 sat each splice adds beyond the LSP's amount.
+- Why BDK's fee for a splice is 2 sat above LDK's estimate at 1 sat/vB,
+  and whether the gap grows with the feerate.

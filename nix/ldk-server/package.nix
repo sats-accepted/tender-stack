@@ -8,10 +8,10 @@
 }:
 rustPlatform.buildRustPackage {
   pname = "ldk-server";
-  version = "0.1.0-unstable-2026-12-02";
+  version = "0.1.0-unstable-2026-12-05";
   inherit src;
 
-  cargoHash = "sha256-g9hqWd6RXsvphz91tHvSFsDcWdutU62fmqOXKp8Eppo=";
+  cargoHash = "sha256-bvldLUL/CC/AuNl+x6ciYkEDcvnxywnKu8lZiFtCvuw=";
 
   cargoBuildFlags = [
     "--package"
