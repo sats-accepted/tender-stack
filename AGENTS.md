@@ -60,6 +60,12 @@ A command longer than one line goes in a script under `.scratch/`
 (ignored), with what to expect in a comment, for the maintainer to pipe
 in.
 
+A staging deployment, kept in a private repository, runs these modules in
+a guest on mutinynet. Building, deploying and debugging it is the agents'
+work, as that repository's rules describe, and needs no host operation.
+The host, production and every `deployed` ref stay the maintainer's:
+`deployed` here still feeds the host's mainnet bitcoind.
+
 ## Guidelines
 - **One configuration everywhere.** The maintainer's desktop and any later
   host import the same module; a host sets options, never patches the module.
