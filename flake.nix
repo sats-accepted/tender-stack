@@ -96,6 +96,15 @@
                 touch $out
               '';
 
+          ldk-server-regtest = pkgs.testers.runNixOSTest (
+            import ./tests/ldk-server.nix { module = self.nixosModules.ldk-server; }
+          );
+
+          ldk-server-assertions = import ./tests/ldk-server-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.ldk-server;
+          };
+
           # Builds RGS; an unknown network is its first panic, before any connection.
           rapid-gossip-sync-server =
             pkgs.runCommand "rapid-gossip-sync-server-network"
@@ -194,6 +203,14 @@
           imports = [
             self.nixosModules.bitcoind
             (import ./nix/fulcrum/module.nix self.packages)
+          ];
+        };
+
+        ldk-server = {
+          _file = ./nix/ldk-server/module.nix;
+          imports = [
+            self.nixosModules.bitcoind
+            (import ./nix/ldk-server/module.nix self.packages)
           ];
         };
 

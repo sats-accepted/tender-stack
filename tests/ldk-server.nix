@@ -1,0 +1,131 @@
+# Spec 05: the LSP's node on regtest: it starts, follows bitcoind over its own RPC user, and keeps its seed and password to itself.
+{ module }:
+let
+  # Test-only: share/rpcauth/rpcauth.py ldk-server-regtest test-only-password
+  password = "test-only-password";
+  passwordHMAC = "266fe04e9f20108a8feb5865ffc98f12$3ed5180ede73841c49950caf2af0bc19e890c76efcbba8ae00f93c76e699e2b5";
+in
+{
+  name = "ldk-server";
+
+  nodes.server =
+    { config, pkgs, ... }:
+    let
+      bitcoind = config.services.bitcoind.regtest;
+      inherit (config.services.lsp.bitcoind.regtest) rpc;
+    in
+    {
+      imports = [ module ];
+      services.lsp.ldk-server.regtest = {
+        enable = true;
+        alias = "lsp-regtest";
+        rpc = {
+          inherit passwordHMAC;
+          passwordFile = "/etc/ldk-server-regtest-rpc-password";
+        };
+        lsps2 = {
+          openingFeePpm = 10000;
+          minOpeningFeeMsat = 0;
+          minPaymentSizeMsat = 1010102;
+          maxPaymentSizeMsat = 250000000;
+          overProvisioningPpm = 1000000;
+        };
+      };
+      environment.etc."ldk-server-regtest-rpc-password".text = password;
+      environment.systemPackages = [
+        (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
+          exec ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
+        '')
+      ];
+    };
+
+  testScript = ''
+    import json
+    import tomllib
+
+    unit = "ldk-server-regtest"
+    cli = "ldk-server-cli-regtest"
+    state = "/var/lib/ldk-server-regtest"
+
+    def best_block():
+        return json.loads(server.succeed(f"{cli} get-node-info"))["current_best_block"]
+
+    def mine(n):
+        server.succeed(f"bitcoin-cli-regtest generatetodescriptor {n} 'raw(51)'")
+        tip = json.loads(server.succeed("bitcoin-cli-regtest getblockchaininfo"))
+        server.wait_until_succeeds(
+            f"{cli} get-node-info | grep -q '\"block_hash\": \"{tip['bestblockhash']}\"'", timeout=120
+        )
+        assert best_block()["height"] == tip["blocks"], (best_block(), tip)
+
+    server.wait_for_unit(f"{unit}.service")
+    # Active once the gRPC listener is bound: READY=1 comes after it.
+    assert server.succeed(f"systemctl show -P Type {unit}").strip() == "notify"
+
+    with subtest("follows bitcoind over its own RPC user"):
+        mine(101)
+        users = server.succeed("journalctl -u bitcoind-regtest -o cat")
+        assert "ThreadRPCServer incorrect password" not in users
+        assert "not allowed to call method" not in users
+
+    with subtest("the config holds the schedule and the splice settings"):
+        script = server.succeed(f"systemctl show -P ExecStart {unit}").split("path=")[1].split(" ")[0]
+        path = server.succeed(f"grep -o '/nix/store/[^ ]*\\.toml' {script}").strip()
+        config = tomllib.loads(server.succeed(f"cat {path}"))
+        assert config["liquidity"]["lsps2_service"] == {
+            "advertise_service": False,
+            "channel_opening_fee_ppm": 10000,
+            "min_channel_opening_fee_msat": 0,
+            "min_payment_size_msat": 1010102,
+            "max_payment_size_msat": 250000000,
+            "channel_over_provisioning_ppm": 1000000,
+            "min_channel_lifetime": 4320,
+            "max_client_to_self_delay": 1440,
+            "client_trusts_lsp": False,
+            "disable_client_reserve": True,
+            "inbound_splice_min_depth": 1,
+            "outbound_splice_min_depth": 0,
+            "splice_fallback": "fail_payment",
+        }, config["liquidity"]
+        node = config["node"]
+        assert node["enable_zero_fee_commitments"] is True, node
+        assert node["announcement_addresses"] == [], node
+        assert "rpc_password" not in config["bitcoind"], config["bitcoind"]
+        assert "${password}" not in server.succeed(f"cat {path}")
+
+    with subtest("the seed and the password stay out of reach and out of the journal"):
+        assert server.succeed(f"stat -c '%a %U' {state}/keys_mnemonic").split() == ["600", unit]
+        assert server.succeed(f"stat -c '%a %U' {state}").split() == ["700", unit]
+        words = server.succeed(f"cat {state}/keys_mnemonic").split()
+        assert len(words) == 24, len(words)
+        journal = server.succeed("journalctl -b -o cat")
+        assert " ".join(words[:3]) not in journal
+        assert "${password}" not in journal
+        server.succeed(f"journalctl -u {unit} -o cat | grep -F 'Generated new BIP39 mnemonic'")
+        status, out = server.execute(f"runuser -u nobody -- cat {state}/keys_mnemonic 2>&1")
+        assert status != 0 and "Permission denied" in out, out
+        assert server.succeed(f"systemctl show -P LimitCORE {unit}").strip() == "0"
+
+    with subtest("P2P and gRPC on loopback alone"):
+        pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()
+        listeners = server.succeed(f"ss -Hltnp | grep 'pid={pid},' | awk '{{print $4}}'").split()
+        assert sorted(listeners) == ["127.0.0.1:13536", "127.0.0.1:19735"], listeners
+        # systemd-analyze scores exposure in tenths: fail on any regression.
+        server.succeed(f"systemd-analyze security --no-pager --threshold=11 {unit}.service")
+
+    with subtest("no password, no start"):
+        server.succeed("mv /etc/ldk-server-regtest-rpc-password /etc/password.aside")
+        server.fail(f"systemctl restart {unit}")
+        assert server.succeed(f"systemctl show -P ExecMainStatus {unit}").strip() == "243"
+        server.succeed(f"journalctl -u {unit} -o cat | grep -F 'Failed to set up credentials'")
+        server.succeed("mv /etc/password.aside /etc/ldk-server-regtest-rpc-password")
+        server.succeed(f"systemctl restart {unit}")
+
+    with subtest("rides out a bitcoind restart"):
+        pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()
+        server.succeed("systemctl restart bitcoind-regtest")
+        server.wait_for_unit("bitcoind-regtest.service")
+        mine(1)
+        assert server.succeed(f"systemctl show -P MainPID {unit}").strip() == pid, "the node restarted"
+  '';
+}
