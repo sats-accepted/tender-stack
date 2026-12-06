@@ -100,6 +100,13 @@
             import ./tests/ldk-server.nix { module = self.nixosModules.ldk-server; }
           );
 
+          ldk-server-lsps2 = pkgs.testers.runNixOSTest (
+            import ./tests/ldk-server-lsps2.nix {
+              module = self.nixosModules.ldk-server;
+              package = self.packages.${system}.ldk-server;
+            }
+          );
+
           ldk-server-assertions = import ./tests/ldk-server-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.ldk-server;

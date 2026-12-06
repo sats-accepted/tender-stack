@@ -67,6 +67,12 @@ Rejected:
     node announces neither itself nor a channel.
   - `rgs_server_url` from `rgsServerUrl` (default unset).
   - Logs go to the journal at `Info`, not to a file.
+- An LDK Node client that names the LSP finds LSPS2 over LSPS0 (bLIP-50
+  `lsps0.list_protocols`, answered `[2]`). For a payment P within
+  `minPaymentSizeMsat` and `maxPaymentSizeMsat` it gets a JIT invoice
+  whose one route hint is the LSP, at a fee of
+  max(`minOpeningFeeMsat`, ⌈P × `openingFeePpm` / 10⁶⌉) msat; outside
+  that range it gets none.
 - The node keeps its state in `/var/lib/ldk-server-<network>`, mode 0700:
   ldk-node's SQLite store, the admin API's TLS key and macaroons, and
   `keys_mnemonic`, the seed, written 0600 on first start. The seed's
@@ -198,6 +204,25 @@ pinned in LS Cargo.lock:1412-1414, 1585-1587.
   defaults to 25,000 (contrib/ldk-server-config.toml:12). RL proposes
   zero-fee commitments only to a peer that supports them, else anchors
   (RL lightning/src/ln/channel.rs:16893-16898).
+- The opening fee: bLIP-52 "Computing The `opening_fee`" (bLIPs
+  ca04f374) gives `opening_fee = ((payment_size_msat * proportional) +
+  999999) / 10000000`, then at least `min_fee_msat`; its note says "the
+  `+ 9999999` causes this to round up", its reference code divides by
+  `1000000`, and `proportional` "is a parts-per-million number" (same
+  document, "1. API Information"). RL computes `div_ceil(1_000_000)`,
+  then the max (lightning-liquidity/src/lsps2/utils.rs:58-65).
+- The client logs LSPS0's answer, "Discovered protocols for LSP {}: {:?}"
+  (LN src/lib.rs:3182), skips a quote whose range excludes the payment
+  (src/liquidity/client/lsps2/mod.rs:532), logs the fee of the one it
+  chooses (:569), and fails with "Failed to request inbound liquidity."
+  (src/error.rs:190) when none fits.
+- `tests/ldk-server-lsps2.nix`, 2026-12-06: an LDK Node client (a second
+  LDK Server, same build) naming the LSP logs "Discovered protocols for
+  LSP <id>: [2]"; at 1,010,101 msat, under a 1,010,102 msat minimum, it
+  logs the skip and the CLI fails with "Failed to request inbound
+  liquidity."; at 1,010,102 msat it chooses the LSP's offer at 10,102
+  msat and returns an invoice for the client, of that amount, whose one
+  hop hint is the LSP.
 - Splice depths: `inbound_splice_min_depth` counts "splices this node
   does not contribute inputs or outputs to", `outbound_` those it does
   (LN src/config.rs:384-395); at zero "the splice can be considered
