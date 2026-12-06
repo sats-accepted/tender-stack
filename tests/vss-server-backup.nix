@@ -92,6 +92,7 @@ in
     start = time.monotonic()
     server.wait_until_succeeds(archived(segment), timeout=60)
     print(f"{segment} archived after {time.monotonic() - start:.0f} s")
+    assert server.succeed(f"zstd -q -d -c $({archived(segment)}) | wc -c").strip() == "1048576"
 
     # The module's directory is owner-only; pgBackRest's neutral umask makes its files 0640 inside it.
     label = status["backup"][0]["label"]
@@ -134,7 +135,7 @@ in
     # A WAL segment it cannot parse: verify exits with an error instead.
     first = server.succeed("ls ${repo}/archive/vss-postgresql/18-1/0000000100000000/*.zst | head -1").strip()
     c = cursor()
-    server.succeed(f"head -c 16777216 /dev/zero | zstd -q -c > {first}")
+    server.succeed(f"head -c 1048576 /dev/zero | zstd -q -c > {first}")
     server.fail("systemctl start vss-postgresql-backup")
     after(c, "vss-postgresql-backup", "ERROR: \\[029\\]: first page header in WAL file is expected to be in long format")
 

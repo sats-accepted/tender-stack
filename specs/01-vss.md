@@ -57,6 +57,10 @@ Rejected:
 - Logs go to the journal alone, at `logLevel` (default `info`). A failed
   get, put or list appears only from `debug`, a failed delete only from
   `trace`.
+- A cluster the module creates has 1 MiB WAL segments (initdb's
+  `--wal-segsize=1`): an `archiveTimeout` switch writes out the rest of
+  its segment on the cluster's disk, so a switch writes up to 1 MiB
+  rather than 16 (Evidence).
 - With `backup.enable` (default off), PostgreSQL archives every WAL
   segment through pgBackRest into the repository at `backup.directory`,
   zstd-compressed. The directory is 0700 and owned by
@@ -108,7 +112,11 @@ for its port. It does not own:
   it holds whole, with the WAL it holds (inferred, Evidence), so the
   tool skips `*.pgbackrest.tmp` files and does not run across the
   backup's schedule;
-- upgrading a cluster to a new PostgreSQL major version.
+- upgrading a cluster to a new PostgreSQL major version;
+- converting a cluster made with other WAL segments: `pg_resetwal
+  --wal-segsize=1` on the cleanly stopped cluster, then a fresh
+  repository, since the old one's WAL has the old size and the change
+  can reuse archived segments' names (Evidence).
 
 It checks `networking.firewall.enable`, not that a firewall started or
 what else the host opens in it: a port allowed on every interface, or a
@@ -359,6 +367,31 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
 - Inferred from those: a copy of the repository taken at any moment
   restores its newest whole backup with the WAL it holds; pgBackRest's
   documentation does not discuss copying a live repository.
+- The maintainer's desktop, 2026-12-05, 19 h after archiving began, 16
+  MiB segments: `pg_stat_io` counted 25.12 GB of WAL writes in context
+  `normal` since initdb, 0.15 GB in `init` (checkpoints recycle
+  segments), and 3.10 GB of relation writes, where `pg_stat_wal` had
+  counted 4.9 GB of WAL records 3 h before (above). Inferred: most of
+  the difference is the switches, one a minute, each writing out up to
+  16 MiB: up to 24 GB a day on the cluster's disk at the default
+  `archiveTimeout`, whatever the clients write.
+- Run locally, 2026-12-06, PostgreSQL 18.7: one 1 kB update every 5 s
+  for 120 s under `archive_timeout = 10`: `pg_stat_io` counted 193.3 MB
+  of WAL writes in context `normal` with 16 MiB segments and 12.9 MB
+  with `--wal-segsize=1`, for 12 and 13 segments archived; a switched
+  segment holding one update was about 700 bytes under zstd level 3 at
+  16 MiB and about 200 at 1 MiB.
+- Run locally, 2026-12-06: a 16 MiB cluster stopped cleanly, then
+  `pg_resetwal --wal-segsize=1`, started with 1 MiB segments and its
+  rows intact, at segment `...60` where it had stopped in `...03`.
+- initdb's `--wal-segsize` defaults to 16 MB, takes a power of 2 from 1
+  to 1024, and "may be useful to adjust ... to control the granularity
+  of WAL log shipping or archiving"; `pg_resetwal --wal-segsize` changes
+  it on an existing cluster, but "some segment size changes can cause
+  previous WAL file names to be reused": initdb(1), pg_resetwal(1),
+  PostgreSQL 18.7.
+- `tests/vss-server-backup.nix`, 2026-12-06: an archived segment
+  decompresses to 1,048,576 bytes.
 
 ## Open questions
 

@@ -46,7 +46,7 @@ in
       # PostgreSQL's own bounds for archive_timeout, 0 (off) excluded.
       type = types.ints.between 1 1073741823;
       default = 60;
-      description = "Seconds after which PostgreSQL closes a WAL segment that has writes and archives it: the most a backup lags the cluster. Each closed segment is 16 MiB before compression, mostly zeros.";
+      description = "Seconds after which PostgreSQL closes a WAL segment that has writes and archives it: the most a backup lags the cluster. A closed segment is written out in full: 1 MiB on a cluster this module created, mostly zeros.";
     };
   };
 
@@ -80,8 +80,9 @@ in
           fi
         done
         # initdb writes PG_VERSION before it finishes.
+        # An archive_timeout switch writes out the rest of its segment.
         initdb --pgdata=${dataDir}.new --auth-local=peer --auth-host=reject \
-          --encoding=UTF8 --locale=C --no-instructions
+          --encoding=UTF8 --locale=C --wal-segsize=1 --no-instructions
         mv -T ${dataDir}.new ${dataDir}
       '';
 
