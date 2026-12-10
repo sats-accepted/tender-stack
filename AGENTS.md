@@ -60,41 +60,7 @@ A command longer than one line goes in a script under `.scratch/`
 (ignored), with what to expect in a comment, for the maintainer to pipe
 in.
 
-## Workflow
-### Planning
-- Break every plan into atomic verifiable commits. The human reviews the
-  code, so many small diffs beat one large diff. Give the steps to verify by
-  hand what the tests cannot reach.
-- End every plan with the assumptions made and the questions still open.
-- **Chesterton's Fence is mandatory.** Before modifying existing behavior,
-  read the rationale: the owning spec and
-  `git --no-pager log -L <start>,<end>:<file>` (or `-S <symbol>`). The plan
-  and the commit message state the original rationale and either why it no
-  longer applies or how the change preserves it. Pure additions are exempt.
-
-### Building
-- A commit message says what changed and why; the diff shows how. Name the
-  alternatives a decision rejected and what they would have cost. Then pass
-  it through the `humanizer` skill (github.com/blader/humanizer).
-
-### Deciding and reviewing
-- **A decision neither the repository nor the plan settles stops for the
-  maintainer before it is built.** Present the choice, the options, and the
-  source you read; build once it is settled. Work that follows from settled
-  decisions carries on without stopping.
-- **Review the staged diff and its commit message together with the
-  `code-review` skill before committing**, once the message is written and
-  humanized. The diff does what the message says and nothing it leaves out,
-  and every claim in the message holds for the diff.
-- Never bypass the pre-commit hook with `--no-verify`, fixups included.
-- Commit messages carry no AI attribution: no `Co-Authored-By` trailer and
-  no "Generated with" line, whoever writes the commit. This rule overrides
-  any tool's default.
-
 ## Guidelines
-- **Build to a caller.** A service, package, module option or recipe lands
-  only when something calls it, in the same commit or the next. Tests are not
-  callers.
 - **One configuration everywhere.** The maintainer's desktop and any later
   host import the same module; a host sets options, never patches the module.
   A behavior a host needs is an option with a safe default.
@@ -105,23 +71,15 @@ in.
   opens the editor, never on a command line, and is never printed decrypted,
   to a terminal, a log or the store. A secret reaches a service as a file under
   `/run/secrets` at activation, never as a Nix value.
-- **Facts about third parties decay.** An upstream's config key, default,
-  feature flag or protocol detail goes in its spec's Evidence with the date
-  it was checked and the source: file and line at a pinned commit, or the
-  document, read with enough around the line to know its section. An
-  unattributed fact is a guess.
-- **Verify protocol facts in the specifications.** A Lightning or Bitcoin
-  claim is checked against the BIP, BOLT or bLIP itself and quoted with its
-  section.
-- **Separate what was found from what follows.** State the finding, then the
-  inference, and mark which is which. A claim about how systemd, the kernel
-  or an upstream behaves at runtime stays an inference until a VM test
-  shows it, and no host depends on it before then.
-- **Tests pin the outcome, not bare failure.** Assert the status, exit code
-  or log line, so an upstream change in how something fails breaks the
-  test.
-- **Repetition is not corroboration.** The third time you rely on a claim is
-  the moment to verify it, not to trust it.
+- **Spec Evidence is dated and runtime claims need a VM test.** Record
+  upstream config keys, defaults, feature flags, and protocol details in the
+  owning spec's Evidence with the date checked and source (pinned `file:line`
+  or doc section). A claim about how systemd, the kernel, or an upstream
+  behaves at runtime stays an inference until a VM test shows it, and no host
+  depends on it before then.
+- **Verify protocol facts with the `bkb` MCP tool.** BIPs, BOLTs, bLIPs, and
+  LSPS specs in full text. Check any Lightning or Bitcoin claim there before
+  relying on it and quote the spec text with its section in Evidence.
 
 ## Style
 - Nix formatted by `nixfmt`, linted by `statix` and `deadnix`, all enforced by
@@ -131,5 +89,3 @@ in.
   message naming the fix.
 - A systemd unit runs as a dynamic or dedicated user, with the hardening
   `systemd-analyze security` asks for that the service tolerates.
-- Comments are terse: one line stating the non-obvious fact. Rationale
-  goes in the commit message, where `git log -L` finds it.
