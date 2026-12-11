@@ -11,8 +11,10 @@ let
     attrNames
     concatMap
     concatStringsSep
+    escapeShellArg
     escapeShellArgs
     filterAttrs
+    getExe
     getExe'
     mapAttrs
     mapAttrs'
@@ -22,6 +24,7 @@ let
     mkOption
     nameValuePair
     optional
+    optionalString
     optionals
     types
     ;
@@ -68,6 +71,37 @@ let
       [ "-rpcwhitelistdefault=0" ]
       ++ mapAttrsToList (user: u: "-rpcwhitelist=${user}:${concatStringsSep "," u.calls}") users
     );
+
+  hmacUsers = users: filterAttrs (_: u: u.passwordHMAC != null) users;
+  fileUsers = users: filterAttrs (_: u: u.passwordFile != null) users;
+  authFile = name: "${dirOf cfg.${name}.rpc.cookieFile}/rpcauth.conf";
+
+  # Core's rpcauth: HMAC-SHA256 keyed by the salt's hex text, over the password (share/rpcauth/rpcauth.py).
+  writeAuth =
+    name:
+    let
+      inherit (config.services.bitcoind.${name}) user;
+    in
+    pkgs.writeShellScript "bitcoind-${name}-rpcauth" ''
+      set -euo pipefail
+      umask 077
+      tmp=${escapeShellArg "${authFile name}.new"}
+      : >"$tmp"
+      ${concatStringsSep "\n" (
+        mapAttrsToList (rpcUser: u: ''
+          password=$(< ${escapeShellArg u.passwordFile})
+          if [ -z "$password" ]; then
+            echo ${escapeShellArg "${u.passwordFile} is empty: not admitting ${rpcUser} with no password"} >&2
+            exit 1
+          fi
+          salt=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          hmac=$(printf %s "$password" | ${getExe pkgs.openssl} dgst -sha256 -hmac "$salt" -r | cut -d' ' -f1)
+          echo "rpcauth=${rpcUser}:$salt\$$hmac" >>"$tmp"
+        '') (fileUsers cfg.${name}.rpc.users)
+      )}
+      chown ${escapeShellArg "${user}:"} "$tmp"
+      mv "$tmp" ${escapeShellArg (authFile name)}
+    '';
 
   octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
   ipv4 = "${octet}(\\.${octet}){3}";
@@ -152,8 +186,20 @@ in
           types.submodule {
             options = {
               passwordHMAC = mkOption {
-                type = types.strMatching "[0-9a-f]+\\$[0-9a-f]{64}";
-                description = "`<salt>$<hmac>`, as Core's share/rpcauth/rpcauth.py prints it. It lands in the Nix store, so the password behind it must be long and random.";
+                type = types.nullOr (types.strMatching "[0-9a-f]+\\$[0-9a-f]{64}");
+                default = null;
+                description = "`<salt>$<hmac>`, as Core's share/rpcauth/rpcauth.py prints it. It lands in the Nix store, so the password behind it must be long and random. Set this or `passwordFile`.";
+              };
+              passwordFile = mkOption {
+                type = types.nullOr (
+                  types.pathWith {
+                    inStore = false;
+                    absolute = true;
+                  }
+                );
+                default = null;
+                example = "/run/secrets/bitcoind-rpc-password";
+                description = "File holding the password, readable by root, trailing newlines ignored. Each start derives a freshly salted HMAC from it into `rpcauth.conf` beside the cookie. Set this or `passwordHMAC`.";
               };
               calls = mkOption {
                 type = types.nonEmptyListOf (types.strMatching "[a-z.]+");
@@ -189,8 +235,12 @@ in
       inherit (network) package;
       rpc = {
         port = network.rpcPort;
-        users = mapAttrs (_: u: { inherit (u) passwordHMAC; }) cfg.${name}.rpc.users;
+        users = mapAttrs (_: u: { inherit (u) passwordHMAC; }) (hmacUsers cfg.${name}.rpc.users);
       };
+      # Core takes includeconf only from a conf file, never the command line.
+      extraConfig = optionalString (
+        fileUsers cfg.${name}.rpc.users != { }
+      ) "includeconf=${authFile name}";
       extraCmdlineOptions =
         network.args
         ++ [
@@ -213,10 +263,16 @@ in
       let
         inherit (cfg.${name}) rpc;
       in
-      map (user: {
-        assertion = builtins.match "[A-Za-z0-9_-]+" user != null && user != "__cookie__";
-        message = "services.lsp.bitcoind.${name}.rpc.users names ${user}: a name takes letters, digits, _ and - alone, and __cookie__ is the cookie's.";
-      }) (attrNames rpc.users)
+      concatMap (user: [
+        {
+          assertion = builtins.match "[A-Za-z0-9_-]+" user != null && user != "__cookie__";
+          message = "services.lsp.bitcoind.${name}.rpc.users names ${user}: a name takes letters, digits, _ and - alone, and __cookie__ is the cookie's.";
+        }
+        {
+          assertion = (rpc.users.${user}.passwordHMAC == null) != (rpc.users.${user}.passwordFile == null);
+          message = "services.lsp.bitcoind.${name}.rpc.users.${user} takes passwordHMAC or passwordFile: set exactly one.";
+        }
+      ]) (attrNames rpc.users)
       ++ [
         {
           # Core ignores -rpcbind without -rpcallowip, and admits sources it cannot be reached from otherwise.
@@ -258,7 +314,9 @@ in
             # Slow enough that systemd's start limit never stops the retries.
             RestartSec = "30s";
             # Outside the sandbox: ip needs netlink, which RestrictAddressFamilies denies.
-            ExecStartPre = optional (cfg.${name}.rpc.bind != [ ]) "+${awaitBinds name cfg.${name}.rpc.bind}";
+            ExecStartPre =
+              optional (cfg.${name}.rpc.bind != [ ]) "+${awaitBinds name cfg.${name}.rpc.bind}"
+              ++ optional (fileUsers cfg.${name}.rpc.users != { }) "+${writeAuth name}";
 
             PrivateUsers = true;
             ProtectSystem = mkForce "strict";

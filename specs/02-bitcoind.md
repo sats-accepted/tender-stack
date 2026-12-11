@@ -55,10 +55,16 @@ Rejected:
   (`-rpccookieperms=all`). A local client joins `rpc.group`. `rpc.port`,
   `rpc.cookieFile` and `rpc.group` are read-only, for clients to read.
 - `rpc.users.<name>` (default none) adds an RPC user with a password,
-  given as Core's rpcauth `passwordHMAC`, who may make its `calls` and
-  no others; any other call gets HTTP 403. The cookie's user keeps every
-  call. A name takes letters, digits, `_` and `-` alone and is not
-  `__cookie__`, which evaluation enforces.
+  who may make its `calls` and no others; any other call gets HTTP 403.
+  The cookie's user keeps every call. A name takes letters, digits, `_`
+  and `-` alone and is not `__cookie__`, which evaluation enforces.
+- A user's password is given as exactly one of `passwordHMAC`, Core's
+  rpcauth `<salt>$<hmac>`, or `passwordFile`, a file outside the Nix
+  store that root reads, its trailing newlines ignored. Evaluation
+  requires exactly one. For `passwordFile` users, each start first runs,
+  as root, a step that writes each one's `rpcauth` line, under a fresh
+  random salt, to `rpcauth.conf` beside the cookie, mode 0600 and owned
+  by the unit's user; bitcoind's conf file includes it.
 - `txindex` (default off) keeps an index of every transaction.
 - `rest.enable` (default off) serves Core's REST interface, read-only
   chain and mempool data under `/rest/`, on the RPC port and its binds.
@@ -86,6 +92,8 @@ not own:
 - any client: a client joins `rpc.group` or sets `txindex` or
   `rest.enable` itself, and an RPC user or a bind beyond loopback
   arrives with the client that needs it;
+- a user's `passwordFile`: the host or the client creates it, and the
+  module only reads it;
 - the firewall: the module opens no port. A host that sets `rpc.bind`
   admits its clients in its own firewall, and Core closes the
   connection of any source outside `rpc.allowFrom` without an HTTP
@@ -122,6 +130,9 @@ and that mutinynet's seed peer answers on first start.
   above, each attempt waiting 60 s again. Clients ordered after the
   unit wait with it. Without the wait, Core would start bound to
   loopback alone and the clients beyond it would find nothing.
+- A user's `passwordFile` is missing, unreadable or empty: the step
+  before bitcoind fails the start, which retries as above, and the
+  previous `rpcauth.conf` stays.
 - The data directory is lost: the node syncs the chain again from its
   peers. No state is unique to it, since it holds no wallet.
 
@@ -137,7 +148,8 @@ and that mutinynet's seed peer answers on first start.
 - A user's `passwordHMAC` lands in the world-readable Nix store, in the
   bitcoin.conf nixpkgs writes. The salted HMAC guards the password only
   as well as the password resists guessing, so it must be long and
-  random.
+  random. A `passwordFile` user's HMAC stays in `/run`, out of the
+  store.
 - REST takes no credentials, so with `rest.enable` every local user, in
   `rpc.group` or not, reads it. Only the RPC binds and allowed addresses
   limit who reaches it.
@@ -228,6 +240,20 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   bitcoin.conf in the store, passed with `-conf`:
   nixos/modules/services/networking/bitcoind.nix:24-35,217-226,239,
   nixpkgs 3457b69a.
+- Core refuses `-includeconf` on the command line (v32.1
+  src/common/args.cpp:244-249) and reads it from the conf file, outside
+  any section or in the chain's own, failing the start when an included
+  file cannot be read: src/common/config.cpp:161-210. `-rpcauth` is not
+  network-only and is marked sensitive: src/init.cpp:736. Core checks a
+  password as HMAC-SHA256 keyed by the salt's text, compared with the
+  hex HMAC: src/httprpc.cpp:62-81, as share/rpcauth/rpcauth.py:20-22
+  makes it. Read 2026-12-12. nixpkgs appends `extraConfig` to the
+  bitcoin.conf it passes with `-conf`, and its `serviceConfig` sets no
+  `ExecStartPre`: nixos/modules/services/networking/bitcoind.nix:217-258,
+  nixpkgs 3457b69a. `tests/bitcoind.nix` reads a password file ending in a
+  newline, makes the user's call and has its `stop` refused, finds the
+  HMAC file 0600 without the password, and fails the start without the
+  password file and with an empty one.
 - `-blocksdir` holds the `blocks` directory of `.dat` files under the
   network's subdirectory, and Core refuses to start when it is missing:
   v32.1 src/common/args.cpp:298-321, src/init.cpp:506,998-1000. The

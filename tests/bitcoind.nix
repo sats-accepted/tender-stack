@@ -1,10 +1,11 @@
 # Spec 02: bitcoind, a mainnet, a mutinynet and a regtest instance on one host, started offline at their genesis blocks,
-# mainnet's block files on a disk of their own, its REST on and an RPC user.
+# mainnet's block files on a disk of their own, its REST on and an RPC user, and mutinynet's user from a password file.
 { module }:
 let
   blocksDir = "/mnt/hdd/bitcoind";
   # Test-only: share/rpcauth/rpcauth.py probe test-only-password
   password = "test-only-password";
+  passwordFile = "/etc/bitcoind-probe-password";
 
   # What each network's getblockchaininfo reports at genesis.
   networks = {
@@ -43,6 +44,18 @@ in
             calls = [ "getblockcount" ];
           };
         };
+        mutinynet = {
+          enable = true;
+          rpc.users.probe = {
+            inherit passwordFile;
+            calls = [ "getblockcount" ];
+          };
+        };
+      };
+      # A copy, root's alone, ending in the newline an editor leaves.
+      environment.etc."bitcoind-probe-password" = {
+        text = "${password}\n";
+        mode = "0600";
       };
       virtualisation = {
         memorySize = 2048;
@@ -75,7 +88,7 @@ in
           cli = "runuser -u ${bitcoind.user} -- ${bitcoind.package}/bin/bitcoin-cli ${network.flag} -datadir=${bitcoind.dataDir} -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile}";
         }
       ) networks;
-      inherit (nodes.machine.services.bitcoind) mainnet;
+      inherit (nodes.machine.services.bitcoind) mainnet mutinynet;
     in
     ''
       import json
@@ -139,6 +152,26 @@ in
       assert machine.succeed(f"{probe} getblockcount").strip() == "0"
       status, out = machine.execute(f"{probe} stop 2>&1")
       assert status != 0 and "server returned HTTP error 403" in out, out
+
+      # The same from a password file: its HMAC, never the password, in a file bitcoind's user alone reads.
+      authFile = "/run/bitcoind-mutinynet/rpcauth.conf"
+      fileProbe = "runuser -u nobody -- ${mutinynet.package}/bin/bitcoin-cli -signet -rpcport=${toString nodes.machine.services.lsp.bitcoind.mutinynet.rpc.port} -rpcuser=probe -rpcpassword=${password}"
+      assert machine.succeed(f"{fileProbe} getblockcount").strip() == "0"
+      status, out = machine.execute(f"{fileProbe} stop 2>&1")
+      assert status != 0 and "server returned HTTP error 403" in out, out
+      assert machine.succeed(f"stat -c '%a %U' {authFile}").split() == ["600", "bitcoind-mutinynet"]
+      machine.fail(f"grep -F ${password} {authFile}")
+
+      # Without its password file the start fails before bitcoind runs.
+      machine.succeed("mv ${passwordFile} ${passwordFile}.aside")
+      machine.fail("systemctl restart bitcoind-mutinynet")
+      machine.succeed("journalctl -u bitcoind-mutinynet -o cat | grep -F '${passwordFile}: No such file or directory'")
+      # An empty one admits no one with no password.
+      machine.succeed("install -m 0600 /dev/null ${passwordFile}")
+      machine.fail("systemctl restart bitcoind-mutinynet")
+      machine.succeed("journalctl -u bitcoind-mutinynet -o cat | grep -F '${passwordFile} is empty'")
+      machine.succeed("mv ${passwordFile}.aside ${passwordFile} && systemctl start bitcoind-mutinynet")
+      machine.wait_for_unit("bitcoind-mutinynet.service")
 
       info = json.loads(machine.succeed(f"{instances['mutinynet']['cli']} getblockchaininfo"))
       assert info["signet_challenge"] == "512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae", info

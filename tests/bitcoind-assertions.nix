@@ -47,6 +47,29 @@ let
       expr = failing { users = users [ "__cookie__" ]; };
       expected = [ "services.lsp.bitcoind.mainnet.rpc.users" ];
     };
+    testPasswordFile = {
+      expr = failing {
+        users.probe = {
+          passwordFile = "/run/secrets/probe";
+          calls = [ "getblockcount" ];
+        };
+      };
+      expected = [ ];
+    };
+    testBothPasswords = {
+      expr = failing {
+        users.probe = {
+          passwordHMAC = "00$" + lib.strings.replicate 64 "0";
+          passwordFile = "/run/secrets/probe";
+          calls = [ "getblockcount" ];
+        };
+      };
+      expected = [ "services.lsp.bitcoind.mainnet.rpc.users.probe" ];
+    };
+    testNoPassword = {
+      expr = failing { users.probe.calls = [ "getblockcount" ]; };
+      expected = [ "services.lsp.bitcoind.mainnet.rpc.users.probe" ];
+    };
     testBindWithAllowFrom = {
       expr = failing {
         bind = [ "192.0.2.1" ];
