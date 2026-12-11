@@ -64,7 +64,9 @@ Rejected:
   requires exactly one. For `passwordFile` users, each start first runs,
   as root, a step that writes each one's `rpcauth` line, under a fresh
   random salt, to `rpcauth.conf` beside the cookie, mode 0600 and owned
-  by the unit's user; bitcoind's conf file includes it.
+  by the unit's user; bitcoind's conf file includes it. A user whose
+  file is missing, unreadable or empty gets no line, and the step logs
+  which user and why; bitcoind starts and answers that user HTTP 401.
 - `txindex` (default off) keeps an index of every transaction.
 - `rest.enable` (default off) serves Core's REST interface, read-only
   chain and mempool data under `/rest/`, on the RPC port and its binds.
@@ -130,9 +132,14 @@ and that mutinynet's seed peer answers on first start.
   above, each attempt waiting 60 s again. Clients ordered after the
   unit wait with it. Without the wait, Core would start bound to
   loopback alone and the clients beyond it would find nothing.
-- A user's `passwordFile` is missing, unreadable or empty: the step
-  before bitcoind fails the start, which retries as above, and the
-  previous `rpcauth.conf` stays.
+- A user's `passwordFile` is missing, unreadable or empty: bitcoind
+  starts without that user, so its other clients keep their chain, and
+  refuses the user with HTTP 401 until a bitcoind start after the file
+  appears; nothing restarts bitcoind when it does. A client's own
+  restart does not help, since bitcoind reads the file only at its own
+  start. So a file created after bitcoind starts, by a secret step
+  ordered after it, is not read until bitcoind restarts: the deployment
+  orders the file's creation before `bitcoind-<network>`.
 - The data directory is lost: the node syncs the chain again from its
   peers. No state is unique to it, since it holds no wallet.
 
@@ -247,13 +254,18 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   network-only and is marked sensitive: src/init.cpp:736. Core checks a
   password as HMAC-SHA256 keyed by the salt's text, compared with the
   hex HMAC: src/httprpc.cpp:62-81, as share/rpcauth/rpcauth.py:20-22
-  makes it. Read 2026-12-12. nixpkgs appends `extraConfig` to the
-  bitcoin.conf it passes with `-conf`, and its `serviceConfig` sets no
-  `ExecStartPre`: nixos/modules/services/networking/bitcoind.nix:217-258,
-  nixpkgs 3457b69a. `tests/bitcoind.nix` reads a password file ending in a
+  makes it, and answers a request whose credentials match no user with
+  HTTP 401: src/httprpc.cpp:215-225. Read 2026-12-12. nixpkgs appends
+  `extraConfig` to the bitcoin.conf it passes with `-conf`, and its
+  `serviceConfig` sets no `ExecStartPre`:
+  nixos/modules/services/networking/bitcoind.nix:217-258, nixpkgs
+  3457b69a. `tests/bitcoind.nix` reads a password file ending in a
   newline, makes the user's call and has its `stop` refused, finds the
-  HMAC file 0600 without the password, and fails the start without the
-  password file and with an empty one.
+  HMAC file 0600 without the password. With the file missing, and then
+  empty, bitcoind starts, the journal names the skipped user and the
+  reason, the user's password and an empty one both get 401, and the
+  cookie still works; the file's return alone still gets 401, and a
+  restart after it admits the user.
 - `-blocksdir` holds the `blocks` directory of `.dat` files under the
   network's subdirectory, and Core refuses to start when it is missing:
   v32.1 src/common/args.cpp:298-321, src/init.cpp:506,998-1000. The

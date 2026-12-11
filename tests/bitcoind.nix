@@ -162,16 +162,27 @@ in
       assert machine.succeed(f"stat -c '%a %U' {authFile}").split() == ["600", "bitcoind-mutinynet"]
       machine.fail(f"grep -F ${password} {authFile}")
 
-      # Without its password file the start fails before bitcoind runs.
+      # A missing or empty password file skips its user alone: bitcoind starts, refuses the user, serves the cookie.
       machine.succeed("mv ${passwordFile} ${passwordFile}.aside")
-      machine.fail("systemctl restart bitcoind-mutinynet")
-      machine.succeed("journalctl -u bitcoind-mutinynet -o cat | grep -F '${passwordFile}: No such file or directory'")
-      # An empty one admits no one with no password.
-      machine.succeed("install -m 0600 /dev/null ${passwordFile}")
-      machine.fail("systemctl restart bitcoind-mutinynet")
-      machine.succeed("journalctl -u bitcoind-mutinynet -o cat | grep -F '${passwordFile} is empty'")
-      machine.succeed("mv ${passwordFile}.aside ${passwordFile} && systemctl start bitcoind-mutinynet")
-      machine.wait_for_unit("bitcoind-mutinynet.service")
+      def refused(credentials):
+          return machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' -u {credentials} -d '{{\"method\":\"getblockcount\"}}' http://127.0.0.1:${toString nodes.machine.services.lsp.bitcoind.mutinynet.rpc.port}/") == "401"
+
+      for setup, reasons in [
+          ("true", ["${passwordFile}: No such file or directory", "skipping RPC user probe: cannot read ${passwordFile}"]),
+          ("install -m 0600 /dev/null ${passwordFile}", ["skipping RPC user probe: ${passwordFile} is empty"]),
+      ]:
+          machine.succeed(f"{setup} && systemctl restart bitcoind-mutinynet")
+          invocation = machine.succeed("systemctl show -P InvocationID bitcoind-mutinynet").strip()
+          journal = machine.succeed(f"journalctl _SYSTEMD_INVOCATION_ID={invocation} -o cat")
+          assert all(r in journal for r in reasons), (reasons, journal)
+          assert refused("probe:${password}") and refused("probe:"), reasons
+          assert machine.succeed(f"{instances['mutinynet']['cli']} getblockcount").strip() == "0"
+
+      # Read at bitcoind's start alone: the file's return admits the user only after a restart.
+      machine.succeed("mv ${passwordFile}.aside ${passwordFile}")
+      assert refused("probe:${password}")
+      machine.succeed("systemctl restart bitcoind-mutinynet")
+      assert machine.succeed(f"{fileProbe} getblockcount").strip() == "0"
 
       info = json.loads(machine.succeed(f"{instances['mutinynet']['cli']} getblockchaininfo"))
       assert info["signet_challenge"] == "512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae", info

@@ -133,9 +133,10 @@ does not own:
   running; it follows the chain again once bitcoind answers.
 - The password file is missing at start: systemd fails the start before
   the node runs (status 243, `CREDENTIALS`), and retries every 30 s.
-  A bitcoind start while it is missing fails too (spec 02's test), and
-  every other client of that bitcoind waits with it until a retry, 30 s
-  apart, finds the file.
+  A bitcoind start while it is missing skips the node's RPC user and
+  serves its other clients (spec 02); bitcoind then refuses the node
+  until bitcoind itself starts again after the file appears. Restarting
+  the node alone does not help.
 - The password changes and only one of bitcoind and the node restarts:
   bitcoind refuses the node's password, so every chain call fails until
   the other restarts too. The node keeps running blind to the chain

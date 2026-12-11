@@ -89,14 +89,15 @@ let
       : >"$tmp"
       ${concatStringsSep "\n" (
         mapAttrsToList (rpcUser: u: ''
-          password=$(< ${escapeShellArg u.passwordFile})
-          if [ -z "$password" ]; then
-            echo ${escapeShellArg "${u.passwordFile} is empty: not admitting ${rpcUser} with no password"} >&2
-            exit 1
+          if ! password=$(cat -- ${escapeShellArg u.passwordFile}); then
+            echo ${escapeShellArg "skipping RPC user ${rpcUser}: cannot read ${u.passwordFile}"} >&2
+          elif [ -z "$password" ]; then
+            echo ${escapeShellArg "skipping RPC user ${rpcUser}: ${u.passwordFile} is empty"} >&2
+          else
+            salt=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+            hmac=$(printf %s "$password" | ${getExe pkgs.openssl} dgst -sha256 -hmac "$salt" -r | cut -d' ' -f1)
+            echo "rpcauth=${rpcUser}:$salt\$$hmac" >>"$tmp"
           fi
-          salt=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-          hmac=$(printf %s "$password" | ${getExe pkgs.openssl} dgst -sha256 -hmac "$salt" -r | cut -d' ' -f1)
-          echo "rpcauth=${rpcUser}:$salt\$$hmac" >>"$tmp"
         '') (fileUsers cfg.${name}.rpc.users)
       )}
       chown ${escapeShellArg "${user}:"} "$tmp"
@@ -199,7 +200,7 @@ in
                 );
                 default = null;
                 example = "/run/secrets/bitcoind-rpc-password";
-                description = "File holding the password, readable by root, trailing newlines ignored. Each start derives a freshly salted HMAC from it into `rpcauth.conf` beside the cookie. Set this or `passwordHMAC`.";
+                description = "File holding the password, readable by root, trailing newlines ignored. Each start derives a freshly salted HMAC from it into `rpcauth.conf` beside the cookie. A start that finds it missing, unreadable or empty leaves the user out until bitcoind next starts, so create it before bitcoind starts. Set this or `passwordHMAC`.";
               };
               calls = mkOption {
                 type = types.nonEmptyListOf (types.strMatching "[a-z.]+");
