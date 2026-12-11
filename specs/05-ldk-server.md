@@ -81,10 +81,11 @@ Rejected:
   already in flight to it, it splices that much of its own coins in,
   sends `splice_locked` at once, and forwards A once the client has sent
   its own, at the client's `inbound_splice_min_depth`. The channel grows
-  by a few sat more than the LSP's amount (Evidence). An LDK Node client
-  built on the fork's rust-lightning (`tender-lsp-2`'s) advertises no
-  limit beyond the channel's value, so each splice raises what its
-  channel carries.
+  by more than the LSP's amount: the excess, on the LSP's side, is a few
+  sat of its own coins (Evidence), more as the feerate rises or if the
+  splice leaves no change (inferred). An LDK Node client built on the
+  fork's rust-lightning (`tender-lsp-2`'s) advertises no limit beyond
+  the channel's value, so each splice raises what its channel carries.
 - A force-close by the LSP broadcasts its zero-fee commitment (version 3,
   no fee, a 0-sat P2A output) with a child that pays for both, from the
   wallet's confirmed coins, through bitcoind's `submitpackage`. Once the
@@ -162,6 +163,13 @@ does not own:
 - The P2P port is plain Noise over TCP and authenticates peers by key;
   `firewall.interfaces` names the links clients come from.
 - The admin macaroon grants everything; root on the host reads it.
+- The host's schedule keeps the opening fee, any minimum included, under
+  2% of the payment at every size it quotes: a client that limits the fee
+  to 2% of the payment refuses a quote above it, and its receive fails.
+  A schedule meets this with `openingFeePpm` below 20,000,
+  `minOpeningFeeMsat` below 2% of `minPaymentSizeMsat`, and
+  `minPaymentSizeMsat` at least 1,000,000, from where rounding the fee up
+  to a msat cannot take it to 2%. The module does not check it.
 
 ## Evidence
 
@@ -248,6 +256,12 @@ below at their new lines.
   `1000000`, and `proportional` "is a parts-per-million number" (same
   document, "1. API Information"). RL computes `div_ceil(1_000_000)`,
   then the max (lightning-liquidity/src/lsps2/utils.rs:58-65).
+- An LDK Node client fails a receive of a set amount with
+  `LiquidityFeeTooHigh` when the cheapest quote's fee is above its limit
+  (LN src/liquidity/client/lsps2/mod.rs:551-558). LN's own limit is an
+  amount, `lsps2_max_total_lsp_fee_limit_msat`, unset by default (src/
+  config.rs:338, 408), or the payment if that is less (mod.rs:1028-1030).
+  Read 2026-12-11.
 - The client logs LSPS0's answer, "Discovered protocols for LSP {}: {:?}"
   (LN src/lib.rs:3182), skips a quote whose range excludes the payment
   (src/liquidity/client/lsps2/mod.rs:532), logs the fee of the one it
@@ -303,17 +317,34 @@ below at their new lines.
   amount ("Splicing {}sats into channel") and the channel's growth:
   2,000 and 2,002 sat, then 6,000 and 6,002. Each splice transaction
   pays 251 sat; the second takes the first's change and
-  leaves 6,253 sat less of it, 6,000 + 253. Found in the source: LDK adds
-  to the channel its contribution's inputs less its outputs, change
-  included, less its own fee estimate (RL lightning/src/ln/channel.rs
-  :13792, lightning/src/ln/funding.rs:1391-1420, the estimate
-  :2035-2042), while LN's coin selection sets that change from BDK's fee
-  for the same transaction (LN src/wallet/mod.rs:2697-2790, the feerate
-  :2743, the change :2783). Inferred: BDK charged 253 sat where LDK
-  estimated 251, so the transaction pays LDK's estimate and the 2 sat
-  left over go into the channel. They are the LSP's: the client holds
-  5,000,000 msat of the 10,004 sat channel, and the LSP's force-close
-  output below is 5,004 sat.
+  leaves 6,253 sat less of it, 6,000 + 253. The 2 sat are the LSP's: the
+  client holds 5,000,000 msat of the 10,004 sat channel, and the LSP's
+  force-close output below is 5,004 sat.
+- Where the 2 sat come from, read 2026-12-11 at the pins, with bdk_wallet
+  3.2.0 (BW, LS Cargo.lock:230-231). Found in the source: LDK adds to the
+  channel its contribution's inputs less its outputs, change included,
+  less its own fee estimate (RL lightning/src/ln/channel.rs:13792,
+  lightning/src/ln/funding.rs:1391-1420, the estimate :2035-2042), while
+  LN's coin selection sets that change from BDK's fee for the same
+  transaction (LN src/wallet/mod.rs:2697-2790, the feerate :2743, the
+  change :2783). The feerate is 253 sat/kWU, LDK's floor (RL
+  lightning/src/chain/chaininterface.rs:373), to which LN raises its
+  regtest fallback of 250 (LN src/chain/bitcoind.rs:645-655,
+  src/fee_estimator.rs:82-86). For one wallet input and a change output:
+  - LDK counts 992 WU and rounds up once, to 251 sat (RL funding.rs:
+    482-530). It takes 1 WU off each input, the channel's included, for a
+    low-R signature (:521-525, lightning/src/util/wallet_utils.rs:
+    214-223).
+  - BDK counts 994 WU, without that, and rounds up three parts: 214 WU
+    of common fields and funding output (55 sat, BW src/wallet/
+    mod.rs:1492), 656 of inputs (166, src/wallet/coin_selection.rs:348)
+    and 124 of change (32, :303-304), 253 sat.
+  Inferred from those formulas: with a change output, the excess is 1 WU
+  per input at the feerate, plus under 3 sat of rounding. At 100 sat/vB
+  that is 50 sat with one wallet input, 0.2% of the fee, and 25 more with
+  each further one. When BDK makes no change output, because it would be
+  dust (under 294 sat; BW coin_selection.rs:300-319), the leftover goes
+  into the channel too: under 294 sat plus the fee of that output.
 - Splice depths: `inbound_splice_min_depth` counts "splices this node
   does not contribute inputs or outputs to", `outbound_` those it does
   (LN src/config.rs:384-395); at zero "the splice can be considered
@@ -370,5 +401,3 @@ below at their new lines.
   client's 1,000 sat reserve on the LSP's side implies (inferred: RL
   lightning/src/ln/channel.rs:7290, 5966-5967); the test shows 1,010,102
   msat sufficient, not necessary.
-- Why BDK's fee for a splice is 2 sat above LDK's estimate at 1 sat/vB,
-  and whether the gap grows with the feerate.
