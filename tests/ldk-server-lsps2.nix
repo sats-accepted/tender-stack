@@ -1,9 +1,7 @@
 # Spec 05: the LSP serves LSPS2 on regtest to an LDK Node client: LSPS0 discovery, JIT invoices, a zero-conf open, splices, a force-close.
 { module, package }:
 let
-  # Test-only: share/rpcauth/rpcauth.py ldk-server-regtest test-only-password
   password = "test-only-password";
-  passwordHMAC = "266fe04e9f20108a8feb5865ffc98f12$3ed5180ede73841c49950caf2af0bc19e890c76efcbba8ae00f93c76e699e2b5";
 
   # Test-only LDK Server nodes; the test writes each one's config before starting it.
   peers = [
@@ -33,10 +31,7 @@ in
       services.lsp.ldk-server.regtest = {
         enable = true;
         alias = "lsp-regtest";
-        rpc = {
-          inherit passwordHMAC;
-          passwordFile = "/etc/ldk-server-regtest-rpc-password";
-        };
+        rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
         # Spec 05's schedule.
         lsps2 = {
           openingFeePpm = 10000;

@@ -35,8 +35,8 @@ Rejected:
   `ldk-server-<network>.service` as user `ldk-server-<network>`, and
   enables `services.lsp.bitcoind.<network>`.
 - The node reads the chain over bitcoind's RPC on loopback as RPC user
-  `ldk-server-<network>`, whose `rpc.passwordHMAC` the host sets. The
-  user may call `estimatesmartfee`, `getblock`, `getblockchaininfo`,
+  `ldk-server-<network>`. The user may call `estimatesmartfee`,
+  `getblock`, `getblockchaininfo`,
   `getblockheader`, `getmempoolentry`, `getmempoolinfo`,
   `getnetworkinfo`, `getrawmempool`, `getrawtransaction`,
   `sendrawtransaction` and `submitpackage`; without `rgsServerUrl`, also
@@ -44,6 +44,9 @@ Rejected:
 - The password is `rpc.passwordFile`, a path outside the Nix store. The
   unit loads it as a systemd credential and hands it to the node in its
   environment; it is in neither the configuration file nor the journal.
+  The module gives bitcoind the same file as the user's `passwordFile`,
+  from which bitcoind derives the user's HMAC at each of its starts
+  (spec 02).
 - The unit is `Type=notify`: it is active once the node has started and
   bound its admin API. It restarts 30 s after any exit. It does not
   restart with bitcoind: the node rides out a bitcoind restart and
@@ -114,8 +117,9 @@ The module owns the node, its configuration and its state directory. It
 does not own:
 - bitcoind beyond enabling it and declaring the node's RPC user;
 - the RPC password: the deployment supplies the file, from its secrets
-  or generated on the machine, and sets the HMAC; a changed HMAC
-  restarts bitcoind;
+  or generated on the machine. bitcoind and the node each read it only
+  at their own start, and the module restarts neither when its contents
+  change, so a deployment that rotates it restarts both;
 - the seed's backup: the host copies `keys_mnemonic` once, off the
   machine. Nothing else in the state directory is backed up;
 - the RGS server, if one is named;
@@ -129,6 +133,14 @@ does not own:
   running; it follows the chain again once bitcoind answers.
 - The password file is missing at start: systemd fails the start before
   the node runs (status 243, `CREDENTIALS`), and retries every 30 s.
+  A bitcoind start while it is missing fails too (spec 02's test), and
+  every other client of that bitcoind waits with it until a retry, 30 s
+  apart, finds the file.
+- The password changes and only one of bitcoind and the node restarts:
+  bitcoind refuses the node's password, so every chain call fails until
+  the other restarts too. The node keeps running blind to the chain
+  meanwhile (inferred from the first failure mode: a failed call does
+  not stop it).
 - The state directory is lost: the node comes back with the same identity
   and on-chain funds only from `keys_mnemonic`; channel state is gone,
   so its channels can only be closed by their peers (inferred).
@@ -290,7 +302,8 @@ below at their new lines.
   (ldk-server/src/util/config.rs:1171-1174); a client node built on it
   keeps LDK's default of 6.
 - `tests/ldk-server-lsps2.nix`, 2026-12-06, re-run 2026-12-07 at
-  `tender-lsp-2`: an LDK Node client (a second
+  `tender-lsp-2` and 2026-12-12 with the password file alone: an LDK
+  Node client (a second
   LDK Server, same build) naming the LSP logs "Discovered protocols for
   LSP <id>: [2]"; at 1,010,101 msat, under a 1,010,102 msat minimum, it
   logs the skip and the CLI fails with "Failed to request inbound
@@ -355,7 +368,8 @@ below at their new lines.
   src/chain/esplora.rs:96-110, src/chain/mod.rs:714-731). Read
   2026-12-06.
 - `tests/ldk-server.nix`, 2026-12-06, re-run 2026-12-07 at
-  `tender-lsp-2`: on regtest the unit becomes active
+  `tender-lsp-2` and 2026-12-12 with bitcoind deriving the user's HMAC
+  from the password file: on regtest the unit becomes active
   and the node follows 101 mined blocks, then one more after bitcoind
   restarts, with the same PID, as RPC user `ldk-server-regtest` with its
   13 calls. The generated file holds the schedule, the defaults in
@@ -368,7 +382,8 @@ below at their new lines.
   password file gone, the start fails with status 243 and "Failed to set
   up credentials".
 - `tests/ldk-server-lsps2.nix`, force-close, run 2026-12-07 at
-  `tender-lsp-2`: the LSP's
+  `tender-lsp-2`, re-run 2026-12-12 with the password file alone: the
+  LSP's
   bitcoind peers with a second Core v32.1 node alone, which mines every
   block from here on. With a confirmed coin in the LSP's wallet, its
   force-close of the 10,004 sat channel reaches that node by P2P: a
@@ -384,7 +399,7 @@ below at their new lines.
   which LDK prunes only 4,037 blocks after it confirms
   (`PRUNE_DELAY_BLOCKS`, RL lightning/src/util/sweep.rs:46-47,628-640).
 - `tests/ldk-server-lan.nix`, 2026-12-06, re-run 2026-12-07 at
-  `tender-lsp-2`: with `bindAddress = "0.0.0.0"`
+  `tender-lsp-2` and 2026-12-12 with the password file alone: with `bindAddress = "0.0.0.0"`
   and `firewall.interfaces = [ "eth1" ]`, the node listens on
   0.0.0.0:19735 and 127.0.0.1:13536 alone. A VM on eth1's network
   connects to the P2P port; a VM on eth2's network reaches the node by

@@ -172,17 +172,13 @@ in
     };
 
     rpc = {
-      passwordHMAC = mkOption {
-        type = types.strMatching "[0-9a-f]+\\$[0-9a-f]{64}";
-        description = "The node's bitcoind RPC user `${user name}`, as `<salt>$<hmac>` (spec 02). It lands in the Nix store.";
-      };
       passwordFile = mkOption {
         type = types.pathWith {
           inStore = false;
           absolute = true;
         };
         example = "/run/secrets/ldk-server-${name}-rpc-password";
-        description = "File holding the password behind `rpc.passwordHMAC`, readable by root; the unit loads it as a credential.";
+        description = "File holding the password of the node's bitcoind RPC user `${user name}`, readable by root; the unit loads it as a credential, and bitcoind derives the user's HMAC from it (spec 02).";
       };
     };
 
@@ -252,7 +248,7 @@ in
     services.lsp.bitcoind = mapAttrs (name: _: {
       enable = true;
       rpc.users.${user name} = {
-        inherit (cfg.${name}.rpc) passwordHMAC;
+        inherit (cfg.${name}.rpc) passwordFile;
         calls = calls name;
       };
     }) enabled;

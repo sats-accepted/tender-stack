@@ -6,10 +6,7 @@ let
   base = {
     services.lsp.ldk-server.regtest = {
       enable = true;
-      rpc = {
-        passwordHMAC = "00$" + lib.fixedWidthString 64 "0" "";
-        passwordFile = lib.mkDefault "/run/secrets/ldk-server-regtest-rpc-password";
-      };
+      rpc.passwordFile = lib.mkDefault "/run/secrets/ldk-server-regtest-rpc-password";
       lsps2 = {
         openingFeePpm = 10000;
         minOpeningFeeMsat = 0;
@@ -93,6 +90,11 @@ let
         false
         false
       ];
+    };
+    # bitcoind's user takes the node's own password file.
+    testRpcUserPassword = {
+      expr = (configWith { }).services.lsp.bitcoind.regtest.rpc.users.ldk-server-regtest.passwordFile;
+      expected = "/run/secrets/ldk-server-regtest-rpc-password";
     };
     # The node's own RPC user, limited to its calls; gossip verification only without RGS.
     testRpcUser = {

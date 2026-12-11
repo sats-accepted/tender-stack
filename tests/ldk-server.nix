@@ -1,9 +1,7 @@
 # Spec 05: the LSP's node on regtest: it starts, follows bitcoind over its own RPC user, and keeps its seed and password to itself.
 { module }:
 let
-  # Test-only: share/rpcauth/rpcauth.py ldk-server-regtest test-only-password
   password = "test-only-password";
-  passwordHMAC = "266fe04e9f20108a8feb5865ffc98f12$3ed5180ede73841c49950caf2af0bc19e890c76efcbba8ae00f93c76e699e2b5";
 in
 {
   name = "ldk-server";
@@ -19,10 +17,7 @@ in
       services.lsp.ldk-server.regtest = {
         enable = true;
         alias = "lsp-regtest";
-        rpc = {
-          inherit passwordHMAC;
-          passwordFile = "/etc/ldk-server-regtest-rpc-password";
-        };
+        rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
         lsps2 = {
           openingFeePpm = 10000;
           minOpeningFeeMsat = 0;

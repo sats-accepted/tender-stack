@@ -1,9 +1,5 @@
 # Spec 05: the LSP's P2P port on a LAN, from either side of the firewall, with the admin API still on loopback alone.
 { module }:
-let
-  # Test-only: share/rpcauth/rpcauth.py ldk-server-regtest test-only-password
-  passwordHMAC = "266fe04e9f20108a8feb5865ffc98f12$3ed5180ede73841c49950caf2af0bc19e890c76efcbba8ae00f93c76e699e2b5";
-in
 {
   name = "ldk-server-lan";
 
@@ -18,10 +14,7 @@ in
         enable = true;
         bindAddress = "0.0.0.0";
         firewall.interfaces = [ "eth1" ];
-        rpc = {
-          inherit passwordHMAC;
-          passwordFile = "/etc/ldk-server-regtest-rpc-password";
-        };
+        rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
         lsps2 = {
           openingFeePpm = 10000;
           minOpeningFeeMsat = 0;
