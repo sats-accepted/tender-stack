@@ -202,7 +202,13 @@
           repo-hygiene = pkgs.runCommand "repo-hygiene" { } ''
             cd ${self}
             status=0
-            for f in nix/*/module.nix nix/*/package.nix tests/*.nix; do
+            # stdenv's setup.sh sets nullglob, so an unmatched glob drops out.
+            files=(nix/*/module.nix nix/*/package.nix tests/*.nix)
+            if [ ''${#files[@]} -eq 0 ]; then
+              echo "no module, package or test file to check for its spec header"
+              status=1
+            fi
+            for f in "''${files[@]}"; do
               n=$(head -n 1 "$f" | sed -nE 's/^# Spec ([0-9]{2}): .+/\1/p')
               set -- specs/"$n"-*.md
               if [ -z "$n" ]; then
@@ -214,15 +220,22 @@
               fi
             done
             # Each pattern is written so that it doesn't match its own line.
-            if grep -rnIE 'BEGIN ([A-Z0-9]+ )*PRIVATE KEY|A[G]E-SECRET-KEY-1' .; then
-              echo "the lines above hold a private key in plaintext"
+            # grep exits 1 on no match and 2 on an error, which must fail the build.
+            keys=$(grep -rlE 'BEGIN ([A-Z0-9]+ )*PRIVATE KEY|A[G]E-SECRET-KEY-1' .) || [ $? -eq 1 ]
+            if [ -n "$keys" ]; then
+              echo "$keys"
+              echo "the files above hold a private key in plaintext"
               status=1
             fi
-            if grep -rnI '/[h]ome/' .; then
-              echo "the lines above hold a home path"
+            homes=$(grep -rl '/[h]ome/' .) || [ $? -eq 1 ]
+            if [ -n "$homes" ]; then
+              echo "$homes"
+              echo "the files above hold a home path"
               status=1
             fi
-            if find . -type l -lname '*/[h]ome/*' | grep .; then
+            links=$(find . -type l -lname '*/[h]ome/*')
+            if [ -n "$links" ]; then
+              echo "$links"
               echo "the symlinks above point into a home directory"
               status=1
             fi
