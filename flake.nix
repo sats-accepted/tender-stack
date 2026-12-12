@@ -198,6 +198,37 @@
                 deadnix --fail .
                 touch $out
               '';
+
+          repo-hygiene = pkgs.runCommand "repo-hygiene" { } ''
+            cd ${self}
+            status=0
+            for f in nix/*/module.nix nix/*/package.nix tests/*.nix; do
+              n=$(head -n 1 "$f" | sed -nE 's/^# Spec ([0-9]{2}): .+/\1/p')
+              set -- specs/"$n"-*.md
+              if [ -z "$n" ]; then
+                echo "$f: first line does not name its spec as '# Spec NN: ...'"
+                status=1
+              elif [ ! -e "$1" ]; then
+                echo "$f: names spec $n, but there is no specs/$n-*.md"
+                status=1
+              fi
+            done
+            # Each pattern is written so that it doesn't match its own line.
+            if grep -rnIE 'BEGIN ([A-Z0-9]+ )*PRIVATE KEY|A[G]E-SECRET-KEY-1' .; then
+              echo "the lines above hold a private key in plaintext"
+              status=1
+            fi
+            if grep -rnI '/[h]ome/' .; then
+              echo "the lines above hold a home path"
+              status=1
+            fi
+            if find . -type l -lname '*/[h]ome/*' | grep .; then
+              echo "the symlinks above point into a home directory"
+              status=1
+            fi
+            [ "$status" -eq 0 ]
+            touch $out
+          '';
         }
       );
 
