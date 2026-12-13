@@ -90,9 +90,15 @@ Rejected:
     and, with the fork's keys, `inbound_splice_min_depth = 1` (splices
     the LSP adds nothing to), `outbound_splice_min_depth = 0` (splices
     the LSP adds inputs or outputs to) and
-    `splice_fallback = "fail_payment"`. `advertise_service` is false and
-    no token is required. Evaluation fails if `minPaymentSizeMsat` is
-    above `maxPaymentSizeMsat`.
+    `splice_fallback = "fail_payment"`. With these depths the LSP sends
+    `splice_locked` at once after a splice only it adds to (Evidence),
+    and one confirmation after any splice the client adds inputs or
+    outputs to (inferred from the code in Evidence). The 1 keeps the LSP
+    from locking a splice on the client's unconfirmed inputs: with a
+    client that locks at once too, a double-spend of them would void the
+    splice the channel then runs on (inferred, untested; Evidence).
+    `advertise_service` is false and no token is required. Evaluation
+    fails if `minPaymentSizeMsat` is above `maxPaymentSizeMsat`.
   - `enable_zero_fee_commitments = true`: a channel with a peer that
     supports zero-fee commitments uses them, others fall back to anchors.
   - `alias` (default unset) names the node in gossip, with
@@ -184,8 +190,17 @@ does not own:
   channel's funds (spec 01's finding for VSS holds here).
 - A zero-fee commitment confirms only with a fee-paying child: with no
   confirmed wallet coins the node broadcasts nothing for it.
-- A splice the LSP adds to locks at 0 confirmations, so it cannot be
-  fee-bumped by RBF: one that pays too little waits to confirm.
+- Inferred from the code in Evidence, untested: no splice on an LSPS2
+  client channel can be fee-bumped by RBF, the client's own deposits and
+  sends included. The LSP's config for those channels has, by default,
+  `outbound_splice_min_depth = 0`, and rust-lightning then refuses RBF
+  on the channel, both to start one and when the client asks; it
+  refuses it too, whatever the depths, on a channel opened at 0
+  confirmations. A splice that pays too little waits to confirm, and a
+  JIT splice-in queued behind it waits for it to lock. At
+  `tender-lsp-2`, RBF and the JIT splice-in exclude each other on a
+  channel: the LSP splices a buy only into a channel at outbound depth
+  0.
 - The LSP opens and splices only with confirmed coins. A buy that
   arrives before its last open or splice confirms fails back, unless the
   wallet holds another confirmed coin: the LSP's coins in several
@@ -459,6 +474,59 @@ below at their new lines.
   (LN src/config.rs:384-395); at zero "the splice can be considered
   locked in before its funding transaction confirms, so RBFing splices
   will not be possible" (RL lightning/src/util/config.rs:656-671).
+- What the depths do on a client channel, read 2026-12-14. Found:
+  - RL takes a splice's depth before `splice_locked` as the larger of
+    the settings for each side that contributes: outbound if this node
+    adds inputs or outputs, inbound if the peer does, 0 if neither (RL
+    lightning/src/ln/channel.rs:5188-5203).
+  - LN writes the service's depths into each LSPS2 client channel's
+    config, at open (LN src/liquidity/service/lsps2.rs:1327-1328) and
+    at start for channels already open (:197-235, called at LN
+    src/lib.rs:447), and splices a buy only into a client channel at
+    outbound depth 0 (:1681-1682, 1839-1857), else falls back
+    (`OutboundSpliceRequiresConfirmations`, :1764-1766, 1827-1832). It
+    ranks a channel with a negotiated splice below one without, and
+    still picks it (:1834-1835, 1859-1860).
+  - RL refuses RBF on a channel opened at 0 confirmations, "has
+    option_zeroconf, cannot RBF" (RL channel.rs:13602-13607): the LSP
+    takes the client's `minimum_depth` from `accept_channel` when
+    `trust_own_funding_0conf` is on (:5428-5432), RL's default
+    (lightning/src/util/config.rs:412), which neither LN nor LS
+    changes. It refuses RBF too on any channel whose inbound or
+    outbound splice depth is 0, "has a zero-conf splice setting, cannot
+    RBF" (channel.rs:13608-13615), both to start one
+    (`can_initiate_rbf`, :13652-13653) and on the peer's `tx_init_rbf`
+    (:14425-14426), and once either side has sent `splice_locked` or a
+    candidate has confirmed (:13672-13690, 14444-14460). The checks are
+    upstream's: RL ed992d1e, on upstream's `0.3`, is a "Backport of
+    17f682e1" from rust-lightning's main, and says "Any zero-conf
+    setting (the channel's own `minimum_depth` or either splice knob)
+    still does" disable RBF. BOLT 2 (master, read 2026-12-14 in bkb),
+    "The `tx_init_rbf` Message", Rationale: "Since splice transactions
+    always spend the current channel funding output, the RBF attempts
+    automatically double-spend each other. We thus disallow RBF when
+    `option_zeroconf` has been negotiated, because that creates a risk
+    of losing funds."
+  - A contribution that arrives while a splice is pending, and cannot
+    RBF it, is queued to wait for that splice to lock, or failed if it
+    reuses an input or output committed to it (RL channel.rs:
+    13826-13867, 3504-3510); RL reports the queued one as
+    `WaitingOnLock` (:7722-7736).
+  - RL asks no peer for confirmed inputs: it sends
+    `require_confirmed_inputs: None` in `splice_init` (RL channel.rs:
+    13936-13942) and `splice_ack` (:14384-14388). BOLT 2, "The
+    `tx_add_input` Message", Requirements: "If the receiver set
+    `require_confirmed_inputs` in `splice_init`, `splice_ack`,
+    `tx_init_rbf` or `tx_ack_rbf`: MUST NOT send a `tx_add_input` that
+    contains an unconfirmed input". Its "The `splice_locked` Message":
+    "Once a node has sent and received `splice_locked`", a node stops
+    signing for the splice's RBF attempts and ancestors.
+  Inferred, untested, and untraced in code beyond these lines: a client
+  may add unconfirmed inputs to a splice; at an inbound depth of 0 the
+  LSP would lock it at once, and once a client that locks at once has
+  locked too, a double-spend of one of those inputs would void the
+  splice the channel now runs on. The 1 narrows that to a reorg of the
+  confirming block.
 - Electrum and Esplora sources submit v3 packages too, and LN checks the
   server supports it (LN src/chain/electrum.rs:414,
   src/chain/esplora.rs:96-110, src/chain/mod.rs:714-731). Read
