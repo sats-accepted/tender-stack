@@ -40,8 +40,8 @@ Rejected:
   `passthru.lsp.signetBlockTime`: evaluation fails for one that does
   not, naming the option, since Core without the patch refuses the flag
   and every start would fail. A
-  package without `passthru.lsp` counts as stock. Mainnet and regtest
-  take any build.
+  package without `passthru.lsp` declares no capability. Mainnet and
+  regtest take any build.
 - `services.lsp.bitcoind.mainnet.enable` runs `bitcoind-mainnet` with
   Core's mainnet defaults: DNS seeds, and its data at the top of the
   data directory.
@@ -87,9 +87,14 @@ Rejected:
   `<blocksDir>/<chain subdirectory>/blocks`, which is `<blocksDir>/blocks`
   on mainnet; the chain state, block index and indexes stay in the data
   directory. The unit requires the mount that holds it.
-- No wallet: both default packages are built without one. A package a
-  deployment sets may carry one, and then every `rpc.group` member
-  reaches its wallet calls: the module passes no `-disablewallet`.
+- No wallet: a package that declares `passthru.lsp.noWallet` is taken
+  to be built without one, and the unit passes `-disablewallet` for
+  every other package: Core then loads no wallet, `-wallet` included,
+  and answers every wallet RPC "Method not found". Both default
+  packages declare it, true only while some entry of their `cmakeFlags`
+  names `ENABLE_WALLET` and each such entry is exactly
+  `-DENABLE_WALLET:BOOL=FALSE`, so a rebuild with the wallet through
+  `override` or `overrideAttrs` gets the flag.
 - The unit is `Type=notify`: active once bitcoind has loaded its chain
   state, not when the process starts. It has no start timeout and ten
   minutes to stop.
@@ -156,9 +161,7 @@ and that mutinynet's seed peer answers on first start.
   ordered after it, is not read until bitcoind restarts: the deployment
   orders the file's creation before `bitcoind-<network>`.
 - The data directory is lost: the node syncs the chain again from its
-  peers. With a default package no state is unique to it, since it
-  holds no wallet; a wallet a deployment's package created is lost
-  with it.
+  peers. No state is unique to it, since it holds no wallet.
 
 ## Constraints
 
@@ -225,6 +228,29 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   `tests/bitcoind-assertions.nix` pins the assertion with nixpkgs'
   `bitcoind` and with a stand-in package without `passthru.lsp`, and
   that a set package reaches the unit's `ExecStart`.
+- `-disablewallet` is a wallet option, "Do not load the wallet and
+  disable wallet RPC calls" (v32.1 src/wallet/init.cpp:53). Under it the
+  node logs each `-wallet` it ignores (src/wallet/init.cpp:85-93) and
+  constructs no wallet loader (src/wallet/init.cpp:103-112), the client
+  through which init registers the wallet RPCs, verifies wallet files
+  and loads wallets: src/init.cpp:1592-1594,1640-1644,2004-2008,
+  src/wallet/interfaces.cpp:545-558. A call with no registered method
+  gets "Method not found", error -32601: src/rpc/server.cpp:876,
+  src/rpc/protocol.h:57. A build without the
+  wallet compiles src/dummywallet.cpp instead (src/CMakeLists.txt:283-284),
+  which accepts `-disablewallet` among its hidden arguments
+  (src/dummywallet.cpp:27-53, src/common/args.cpp:686-691). nixpkgs'
+  `withWallet = false` adds `-DENABLE_WALLET:BOOL=FALSE` to the build's
+  `cmakeFlags`: pkgs/applications/blockchains/bitcoin/default.nix:25,
+  160-161, nixpkgs 3457b69a. Read 2026-12-13. The
+  `bitcoind-disablewallet` check starts nixpkgs' `bitcoind` with
+  `-disablewallet -wallet=<a wallet it created>` and gets error -32601
+  from `listwallets`, with both log lines, and starts `packages.bitcoind`
+  with the flag. `tests/bitcoind-assertions.nix` pins that the default
+  packages' units carry no `-disablewallet`, and that a package without
+  the declaration, or a default rebuilt with the wallet, gets it.
+  `tests/bitcoind.nix` runs regtest on nixpkgs' `bitcoind` and has
+  its `createwallet` answered "Method not found".
 - Mainnet's genesis block is
   000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f
   (v32.1 src/kernel/chainparams.cpp:160), its RPC port 8332 and its

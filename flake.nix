@@ -69,6 +69,39 @@
                 touch $out
               '';
 
+          # Core with its wallet loads none under -disablewallet, and Core without it accepts the flag.
+          bitcoind-disablewallet =
+            pkgs.runCommand "bitcoind-disablewallet" { nativeBuildInputs = [ pkgs.bitcoind ]; }
+              ''
+                export HOME=$TMPDIR
+                cli() { bitcoin-cli -regtest -datadir="$d" -rpcwait -rpcwaittimeout=60 "$@"; }
+                d=$TMPDIR/wallet
+                mkdir "$d"
+                bitcoind -regtest -datadir="$d" -listen=0 -printtoconsole=0 &
+                cli createwallet w > /dev/null
+                cli stop
+                wait
+                bitcoind -regtest -datadir="$d" -listen=0 -printtoconsole=0 -disablewallet -wallet=w &
+                cli getblockcount
+                if cli listwallets 2> err; then exit 1; fi
+                grep -q 'error code: -32601' err
+                grep -q 'Method not found' err
+                cli stop
+                wait
+                grep -q 'Parameter interaction: -disablewallet -> ignoring -wallet=w' "$d/regtest/debug.log"
+                grep -q 'Wallet disabled!' "$d/regtest/debug.log"
+                d=$TMPDIR/stock
+                mkdir "$d"
+                ${
+                  lib.getExe' self.packages.${system}.bitcoind "bitcoind"
+                } -regtest -datadir="$d" -listen=0 -printtoconsole=0 -disablewallet &
+                cli getblockcount
+                cli stop
+                wait
+                grep -q 'No wallet support compiled in!' "$d/regtest/debug.log"
+                touch $out
+              '';
+
           bitcoind = pkgs.testers.runNixOSTest (
             import ./tests/bitcoind.nix { module = self.nixosModules.bitcoind; }
           );
@@ -362,7 +395,13 @@
         in
         {
           # Spec 02: stock Core, for mainnet.
-          bitcoind = pkgs.bitcoind.override { withWallet = false; };
+          bitcoind = (pkgs.bitcoind.override { withWallet = false; }).overrideAttrs (
+            finalAttrs: old: {
+              passthru = old.passthru // {
+                lsp.noWallet = import ./nix/bitcoind/no-wallet.nix lib finalAttrs.cmakeFlags;
+              };
+            }
+          );
           bitcoind-mutinynet = pkgs.callPackage ./nix/bitcoind/package.nix { };
           fulcrum = pkgs.callPackage ./nix/fulcrum/package.nix { src = fulcrum; };
           ldk-server = pkgs.callPackage ./nix/ldk-server/package.nix {

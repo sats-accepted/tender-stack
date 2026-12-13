@@ -154,7 +154,7 @@ in
       defaultText = literalMD "this flake's `packages.${network.package}`";
       description = concatStringsSep " " (
         [
-          "Bitcoin Core for ${name}. The default is ${network.carries}; a package set here may carry a wallet."
+          "Bitcoin Core for ${name}. The default is ${network.carries}. Unless a package declares `passthru.lsp.noWallet`, the unit passes `-disablewallet`, so Core loads no wallet and serves no wallet RPC."
         ]
         ++ mapAttrsToList (
           capability: why:
@@ -279,7 +279,8 @@ in
         ++ map (dir: "-blocksdir=${dir}") (blocksDirs name)
         ++ optional cfg.${name}.rest.enable "-rest"
         ++ whitelists cfg.${name}.rpc.users
-        ++ binds cfg.${name}.rpc;
+        ++ binds cfg.${name}.rpc
+        ++ optional (cfg.${name}.package.lsp.noWallet or false != true) "-disablewallet";
     }) enabled;
 
     assertions = concatMap (

@@ -1,4 +1,4 @@
-# Spec 02: bitcoind, a mainnet, a mutinynet and a regtest instance on one host, started offline at their genesis blocks,
+# Spec 02: bitcoind, a mainnet, a mutinynet and a regtest instance (nixpkgs' bitcoind, with its wallet) on one host, started offline at their genesis blocks,
 # mainnet's block files on a disk of their own, its REST on and an RPC user, and mutinynet's user from a password file.
 { module }:
 let
@@ -35,6 +35,10 @@ in
     {
       imports = [ module ];
       services.lsp.bitcoind = builtins.mapAttrs (_: _: { enable = true; }) networks // {
+        regtest = {
+          enable = true;
+          package = pkgs.bitcoind;
+        };
         mainnet = {
           enable = true;
           inherit blocksDir;
@@ -107,7 +111,7 @@ in
           assert info["bestblockhash"] == n["genesis"], info
           # No txindex unless a client asks for one.
           assert json.loads(machine.succeed(f"{n['cli']} getindexinfo")) == {}
-          # Built without a wallet.
+          # Mainnet's and mutinynet's builds have no wallet; regtest's has one, under -disablewallet.
           status, out = machine.execute(f"{n['cli']} createwallet probe 2>&1")
           assert status != 0 and "Method not found" in out, (name, out)
 

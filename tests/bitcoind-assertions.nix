@@ -41,6 +41,17 @@ let
     // settings;
   };
 
+  # Whether the network's unit passes -disablewallet, with these settings.
+  disablesWallet =
+    name: settings:
+    lib.elem "-disablewallet" (
+      lib.filter lib.isString (
+        builtins.split "[[:space:]]+"
+          (configWith (network name settings)).systemd.services."bitcoind-${name}".serviceConfig.ExecStart
+      )
+    );
+  defaultPackage = name: (configWith { }).services.lsp.bitcoind.${name}.package;
+
   users =
     names:
     lib.genAttrs names (_: {
@@ -137,6 +148,59 @@ let
           (configWith (network "regtest" { package = stock; }))
           .systemd.services.bitcoind-regtest.serviceConfig.ExecStart;
       expected = true;
+    };
+    testDefaultsNoWallet = {
+      expr = map (name: disablesWallet name { }) [
+        "mainnet"
+        "regtest"
+        "mutinynet"
+      ];
+      expected = [
+        false
+        false
+        false
+      ];
+    };
+    testStockWallet = {
+      expr = map (package: disablesWallet "regtest" { inherit package; }) [
+        stock
+        withBlockTime
+        pkgs.bitcoind
+      ];
+      expected = [
+        true
+        true
+        true
+      ];
+    };
+    testDefaultsRebuiltWithWallet = {
+      expr = [
+        (disablesWallet "mainnet" { package = (defaultPackage "mainnet").override { withWallet = true; }; })
+        (disablesWallet "mutinynet" {
+          package = (defaultPackage "mutinynet").overrideAttrs (old: {
+            cmakeFlags = lib.remove (lib.cmakeBool "ENABLE_WALLET" false) old.cmakeFlags;
+          });
+        })
+        (disablesWallet "mainnet" {
+          package = (defaultPackage "mainnet").overrideAttrs (old: {
+            cmakeFlags = old.cmakeFlags ++ [ "-DENABLE_WALLET=ON" ];
+          });
+        })
+        (disablesWallet "mainnet" {
+          package = (defaultPackage "mainnet").overrideAttrs (old: {
+            cmakeFlags = old.cmakeFlags ++ [
+              "-D"
+              "ENABLE_WALLET=ON"
+            ];
+          });
+        })
+      ];
+      expected = [
+        true
+        true
+        true
+        true
+      ];
     };
   };
 in
