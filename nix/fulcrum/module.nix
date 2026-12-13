@@ -11,7 +11,7 @@ let
     attrNames
     concatMap
     filterAttrs
-    getExe
+    literalMD
     mapAttrs
     mapAttrs'
     mapAttrsToList
@@ -25,7 +25,6 @@ let
 
   cfg = config.services.lsp.fulcrum;
   hardening = import ../hardening.nix;
-  package = packages.${pkgs.stdenv.hostPlatform.system}.fulcrum;
 
   # Fulcrum's mainnet and testnet TCP ports (it treats signet as testnet), and electrs' regtest port.
   networks = {
@@ -79,6 +78,13 @@ in
   options.services.lsp.fulcrum = mapAttrs (name: _: {
     enable = mkEnableOption "Fulcrum, an Electrum server over services.lsp.bitcoind.${name}, which it enables with txindex";
 
+    package = mkOption {
+      type = types.package;
+      default = packages.${pkgs.stdenv.hostPlatform.system}.fulcrum;
+      defaultText = literalMD "this flake's `packages.fulcrum`";
+      description = "Fulcrum for ${name}, run as its `bin/Fulcrum`. The default speaks Electrum protocol 1.6, which an ldk-node client on zero-fee commitments requires; nixpkgs 26.05's Fulcrum stops at 1.5.3. A build that does not know one of the keys the module writes ignores it, `peering = false` included.";
+    };
+
     dbMem = mkOption {
       type = types.nullOr (
         types.addCheck types.int (mib: mib >= 50) // { description = "integer of at least 50"; }
@@ -105,7 +111,8 @@ in
         # StateDirectory's own mount dependency covers the /var/lib symlink, not the directory behind it.
         unitConfig.RequiresMountsFor = [ (privateDir name) ];
         serviceConfig = hardening // {
-          ExecStart = "${getExe package} ${configFile name}";
+          # Not getExe: nixpkgs' fulcrum sets no mainProgram, and its pname is lowercase.
+          ExecStart = "${cfg.${name}.package}/bin/Fulcrum ${configFile name}";
           DynamicUser = true;
           SupplementaryGroups = [ config.services.lsp.bitcoind.${name}.rpc.group ];
           StateDirectory = stateDir name;

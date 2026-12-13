@@ -9,10 +9,10 @@ this repository's bitcoind (spec 02), one instance per network under
 serves mainnet and mutinynet, and regtest for a client's own VM tests.
 
 Rejected:
-- nixpkgs 26.05's Fulcrum 1.12.0.1: it speaks Electrum protocol up to
-  1.5.3, and ldk-node refuses to start against a server below 1.6 once
-  it uses zero-fee-commitment channels. See the package's commit
-  message, `git log --grep 'Electrum 1.6'`.
+- nixpkgs 26.05's Fulcrum 1.12.0.1 as the default: it speaks Electrum
+  protocol up to 1.5.3, and ldk-node refuses to start against a server
+  below 1.6 once it uses zero-fee-commitment channels. See the
+  package's commit message, `git log --grep 'Electrum 1.6'`.
 - An RPC user for Fulcrum: it needs a secret in sops and a whitelist of
   every call Fulcrum makes. The cookie needs neither, and only Fulcrum
   is in its group.
@@ -24,8 +24,11 @@ Rejected:
 ## Behaviour
 
 - `services.lsp.fulcrum.<network>.enable` runs `fulcrum-<network>` from
-  `packages.fulcrum` (2.1.4, protocol 1.4 to 1.6) and turns on
-  `services.lsp.bitcoind.<network>` with `txindex`.
+  `package` and turns on `services.lsp.bitcoind.<network>` with
+  `txindex`. `package` defaults to `packages.fulcrum`, 2.1.4, which
+  speaks protocol 1.4 to 1.6. A package a deployment sets serves its
+  own version's range; the module checks neither its version nor its
+  range. The unit runs the package's `bin/Fulcrum`.
 - Fulcrum serves Electrum over plain TCP on `bindAddress:port`,
   loopback by default, port 50001 for mainnet, 60001 for mutinynet and
   60401 for regtest.
@@ -101,7 +104,9 @@ it, as spec 01 does.
   ldk-node then falls back to 1 sat/vB.
 - Fulcrum ignores configuration keys it does not know, so a misspelt key
   changes nothing; `tests/fulcrum-lan.nix` checks the behaviour each key
-  is there for.
+  is there for, with the default package. A package a deployment sets
+  that does not know a key loses its effect without an error: without
+  `peering = false`, peering is on.
 - Without `dbMem`, Fulcrum's database cache is 512 MiB whatever the
   host's RAM. `ProcSubset=pid` hides `/proc/meminfo`, the one file
   Fulcrum reads to size its default `db_mem` (a quarter of RAM, capped
