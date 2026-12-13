@@ -1,4 +1,4 @@
-# Spec 04: RGS, the module's assertions and regtest's missing peers, evaluated without a VM.
+# Spec 04: RGS, the module's assertions, regtest's missing peers and its package's place in the unit, evaluated without a VM.
 {
   pkgs,
   module,
@@ -32,7 +32,22 @@ let
       lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.rgs." a.message) config.assertions
     );
 
+  # Named unlike its binary: getExe would fall back to bin/rgs-stand-in.
+  stand-in =
+    pkgs.runCommand "rgs-stand-in" { }
+      "mkdir -p $out/bin && touch $out/bin/rapid-gossip-sync-server";
+
   wrong = lib.runTests {
+    testExecStart = {
+      expr =
+        (evaluate {
+          services.lsp.rgs.mutinynet = {
+            enable = true;
+            package = stand-in;
+          };
+        }).systemd.services.rgs-mutinynet.serviceConfig.ExecStart;
+      expected = "${stand-in}/bin/rapid-gossip-sync-server";
+    };
     testLoopbackWithoutFirewall = {
       expr = failing {
         services.lsp.rgs.mutinynet.bindAddress = "127.0.0.2";

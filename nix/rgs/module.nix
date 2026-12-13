@@ -15,6 +15,7 @@ let
     filterAttrs
     genAttrs
     getExe
+    literalMD
     mapAttrs
     mapAttrs'
     mapAttrsToList
@@ -28,7 +29,6 @@ let
 
   cfg = config.services.lsp.rgs;
   hardening = import ../hardening.nix;
-  package = packages.${pkgs.stdenv.hostPlatform.system}.rapid-gossip-sync-server;
   restartSec = 30;
 
   networks = {
@@ -145,6 +145,13 @@ in
   options.services.lsp.rgs = mapAttrs (name: network: {
     enable = mkEnableOption "a rapid gossip sync server for ${name}, over services.lsp.bitcoind.${name}'s REST, which it enables, with its own PostgreSQL";
 
+    package = mkOption {
+      type = types.package;
+      default = packages.${pkgs.stdenv.hostPlatform.system}.rapid-gossip-sync-server;
+      defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`";
+      description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109, which links each snapshot's reference timestamp for v2 too; without it, a v2 client's polls get 404 for up to 3 h after each snapshot.";
+    };
+
     peers =
       mkOption {
         type = types.nonEmptyListOf (types.strMatching "0[23][0-9a-f]{64}@[^,[:space:]]+:[0-9]+");
@@ -194,7 +201,7 @@ in
             LN_PEERS = concatStringsSep "," cfg.${name}.peers;
           };
           serviceConfig = hardening // {
-            ExecStart = getExe package;
+            ExecStart = "${cfg.${name}.package}/bin/rapid-gossip-sync-server";
             User = user;
             StateDirectory = user;
             StateDirectoryMode = "0750";

@@ -12,9 +12,10 @@ instance per network: mainnet, mutinynet (a custom signet) and regtest.
 RGS only writes snapshot files, so the module serves them over HTTP
 with nginx, at the URL shape the client asks for.
 
-The binary carries one patch, upstream PR #109, on the fork's branch
-`v2-reference-symlink`: without it, the empty delta a v2 client asks for
-right after a sync is missing, and the client's next poll fails.
+The default package carries one patch, upstream PR #109, on the fork's
+branch `v2-reference-symlink`: without it, the empty delta a v2 client
+asks for right after a sync is missing, and the client's next poll
+fails.
 
 Rejected:
 - Sharing VSS's PostgreSQL (spec 01): RGS never deletes, so on mainnet
@@ -35,6 +36,8 @@ Rejected:
 - `services.lsp.rgs.<network>.enable` runs `rgs-<network>.service` and
   its own `rgs-<network>-postgresql.service`, and enables
   `services.lsp.bitcoind.<network>` with `rest.enable`.
+- `package` (default `packages.rapid-gossip-sync-server`) is the build
+  the unit runs, as its `bin/rapid-gossip-sync-server`.
 - RGS reads blocks over bitcoind's REST on loopback, at the RPC port,
   to verify each channel announcement's funding output.
 - RGS takes gossip from `peers`, as `<node id>@<host>:<port>`. Mainnet
@@ -47,8 +50,9 @@ Rejected:
   of 3 h since the Unix epoch (00:00 UTC, 03:00, …). Each generation
   writes v1 and v2 snapshots under `/var/lib/rgs-<network>/snapshots`
   and links `symlinks/<timestamp>.bin` and `symlinks/v2/<timestamp>.bin`,
-  `0.bin` being the full graph. The snapshot's own reference timestamp
-  is linked in both.
+  `0.bin` being the full graph. With the default package the
+  snapshot's own reference timestamp is linked in both; upstream links
+  it in v1 alone (Evidence).
 - RGS logs to the journal, minus the two lines it writes per 3-hour
   step and per link (`i: …` and `Symlinking: …`): the unit discards
   them before journald's rate limit counts them.
@@ -85,6 +89,8 @@ The module owns RGS, its PostgreSQL instance and their state. It does
 not own:
 - bitcoind beyond enabling it with REST; its blocks may sit on a slow
   disk, which slows only RGS's first sync;
+- the build a deployment sets as `package`: the module writes the same
+  environment for any build and checks nothing of it;
 - the gossip peers: public nodes that may go away or stop answering;
 - pruning: RGS keeps every update it has seen;
 - who reads bitcoind's REST, which it enables: spec 02 lets every local
@@ -115,6 +121,11 @@ first five connections alone, and an eclair node does not answer.
 - nginx stops: requests fail until systemd restarts it 30 s later; RGS
   keeps writing. A `bindAddress` not yet configured at boot fails the
   same way (inferred, untested).
+- `package` lacks PR #109: a v2 client asking for the latest
+  snapshot's reference timestamp gets 404 until the next generation
+  links that timestamp as a 3-hour step, so for up to 3 h after each
+  generation its hourly polls fail and it keeps the graph it has
+  (inferred from the link rule above; untested).
 - The state is lost: RGS resyncs from peers. Clients see the full graph
   again only once RGS's first snapshot is written.
 
@@ -160,6 +171,14 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   anything else panics with "Invalid network": src/config.rs:55-64. The
   package's check pins that, and exit status 134 (`panic = "abort"`,
   Cargo.toml:26).
+- Upstream lacks PR #109, read 2026-12-13: it is open and unmerged
+  (`gh api repos/lightningdevkit/rapid-gossip-sync-server/pulls/109`),
+  and upstream's main is still its base, 3980d6e (2026-09-15). There
+  the reference timestamp's dummy is linked in the v1 directory alone
+  (src/snapshot.rs:147-150), and each generation links every earlier
+  3-hour step, reference − i × interval for i ≥ 1, in both
+  (:160-199). The package's commit names the fork's patch and why
+  (`git log --grep 'v2-reference-symlink'`).
 - The graph and every snapshot use `ChainHash::using_genesis_block` of
   that network: src/lib.rs:90,226, src/serialization.rs:132. BIP 325:
   "The genesis block is the same for all signet networks" (Genesis Block
