@@ -1,4 +1,4 @@
-# Spec 05: the LSP's Lightning node, LDK Server serving LSPS2, one per network over services.lsp.bitcoind's RPC.
+# Spec 05: the LSP's Lightning node, LDK Server serving LSPS2 when its build does, one per network over services.lsp.bitcoind's RPC.
 packages:
 {
   config,
@@ -10,10 +10,11 @@ let
   inherit (lib)
     attrNames
     concatMap
+    filter
     filterAttrs
     genAttrs
-    getExe
     getExe'
+    literalMD
     mapAttrs
     mapAttrs'
     mapAttrsToList
@@ -29,7 +30,37 @@ let
   cfg = config.services.lsp.ldk-server;
   hardening = import ../hardening.nix;
   listener = import ../listener.nix lib;
-  package = packages.${pkgs.stdenv.hostPlatform.system}.ldk-server;
+  # A capability the package declares in passthru.lsp; one without it counts as upstream's.
+  has = name: capability: cfg.${name}.package.lsp.${capability} or false == true;
+  # The splice keys live in the LSPS2 section, so they need its service too.
+  splices = name: has name "lsps2Service" && has name "lsps2Splice";
+
+  spliceKeys = [
+    {
+      option = "inboundSpliceMinDepth";
+      key = "inbound_splice_min_depth";
+      type = types.ints.u32;
+      default = 1;
+      description = "confirmations before `splice_locked` for a splice the LSP adds nothing to.";
+    }
+    {
+      option = "outboundSpliceMinDepth";
+      key = "outbound_splice_min_depth";
+      type = types.ints.u32;
+      default = 0;
+      description = "confirmations before `splice_locked` for a splice the LSP adds inputs or outputs to. At 0 it cannot be fee-bumped by RBF.";
+    }
+    {
+      option = "spliceFallback";
+      key = "splice_fallback";
+      type = types.enum [
+        "fail_payment"
+        "open_channel"
+      ];
+      default = "fail_payment";
+      description = "a buy that cannot splice into the client's channel fails, or opens a second channel.";
+    }
+  ];
   toml = pkgs.formats.toml { };
 
   # The mainnet defaults (9735, 3536) plus 30000 or 10000, as RGS's ports.
@@ -80,51 +111,55 @@ let
       c = cfg.${name};
       l = c.lsps2;
     in
-    toml.generate "${user name}.toml" {
-      node = {
-        network = network.lsNetwork;
-        listening_addresses = [ "${c.bindAddress}:${toString c.port}" ];
-        grpc_service_address = "127.0.0.1:${toString network.grpcPort}";
-        enable_zero_fee_commitments = true;
+    toml.generate "${user name}.toml" (
+      {
+        node = {
+          network = network.lsNetwork;
+          listening_addresses = [ "${c.bindAddress}:${toString c.port}" ];
+          grpc_service_address = "127.0.0.1:${toString network.grpcPort}";
+          enable_zero_fee_commitments = true;
+        }
+        # Otherwise ldk-node announces the listening address; without an alias it refuses the empty list.
+        // optionalAttrs (c.alias != null) {
+          inherit (c) alias;
+          announcement_addresses = [ ];
+        }
+        // optionalAttrs (c.rgsServerUrl != null) { rgs_server_url = c.rgsServerUrl; };
+        storage.disk.dir_path = stateDir name;
+        log = {
+          level = "Info";
+          log_to_file = false;
+        };
+        bitcoind = {
+          rpc_address = "127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}";
+          rpc_user = user name;
+        };
       }
-      # Otherwise ldk-node announces the listening address; without an alias it refuses the empty list.
-      // optionalAttrs (c.alias != null) {
-        inherit (c) alias;
-        announcement_addresses = [ ];
+      // optionalAttrs l.enable {
+        liquidity.lsps2_service = {
+          advertise_service = false;
+          channel_opening_fee_ppm = l.openingFeePpm;
+          min_channel_opening_fee_msat = l.minOpeningFeeMsat;
+          min_payment_size_msat = l.minPaymentSizeMsat;
+          max_payment_size_msat = l.maxPaymentSizeMsat;
+          channel_over_provisioning_ppm = l.overProvisioningPpm;
+          min_channel_lifetime = l.minChannelLifetime;
+          max_client_to_self_delay = l.maxClientToSelfDelay;
+          client_trusts_lsp = l.clientTrustsLsp;
+          disable_client_reserve = l.disableClientReserve;
+        }
+        // builtins.listToAttrs (
+          map (k: nameValuePair k.key l.${k.option}) (filter (k: l.${k.option} != null) spliceKeys)
+        );
       }
-      // optionalAttrs (c.rgsServerUrl != null) { rgs_server_url = c.rgsServerUrl; };
-      storage.disk.dir_path = stateDir name;
-      log = {
-        level = "Info";
-        log_to_file = false;
-      };
-      bitcoind = {
-        rpc_address = "127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}";
-        rpc_user = user name;
-      };
-      liquidity.lsps2_service = {
-        advertise_service = false;
-        channel_opening_fee_ppm = l.openingFeePpm;
-        min_channel_opening_fee_msat = l.minOpeningFeeMsat;
-        min_payment_size_msat = l.minPaymentSizeMsat;
-        max_payment_size_msat = l.maxPaymentSizeMsat;
-        channel_over_provisioning_ppm = l.overProvisioningPpm;
-        min_channel_lifetime = l.minChannelLifetime;
-        max_client_to_self_delay = l.maxClientToSelfDelay;
-        client_trusts_lsp = l.clientTrustsLsp;
-        disable_client_reserve = l.disableClientReserve;
-        inbound_splice_min_depth = l.inboundSpliceMinDepth;
-        outbound_splice_min_depth = l.outboundSpliceMinDepth;
-        splice_fallback = l.spliceFallback;
-      };
-    };
+    );
 
   start =
     name: network:
     pkgs.writeShellScript "${user name}-start" ''
       LDK_SERVER_BITCOIND_RPC_PASSWORD=$(< "$CREDENTIALS_DIRECTORY/rpc-password")
       export LDK_SERVER_BITCOIND_RPC_PASSWORD
-      exec ${getExe package} ${configFile name network}
+      exec ${cfg.${name}.package}/bin/ldk-server ${configFile name network}
     '';
 
   # Reads the admin macaroon and TLS certificate from the node's state, so it runs as the node's user.
@@ -132,11 +167,26 @@ let
     name: network:
     pkgs.writeShellScriptBin "ldk-server-cli-${name}" ''
       exec ${getExe' pkgs.util-linux "runuser"} -u ${user name} -- \
-        ${getExe' package "ldk-server-cli"} --config ${configFile name network} "$@"
+        ${getExe' cfg.${name}.package "ldk-server-cli"} --config ${configFile name network} "$@"
     '';
 
   u32 = types.ints.u32;
   msat = types.ints.unsigned;
+
+  # Null omits the key, leaving the build's own default.
+  spliceOptions =
+    name:
+    builtins.listToAttrs (
+      map (
+        k:
+        nameValuePair k.option (mkOption {
+          type = types.nullOr k.type;
+          default = if splices name then k.default else null;
+          defaultText = literalMD "`${builtins.toJSON k.default}` if `package` declares `passthru.lsp.lsps2Service` and `lsps2Splice`, else null";
+          description = "`${k.key}`: ${k.description} The fork's key: set it only with a package that declares `passthru.lsp.lsps2Splice`. Null leaves it out.";
+        })
+      ) spliceKeys
+    );
 in
 {
   imports = [
@@ -156,7 +206,14 @@ in
   ];
 
   options.services.lsp.ldk-server = mapAttrs (name: _: {
-    enable = mkEnableOption "the LSP's Lightning node for ${name}, serving LSPS2 JIT channels, over services.lsp.bitcoind.${name}'s RPC, which it enables";
+    enable = mkEnableOption "the LSP's Lightning node for ${name}, serving LSPS2 JIT channels when its package does, over services.lsp.bitcoind.${name}'s RPC, which it enables";
+
+    package = mkOption {
+      type = types.package;
+      default = packages.${pkgs.stdenv.hostPlatform.system}.ldk-server;
+      defaultText = literalMD "this flake's `packages.ldk-server`";
+      description = "LDK Server for ${name}, run as its `bin/ldk-server` and `bin/ldk-server-cli`. The default is the fork's, built with LSPS2 service and taking the fork's splice keys, which upstream lacks; `packages.ldk-server-upstream` serves no LSPS2. A build declares both in `passthru.lsp.lsps2Service` and `passthru.lsp.lsps2Splice`, and one without them counts as upstream's without LSPS2.";
+    };
 
     alias = mkOption {
       type = types.nullOr (types.strMatching ".{1,32}");
@@ -183,6 +240,12 @@ in
     };
 
     lsps2 = {
+      enable = mkOption {
+        type = types.bool;
+        default = has name "lsps2Service";
+        defaultText = literalMD "whether `package` declares `passthru.lsp.lsps2Service`";
+        description = "Serve LSPS2 JIT channels, writing `[liquidity.lsps2_service]`. It must match the package: a build with LSPS2 service refuses a config without the section, and one without it ignores the section. Off, no other `lsps2` option is read.";
+      };
       openingFeePpm = mkOption {
         type = u32;
         description = "`channel_opening_fee_ppm`: the opening fee's share of the payment, in millionths.";
@@ -223,25 +286,8 @@ in
         default = true;
         description = "`disable_client_reserve`: let the client spend its whole balance.";
       };
-      inboundSpliceMinDepth = mkOption {
-        type = u32;
-        default = 1;
-        description = "`inbound_splice_min_depth`: confirmations before `splice_locked` for a splice the LSP adds nothing to.";
-      };
-      outboundSpliceMinDepth = mkOption {
-        type = u32;
-        default = 0;
-        description = "`outbound_splice_min_depth`: confirmations before `splice_locked` for a splice the LSP adds inputs or outputs to. At 0 it cannot be fee-bumped by RBF.";
-      };
-      spliceFallback = mkOption {
-        type = types.enum [
-          "fail_payment"
-          "open_channel"
-        ];
-        default = "fail_payment";
-        description = "`splice_fallback`: a buy that cannot splice into the client's channel fails, or opens a second channel.";
-      };
-    };
+    }
+    // spliceOptions name;
   }) networks;
 
   config = {
@@ -298,10 +344,22 @@ in
       }
       ++ [
         {
-          assertion = c.lsps2.minPaymentSizeMsat <= c.lsps2.maxPaymentSizeMsat;
+          assertion = !c.lsps2.enable || has name "lsps2Service";
+          message = "services.lsp.ldk-server.${name}.lsps2.enable is on, but package does not declare passthru.lsp.lsps2Service, and a build without LSPS2 ignores the section: use packages.ldk-server, or turn lsps2.enable off.";
+        }
+        {
+          assertion = c.lsps2.enable || !has name "lsps2Service";
+          message = "services.lsp.ldk-server.${name}.lsps2.enable is off, but package serves LSPS2 (passthru.lsp.lsps2Service), and such a build refuses a config without [liquidity.lsps2_service]: turn lsps2.enable on with its schedule, or use packages.ldk-server-upstream.";
+        }
+        {
+          assertion = !c.lsps2.enable || c.lsps2.minPaymentSizeMsat <= c.lsps2.maxPaymentSizeMsat;
           message = "services.lsp.ldk-server.${name}.lsps2.minPaymentSizeMsat is above maxPaymentSizeMsat, so no payment can buy a channel: lower the minimum or raise the maximum.";
         }
       ]
+      ++ map (k: {
+        assertion = !c.lsps2.enable || c.lsps2.${k.option} == null || splices name;
+        message = "services.lsp.ldk-server.${name}.lsps2.${k.option} is set, but package does not declare passthru.lsp.lsps2Splice, and a build without the fork's splice keys refuses `${k.key}`: unset it, or use packages.ldk-server.";
+      }) spliceKeys
     ) (attrNames enabled);
 
     networking.firewall.interfaces = mkMerge (

@@ -1,4 +1,4 @@
-# Spec 05: the LSP's node, the module's assertions and option types, evaluated without a VM.
+# Spec 05: the LSP's node, the module's assertions, option types and capabilities, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;
@@ -45,6 +45,22 @@ let
 
   regtest = settings: { services.lsp.ldk-server.regtest = settings; };
 
+  # Named unlike its binaries, and without passthru.lsp, as a build that counts as upstream's.
+  upstream = pkgs.runCommand "ldk-server-stand-in" { } "mkdir -p $out/bin";
+  lsps2Only = upstream.overrideAttrs {
+    passthru.lsp = {
+      lsps2Service = true;
+      lsps2Splice = false;
+    };
+  };
+
+  lsps2Of = settings: (configWith (regtest settings)).services.lsp.ldk-server.regtest.lsps2;
+  splices = l: [
+    l.inboundSpliceMinDepth
+    l.outboundSpliceMinDepth
+    l.spliceFallback
+  ];
+
   wrong = lib.runTests {
     testDefaults = {
       expr = failing { };
@@ -78,6 +94,147 @@ let
         lsps2.minPaymentSizeMsat = 250000000;
       });
       expected = [ ];
+    };
+    testForkLsps2 = {
+      expr = (lsps2Of { }).enable;
+      expected = true;
+    };
+    testForkSplices = {
+      expr = splices (lsps2Of { });
+      expected = [
+        1
+        0
+        "fail_payment"
+      ];
+    };
+    testForkLsps2Off = {
+      expr = failing (regtest {
+        lsps2.enable = false;
+      });
+      expected = [ "services.lsp.ldk-server.regtest.lsps2.enable" ];
+    };
+    testUpstreamLsps2 = {
+      expr = (lsps2Of { package = upstream; }).enable;
+      expected = false;
+    };
+    testUpstreamSplices = {
+      expr = splices (lsps2Of {
+        package = upstream;
+      });
+      expected = [
+        null
+        null
+        null
+      ];
+    };
+    testUpstream = {
+      expr = failing (regtest {
+        package = upstream;
+        lsps2.minPaymentSizeMsat = 250000001;
+      });
+      expected = [ ];
+    };
+    testUpstreamLsps2On = {
+      expr = failing (regtest {
+        package = upstream;
+        lsps2.enable = true;
+      });
+      expected = [ "services.lsp.ldk-server.regtest.lsps2.enable" ];
+    };
+    testUpstreamSplice = {
+      expr = failing (regtest {
+        package = upstream;
+        lsps2.spliceFallback = "open_channel";
+      });
+      expected = [ ];
+    };
+    # Neither the schedule nor anything else in lsps2 is defined: none may be read.
+    testUpstreamWithoutSchedule = {
+      expr =
+        let
+          inherit
+            (pkgs.nixos [
+              module
+              {
+                services.lsp.ldk-server.regtest = {
+                  enable = true;
+                  package = upstream;
+                  rpc.passwordFile = "/run/secrets/ldk-server-regtest-rpc-password";
+                };
+                system.stateVersion = lib.trivial.release;
+              }
+            ])
+            config
+            ;
+        in
+        builtins.seq config.systemd.services.ldk-server-regtest.serviceConfig.ExecStart.text (
+          lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.ldk-server." a.message) config.assertions
+        );
+      expected = [ ];
+    };
+    testLsps2WithoutSpliceFallback = {
+      expr = failing (regtest {
+        package = lsps2Only;
+        lsps2.spliceFallback = "open_channel";
+      });
+      expected = [ "services.lsp.ldk-server.regtest.lsps2.spliceFallback" ];
+    };
+    testLsps2WithoutSplice = {
+      expr = [
+        (failing (regtest {
+          package = lsps2Only;
+        }))
+        (lsps2Of { package = lsps2Only; }).enable
+        (splices (lsps2Of {
+          package = lsps2Only;
+        }))
+      ];
+      expected = [
+        [ ]
+        true
+        [
+          null
+          null
+          null
+        ]
+      ];
+    };
+    testLsps2WithoutSpliceSet = {
+      expr = failing (regtest {
+        package = lsps2Only;
+        lsps2 = {
+          inboundSpliceMinDepth = 1;
+          outboundSpliceMinDepth = 0;
+        };
+      });
+      expected = [
+        "services.lsp.ldk-server.regtest.lsps2.inboundSpliceMinDepth"
+        "services.lsp.ldk-server.regtest.lsps2.outboundSpliceMinDepth"
+      ];
+    };
+    testBinaries = {
+      expr =
+        let
+          config = configWith (regtest {
+            package = upstream;
+          });
+          # hasInfix matches by regex, which takes no store path's context.
+          has =
+            needle: text:
+            lib.hasInfix (builtins.unsafeDiscardStringContext needle) (
+              builtins.unsafeDiscardStringContext text
+            );
+        in
+        [
+          (has "exec ${upstream}/bin/ldk-server /nix/store/" config.systemd.services.ldk-server-regtest.serviceConfig.ExecStart.text)
+          (lib.any (
+            p: p.name == "ldk-server-cli-regtest" && has "${upstream}/bin/ldk-server-cli --config" p.text
+          ) config.environment.systemPackages)
+        ];
+      expected = [
+        true
+        true
+      ];
     };
     testPasswordFileTypes = {
       expr = map admitted [

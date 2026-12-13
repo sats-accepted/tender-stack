@@ -23,7 +23,14 @@ d7e7a2e. Both builds come from one recipe, and each declares in
 `passthru.lsp` whether it serves LSPS2 (`lsps2Service`) and takes the
 fork's splice keys (`lsps2Splice`).
 
+The module runs either. The LSPS2 rules below hold while `lsps2.enable`
+is on; the rest hold for both.
+
 Rejected:
+- An option where the deployment names its build's flavour (fork or
+  upstream): the claim would sit apart from the build, and nothing would
+  check that they agree. `passthru.lsp` travels with the derivation
+  through `override` and `overrideAttrs`.
 - Upstream LDK Server for the LSP: its ldk-node opens a channel per JIT
   buy and has no LSPS2 splice-in (Evidence).
 - PostgreSQL storage: ldk-node's PostgreSQL store holds an exclusive
@@ -43,6 +50,20 @@ Rejected:
 - `services.lsp.ldk-server.<network>.enable` runs
   `ldk-server-<network>.service` as user `ldk-server-<network>`, and
   enables `services.lsp.bitcoind.<network>`.
+- `package` (default `packages.ldk-server`) is the build the unit runs,
+  as its `bin/ldk-server`, and the CLI wrapper as its
+  `bin/ldk-server-cli`. A package without `passthru.lsp` counts as
+  upstream's: neither LSPS2 service nor the fork's splice keys.
+- `lsps2.enable` defaults to the package's `lsps2Service`, and
+  evaluation fails if it differs, naming `lsps2.enable`: a build with
+  LSPS2 service refuses a config without `[liquidity.lsps2_service]`,
+  and one without it parses the section and ignores it. Off, the file
+  has no `[liquidity]` table and no other `lsps2` option is read.
+- `lsps2.inboundSpliceMinDepth`, `outboundSpliceMinDepth` and
+  `spliceFallback` are the fork's keys. With a package that declares
+  `lsps2Service` and `lsps2Splice` they default to the values below;
+  otherwise to null, and evaluation fails, naming the option, if one is
+  set while `lsps2.enable` is on. Null leaves the key out of the file.
 - The node reads the chain over bitcoind's RPC on loopback as RPC user
   `ldk-server-<network>`. The user may call `estimatesmartfee`,
   `getblock`, `getblockchaininfo`,
@@ -61,13 +82,14 @@ Rejected:
   restart with bitcoind: the node rides out a bitcoind restart and
   follows the chain again.
 - The configuration file is generated from the options:
-  - `[liquidity.lsps2_service]` from `lsps2.*`. The fee and size terms
+  - `[liquidity.lsps2_service]` from `lsps2.*`, while `lsps2.enable` is
+    on. The fee and size terms
     have no default: a schedule is the host's decision. The rest default
     to `min_channel_lifetime = 4320`, `max_client_to_self_delay = 1440`,
     `client_trusts_lsp = false`, `disable_client_reserve = true`,
-    `inbound_splice_min_depth = 1` (splices the LSP adds nothing to),
-    `outbound_splice_min_depth = 0` (splices the LSP adds inputs or
-    outputs to) and
+    and, with the fork's keys, `inbound_splice_min_depth = 1` (splices
+    the LSP adds nothing to), `outbound_splice_min_depth = 0` (splices
+    the LSP adds inputs or outputs to) and
     `splice_fallback = "fail_payment"`. `advertise_service` is false and
     no token is required. Evaluation fails if `minPaymentSizeMsat` is
     above `maxPaymentSizeMsat`.
@@ -151,6 +173,9 @@ does not own:
   the other restarts too. The node keeps running blind to the chain
   meanwhile (inferred from the first failure mode: a failed call does
   not stop it).
+- `package` moves between builds on an existing state directory, the
+  fork's LDK Node and upstream's (179b4b26) being different revisions:
+  whether each reads the other's store is unknown (untested).
 - The state directory is lost: the node comes back with the same identity
   and on-chain funds only from `keys_mnemonic`; channel state is gone,
   so its channels can only be closed by their peers (inferred).
@@ -247,6 +272,36 @@ below at their new lines.
   exits 255 on "unknown field `splice_fallback`".
 - build.rs takes the commit from git, else `GIT_HASH`, else "unknown"
   (ldk-server/build.rs:35-38); `--version` prints it.
+- Every key the module writes, read 2026-12-13 in ldk-server/src/util/
+  config.rs at LS ba5c446 and upstream fa329db, every struct
+  `deny_unknown_fields` (upstream :773-900, :1080-1110). In both:
+  `[node]` `network` (LS :798, upstream :793), `listening_addresses`
+  (:799, :794), `announcement_addresses` (:800, :795),
+  `grpc_service_address` (:801, :796), `alias` (:802, :797),
+  `enable_zero_fee_commitments` (:805, :800), `rgs_server_url` (:808,
+  :803); `[storage.disk]` `dir_path` (:821, :816); `[bitcoind]`
+  `rpc_address` (:836, :831), `rpc_user` (:837, :832); `[log]` `level`
+  (:860, :855), `log_to_file` (:865, :860);
+  `[liquidity.lsps2_service]` `advertise_service`,
+  `channel_opening_fee_ppm`, `channel_over_provisioning_ppm`,
+  `min_channel_opening_fee_msat`, `min_channel_lifetime`,
+  `max_client_to_self_delay`, `min_payment_size_msat`,
+  `max_payment_size_msat`, `client_trusts_lsp`,
+  `disable_client_reserve` (LS :1105-1114, upstream :1099-1108). The
+  fork's alone: `inbound_splice_min_depth` and
+  `outbound_splice_min_depth` (LS :1115-1116, `Option`, LDK's 6 when
+  unset, LS 86a22ab) and `splice_fallback` (LS :1119, default
+  `open_channel`, LS 16d6d36). With LSPS2 built in, the section is
+  required (LS :661-671, upstream :657-667); without, its config is
+  `None` (LS :674-675, upstream :670-671), and upstream's test
+  `test_config_allows_unused_lsps2_service_config_without_feature`
+  (:2680-2716) parses one. `tests/ldk-server-assertions.nix` pins the
+  `lsps2.enable` and splice assertions with stand-in packages.
+- `tests/ldk-server-upstream.nix`, 2026-12-13: with
+  `packages.ldk-server-upstream` on regtest, the unit runs its
+  `bin/ldk-server` and becomes active, the generated file has no
+  `liquidity` table, and the node follows 101 mined blocks as RPC user
+  `ldk-server-regtest`, bitcoind logging no refused password or call.
 - The LSPS2 service keys, their types and which are optional:
   config.rs:1104-1120; `splice_fallback` defaults to `open_channel`
   (:1124-1129). The fork's example defaults:

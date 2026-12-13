@@ -172,6 +172,13 @@
             }
           );
 
+          ldk-server-upstream-regtest = pkgs.testers.runNixOSTest (
+            import ./tests/ldk-server-upstream.nix {
+              module = self.nixosModules.ldk-server;
+              package = self.packages.${system}.ldk-server-upstream;
+            }
+          );
+
           ldk-server-assertions = import ./tests/ldk-server-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.ldk-server;
