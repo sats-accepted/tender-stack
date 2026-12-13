@@ -11,12 +11,21 @@ the LSP's funds into it instead of opening a second one. One instance
 runs per network: mutinynet (a custom signet) and regtest.
 
 The package is the fork's tag `tender-lsp-2` (ba5c446, branch
-`wallet-0.3`, LDK 0.3), built with `experimental-lsps2-support`. Only
-tagged revs are packaged.
+`wallet-0.3`, LDK 0.3), built with `experimental-lsps2-support`. Of the
+fork, only tagged revs are packaged.
+
+`packages.ldk-server-upstream` is upstream LDK Server built without
+`experimental-lsps2-support`, for a node that serves no LSPS2: a
+private or routing node. Upstream has no tags, so it is pinned at a
+commit of its main, fa329db (2026-12-09), whose `ldk-server` and
+`ldk-server-cli` crates and `Cargo.lock` are those of the fork's base,
+d7e7a2e. Both builds come from one recipe, and each declares in
+`passthru.lsp` whether it serves LSPS2 (`lsps2Service`) and takes the
+fork's splice keys (`lsps2Splice`).
 
 Rejected:
-- Upstream LDK Server: its ldk-node opens a channel per JIT buy and has
-  no LSPS2 splice-in (Evidence).
+- Upstream LDK Server for the LSP: its ldk-node opens a channel per JIT
+  buy and has no LSPS2 splice-in (Evidence).
 - PostgreSQL storage: ldk-node's PostgreSQL store holds an exclusive
   lease and panics when renewing it fails, so every PostgreSQL restart
   would abort the node; and a restored backup older than the last
@@ -187,8 +196,9 @@ does not own:
 
 - Mutinynet and regtest only. Mainnet needs its own milestone: ports,
   the schedule's capital, the seed's custody and announced reachability.
-- LSPS2 support is the fork's experimental feature; the fork's maintainer
-  cuts the tags this repository packages.
+- LSPS2 support is an experimental feature, upstream's, and the splice
+  keys are the fork's; the fork's maintainer cuts the tags
+  `packages.ldk-server` packages.
 - The P2P port is plain Noise over TCP and authenticates peers by key;
   `firewall.interfaces` names the links clients come from.
 - The admin macaroon grants everything; root on the host reads it.
@@ -221,6 +231,20 @@ below at their new lines.
   must be defined in config if enabling `experimental-lsps2-support`
   feature." (ldk-server/src/util/config.rs:661-671) and exits 255
   (main.rs:89, `exit(-1)`). The package's check pins both.
+- Upstream at fa329db, read 2026-12-13: `experimental-lsps2-support`
+  is upstream's feature, off by default (ldk-server/Cargo.toml:36-40);
+  without it the service config is `None` (ldk-server/src/util/
+  config.rs:670-671), but the section is still parsed, under
+  `deny_unknown_fields` (:773-787, :1080-1110). Between the fork's base
+  d7e7a2e (`git merge-base` with ba5c446) and fa329db, `git diff
+  --stat` touches only `e2e-tests/` and `ldk-server-mcp/`, neither of
+  which the package builds. Upstream has no tags (`git ls-remote
+  --tags`). The `ldk-server-upstream` check, 2026-12-13, with bitcoind
+  unreachable: given `[node]` and `[bitcoind]` alone, and again with an
+  upstream `[liquidity.lsps2_service]`, the build gets past the config
+  and exits 255 with "Failed to build LDK Node: Failed to determine the
+  current chain tip on first startup"; with `splice_fallback` added it
+  exits 255 on "unknown field `splice_fallback`".
 - build.rs takes the commit from git, else `GIT_HASH`, else "unknown"
   (ldk-server/build.rs:35-38); `--version` prints it.
 - The LSPS2 service keys, their types and which are optional:

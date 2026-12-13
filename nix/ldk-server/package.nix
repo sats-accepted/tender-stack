@@ -1,17 +1,24 @@
-# Spec 05: the LSP's node, LDK Server from our fork, with LSPS2 service support.
+# Spec 05: the node, LDK Server built from a pinned source, with or without LSPS2 service.
 {
   lib,
   rustPlatform,
   pkg-config,
   openssl,
   src,
+  version,
+  cargoHash,
+  homepage,
+  # Built with `experimental-lsps2-support`, which then requires `[liquidity.lsps2_service]`.
+  lsps2Service,
+  # The source takes the fork's splice keys in `[liquidity.lsps2_service]`.
+  lsps2Splice,
 }:
+assert lib.assertMsg (
+  lsps2Splice -> lsps2Service
+) "ldk-server: lsps2Splice needs lsps2Service, whose section carries the splice keys.";
 rustPlatform.buildRustPackage {
   pname = "ldk-server";
-  version = "0.1.0-unstable-2026-12-05";
-  inherit src;
-
-  cargoHash = "sha256-bvldLUL/CC/AuNl+x6ciYkEDcvnxywnKu8lZiFtCvuw=";
+  inherit version src cargoHash;
 
   cargoBuildFlags = [
     "--package"
@@ -25,7 +32,7 @@ rustPlatform.buildRustPackage {
     "--package"
     "ldk-server-cli"
   ];
-  buildFeatures = [ "ldk-server/experimental-lsps2-support" ];
+  buildFeatures = lib.optional lsps2Service "ldk-server/experimental-lsps2-support";
 
   nativeBuildInputs = [ pkg-config ];
   buildInputs = [ openssl ];
@@ -33,9 +40,13 @@ rustPlatform.buildRustPackage {
   # build.rs falls back to it outside a git checkout; it ends up in `--version`.
   env.GIT_HASH = src.rev;
 
+  passthru.lsp = { inherit lsps2Service lsps2Splice; };
+
   meta = {
-    description = "LDK Server, a Lightning node daemon on LDK Node, here serving LSPS2";
-    homepage = "https://github.com/amackillop/ldk-server";
+    description =
+      "LDK Server, a Lightning node daemon on LDK Node"
+      + lib.optionalString lsps2Service ", here serving LSPS2";
+    inherit homepage;
     license = with lib.licenses; [
       asl20
       mit

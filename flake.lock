@@ -34,6 +34,23 @@
         "type": "github"
       }
     },
+    "ldk-server-upstream": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796813757,
+        "narHash": "sha256-vAntY3Zdjp23hnKpj4k65eL0Z1wjRr9axElPX/EIt3c=",
+        "owner": "lightningdevkit",
+        "repo": "ldk-server",
+        "rev": "fa329db4a31e54a00e557387ff362fc06a0043c7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "lightningdevkit",
+        "repo": "ldk-server",
+        "rev": "fa329db4a31e54a00e557387ff362fc06a0043c7",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1795031880,
@@ -71,6 +88,7 @@
       "inputs": {
         "fulcrum": "fulcrum",
         "ldk-server": "ldk-server",
+        "ldk-server-upstream": "ldk-server-upstream",
         "nixpkgs": "nixpkgs",
         "rgs": "rgs",
         "vss-server": "vss-server"

@@ -12,6 +12,11 @@
       url = "github:amackillop/ldk-server/ba5c446e3abdb38ea4bdc68e3c7512ee5becbf4e";
       flake = false;
     };
+    # Upstream's main on 2026-12-09; it has no tags.
+    ldk-server-upstream = {
+      url = "github:lightningdevkit/ldk-server/fa329db4a31e54a00e557387ff362fc06a0043c7";
+      flake = false;
+    };
     rgs = {
       url = "github:amackillop/rapid-gossip-sync-server/5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e";
       flake = false;
@@ -28,6 +33,7 @@
       nixpkgs,
       fulcrum,
       ldk-server,
+      ldk-server-upstream,
       rgs,
       vss-server,
       ...
@@ -97,6 +103,61 @@
                 if ldk-server $config 2> err; then exit 1; else status=$?; fi
                 [ "$status" -eq 255 ]
                 grep -qx 'Invalid configuration: `liquidity.lsps2_service` must be defined in config if enabling `experimental-lsps2-support` feature.' err
+                touch $out
+              '';
+
+          # Builds upstream LDK Server without LSPS2: it parses an LSPS2 section and ignores it, and refuses the fork's splice keys.
+          ldk-server-upstream =
+            let
+              base = ''
+                [node]
+                network = "regtest"
+                [bitcoind]
+                rpc_address = "127.0.0.1:1"
+                rpc_user = "user"
+                rpc_password = "password"
+              '';
+              lsps2 = base + ''
+                [liquidity.lsps2_service]
+                advertise_service = false
+                channel_opening_fee_ppm = 10000
+                channel_over_provisioning_ppm = 1000000
+                min_channel_opening_fee_msat = 0
+                min_channel_lifetime = 4320
+                max_client_to_self_delay = 1440
+                min_payment_size_msat = 1010102
+                max_payment_size_msat = 250000000
+                client_trusts_lsp = false
+                disable_client_reserve = true
+              '';
+            in
+            pkgs.runCommand "ldk-server-upstream"
+              {
+                nativeBuildInputs = [ self.packages.${system}.ldk-server-upstream ];
+                plain = pkgs.writeText "plain.toml" base;
+                ignored = pkgs.writeText "lsps2.toml" lsps2;
+                splice = pkgs.writeText "splice.toml" (
+                  lsps2
+                  + ''
+                    splice_fallback = "fail_payment"
+                  ''
+                );
+              }
+              ''
+                ldk-server --version | grep -qx 'ldk-server 0.1.0 (${ldk-server-upstream.rev})'
+                ldk-server-cli --version | grep -qx 'ldk-server-cli 0.1.0 (${ldk-server-upstream.rev})'
+                # Without a storage dir_path, the node's state goes to ~/.ldk-server (ldk-server/src/main.rs:75).
+                export HOME=$TMPDIR
+                cd $TMPDIR
+                for config in $plain $ignored; do
+                  rm -rf .ldk-server
+                  if ldk-server $config 2> err; then exit 1; else status=$?; fi
+                  [ "$status" -eq 255 ]
+                  grep -q 'Failed to build LDK Node: Failed to determine the current chain tip on first startup' err
+                done
+                if ldk-server $splice 2> err; then exit 1; else status=$?; fi
+                [ "$status" -eq 255 ]
+                grep -q 'unknown field `splice_fallback`' err
                 touch $out
               '';
 
@@ -297,7 +358,22 @@
           bitcoind = pkgs.bitcoind.override { withWallet = false; };
           bitcoind-mutinynet = pkgs.callPackage ./nix/bitcoind/package.nix { };
           fulcrum = pkgs.callPackage ./nix/fulcrum/package.nix { src = fulcrum; };
-          ldk-server = pkgs.callPackage ./nix/ldk-server/package.nix { src = ldk-server; };
+          ldk-server = pkgs.callPackage ./nix/ldk-server/package.nix {
+            src = ldk-server;
+            version = "0.1.0-unstable-2026-12-05";
+            cargoHash = "sha256-bvldLUL/CC/AuNl+x6ciYkEDcvnxywnKu8lZiFtCvuw=";
+            homepage = "https://github.com/amackillop/ldk-server";
+            lsps2Service = true;
+            lsps2Splice = true;
+          };
+          ldk-server-upstream = pkgs.callPackage ./nix/ldk-server/package.nix {
+            src = ldk-server-upstream;
+            version = "0.1.0-unstable-2026-12-09";
+            cargoHash = "sha256-zfVhj7L85DWvzjzStNGHxEabQpLYhwL+fLWCBxXNczQ=";
+            homepage = "https://github.com/lightningdevkit/ldk-server";
+            lsps2Service = false;
+            lsps2Splice = false;
+          };
           rapid-gossip-sync-server = pkgs.callPackage ./nix/rgs/package.nix { src = rgs; };
           vss-server = pkgs.callPackage ./nix/vss-server/package.nix { src = vss-server; };
         }
