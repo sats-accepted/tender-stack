@@ -1,28 +1,41 @@
-# Spec 01: VSS, the module's assertions, evaluated without a VM.
+# Spec 01: VSS, the module's assertions and its package's place in the unit, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;
 
-  # The option named first by each services.lsp.vss-server assertion that fails.
+  configWith =
+    settings:
+    (pkgs.nixos [
+      module
+      {
+        services.lsp.vss-server.enable = true;
+        system.stateVersion = lib.trivial.release;
+      }
+      settings
+    ]).config;
+
+  # The option named first by each assertion of this module's that fails.
+  # Conditions first: other modules' messages may not evaluate while their assertions hold.
   failing =
     settings:
-    let
-      inherit
-        (pkgs.nixos [
-          module
-          {
-            services.lsp.vss-server.enable = true;
-            system.stateVersion = lib.trivial.release;
-          }
-          settings
-        ])
-        config
-        ;
-    in
-    # Conditions first: other modules' messages may not evaluate while their assertions hold.
     map (a: lib.head (lib.splitString " " a.message)) (
-      lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.vss-server." a.message) config.assertions
+      lib.filter (
+        a:
+        !a.assertion
+        && (
+          lib.hasPrefix "services.lsp.vss-server." a.message
+          || lib.hasPrefix "systemd.services.vss-server." a.message
+          || lib.hasPrefix "systemd.globalEnvironment " a.message
+          || lib.hasPrefix "systemd.settings.Manager." a.message
+        )
+      ) (configWith settings).assertions
     );
+
+  # Named unlike its binary, so getExe would point at bin/vss-server-stand-in; no passthru.lsp.
+  stand-in =
+    pkgs.runCommand "vss-server-stand-in" { }
+      "mkdir -p $out/bin && touch $out/bin/vss-server";
+  signing = stand-in.overrideAttrs { passthru.lsp.signatureAuth = true; };
 
   backupIn = directory: {
     services.lsp.vss-server.backup = {
@@ -47,6 +60,50 @@ let
     (builtins.tryEval config.services.lsp.vss-server.backup.directory).success;
 
   wrong = lib.runTests {
+    testExecStart = {
+      expr =
+        (configWith { services.lsp.vss-server.package = signing; })
+        .systemd.services.vss-server.serviceConfig.ExecStart;
+      expected = "${signing}/bin/vss-server";
+    };
+    testUndeclaredPackage = {
+      expr = failing { services.lsp.vss-server.package = stand-in; };
+      expected = [ "services.lsp.vss-server.package" ];
+    };
+    testDeclaredPackage = {
+      expr = failing { services.lsp.vss-server.package = signing; };
+      expected = [ ];
+    };
+    testJwtKey = {
+      expr = map failing [
+        { systemd.services.vss-server.environment.VSS_JWT_RSA_PEM = "key"; }
+        { systemd.globalEnvironment.VSS_JWT_RSA_PEM = "key"; }
+        { systemd.services.vss-server.serviceConfig.Environment = [ "VSS_JWT_RSA_PEM=key" ]; }
+        { systemd.services.vss-server.serviceConfig.PassEnvironment = "VSS_JWT_RSA_PEM"; }
+        { systemd.services.vss-server.serviceConfig.EnvironmentFile = "/run/secrets/vss"; }
+        { systemd.settings.Manager.DefaultEnvironment = "VSS_JWT_RSA_PEM=key"; }
+      ];
+      expected = [
+        [ "systemd.services.vss-server.environment" ]
+        [ "systemd.globalEnvironment" ]
+        [ "systemd.services.vss-server.serviceConfig.Environment" ]
+        [ "systemd.services.vss-server.serviceConfig.PassEnvironment" ]
+        [ "systemd.services.vss-server.serviceConfig.EnvironmentFile" ]
+        [ "systemd.settings.Manager.DefaultEnvironment" ]
+      ];
+    };
+    testOtherEnvironment = {
+      expr = failing { systemd.services.vss-server.environment.RUST_BACKTRACE = "1"; };
+      expected = [ ];
+    };
+    # A null value is dropped from the unit, so it masks the global one.
+    testMaskedJwtKey = {
+      expr = failing {
+        systemd.globalEnvironment.VSS_JWT_RSA_PEM = "key";
+        systemd.services.vss-server.environment.VSS_JWT_RSA_PEM = null;
+      };
+      expected = [ ];
+    };
     testLoopbackWithoutFirewall = {
       expr = failing {
         services.lsp.vss-server.bindAddress = "127.0.0.2";

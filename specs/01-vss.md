@@ -35,8 +35,25 @@ Rejected:
   is under `/vss`; `/metrics` answers without auth.
 - `/vss/getObject`, `/vss/putObjects`, `/vss/deleteObject` and
   `/vss/listKeyVersions` need a signature-auth header; any other path but
-  `/metrics` answers 400. The binary is built with the `sigs` feature
-  alone, so no JWT key can switch the scheme.
+  `/metrics` answers 400.
+- `package` (default `packages.vss-server`) is the build the unit runs,
+  as its `bin/vss-server`. It must declare `passthru.lsp.signatureAuth`:
+  evaluation fails, naming `package`, for one that does not. The
+  declaration says the build has `sigs`. A build without it exits at
+  start, unless it is built with `--cfg noop_authorizer`: then, with no
+  JWT key, it serves every request without auth, every client's store
+  commingled under its store id (Evidence). Signature auth is a module
+  guarantee as far as the declaration is true. The default declares it, built with the `sigs`
+  feature alone, so no JWT key can switch its scheme.
+- A build with `jwt` too switches to JWT when `VSS_JWT_RSA_PEM` reaches
+  it. Evaluation fails, naming the route, if the unit's `environment`,
+  `systemd.globalEnvironment` (a null in the unit's masks the global),
+  `systemd.settings.Manager.DefaultEnvironment`, or the unit's
+  `Environment=` or `PassEnvironment=` mentions it, or the unit has an
+  `EnvironmentFile=`, whose contents evaluation cannot see. The module
+  passes vss-server no config file, the key's other source. A key set
+  at runtime in the manager's environment (`systemctl
+  set-environment`) is beyond evaluation.
 - The firewall admits `port` only on the interfaces in
   `firewall.interfaces`. Naming an interface while `bindAddress` is on
   loopback fails evaluation, and so does a `bindAddress` beyond loopback
@@ -172,6 +189,11 @@ stores what it is sent.
   archiving catches up without a restart, but until PostgreSQL restarts
   the whole remounted disk is writable to it wherever file modes allow:
   the mount reaches its namespace read-write.
+- `package` declares `signatureAuth` without `sigs`: with no JWT key,
+  vss-server exits at start with "No authentication method
+  configured", and systemd gives up after five starts in a minute;
+  built with `--cfg noop_authorizer`, it serves without auth instead.
+  Both inferred from source (Evidence), untested.
 - The repository is damaged: the backup unit fails after its backup,
   with pgBackRest's report (`status: error`) or error in its journal.
 
@@ -206,6 +228,25 @@ Read 2026-11-23 unless stated; vss-server at 406370659b56.
 - Paths `/vss`, `/metrics`, the four API paths and the 400 for any other:
   server/src/vss_service.rs:68,82,93-139.
 - Default features `jwt`, `sigs`, `postgres-native-tls`: server/Cargo.toml:13.
+- The authorizer, read 2026-12-13: with `jwt`, JWT only when `rsa_pem`
+  is set, else signatures with `sigs`, else an exit with "No
+  authentication method configured" (server/src/main.rs:92-131);
+  `rsa_pem` comes from `VSS_JWT_RSA_PEM` or the config file
+  (server/src/util/config.rs:10,163-166), and the file only when its
+  path is the first argument (server/src/main.rs:40-45). Under
+  `--cfg noop_authorizer`, with no authorizer configured, it serves
+  through `NoopAuthorizer`, warning "No authentication method
+  configured, all storage with the same store id will be commingled."
+  (server/src/main.rs:119-125), reached only while no JWT authorizer is
+  set and no `sigs` build has set signatures (:111-117). Upstream's
+  docs build that mode,
+  `RUSTFLAGS="--cfg noop_authorizer" cargo run --no-default-features`,
+  "Do not expose this mode outside a local test environment"
+  (docs/getting-started.md:122-125), and so do its CI workflows
+  (.github/workflows/server-tests.yml:50). NixOS merges
+  `systemd.globalEnvironment` into each unit's environment
+  and writes only its non-null values (nixos/lib/systemd-lib.nix:
+  792-797, nixpkgs 3457b69a).
 - DSN `postgresql://user:password@address/db`, password mandatory:
   server/src/util/config.rs:199,214. tokio-postgres 0.7.16 reads a
   percent-encoded socket directory as the URL host: src/config.rs:198.

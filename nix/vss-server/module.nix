@@ -9,7 +9,7 @@ packages:
 let
   inherit (lib)
     genAttrs
-    getExe
+    literalMD
     mkEnableOption
     mkIf
     mkOption
@@ -19,9 +19,32 @@ let
 
   cfg = config.services.lsp.vss-server;
   listener = import ../listener.nix lib;
-  package = packages.${pkgs.stdenv.hostPlatform.system}.vss-server;
   hardening = import ../hardening.nix;
   restartSec = 5;
+
+  # With the jwt feature, this key switches vss-server from signatures to JWT (spec 01).
+  jwtKey = "VSS_JWT_RSA_PEM";
+  unit = config.systemd.services.vss-server;
+  mentions = values: lib.any (v: lib.hasInfix jwtKey (toString v)) (lib.toList values);
+  # NixOS drops a null value from the unit (nixos/lib/systemd-lib.nix:792-797, nixpkgs 3457b69a).
+  sets = env: env.${jwtKey} or null != null;
+  jwtRoutes = {
+    "systemd.services.vss-server.environment" = sets unit.environment;
+    "systemd.globalEnvironment" =
+      sets config.systemd.globalEnvironment
+      && sets (config.systemd.globalEnvironment // unit.environment);
+    "systemd.settings.Manager.DefaultEnvironment" = mentions (
+      config.systemd.settings.Manager.DefaultEnvironment or [ ]
+    );
+    "systemd.services.vss-server.serviceConfig.Environment" = mentions (
+      unit.serviceConfig.Environment or [ ]
+    );
+    "systemd.services.vss-server.serviceConfig.PassEnvironment" = mentions (
+      unit.serviceConfig.PassEnvironment or [ ]
+    );
+    "systemd.services.vss-server.serviceConfig.EnvironmentFile" =
+      lib.toList (unit.serviceConfig.EnvironmentFile or [ ]) != [ ];
+  };
 
   postgresql = import ../postgresql.nix { inherit lib pkgs hardening; };
   postgres = postgresql.cluster {
@@ -52,6 +75,13 @@ in
 
   options.services.lsp.vss-server = {
     enable = mkEnableOption "vss-server, LDK's Versioned Storage Service, with signature auth and its own PostgreSQL";
+
+    package = mkOption {
+      type = types.package;
+      default = packages.${pkgs.stdenv.hostPlatform.system}.vss-server;
+      defaultText = literalMD "this flake's `packages.vss-server`";
+      description = "vss-server, run as its `bin/vss-server`. The default is upstream's, built with the `sigs` feature alone. Evaluation fails for a package that does not declare `passthru.lsp.signatureAuth`, the claim that it is built with `sigs`: under `--cfg noop_authorizer` a build without it and without a JWT key serves every request unauthenticated. A build with `jwt` too keeps signatures while no `VSS_JWT_RSA_PEM` reaches the unit, which evaluation checks.";
+    };
 
     logLevel = mkOption {
       type = types.enum [
@@ -99,7 +129,7 @@ in
         serviceConfig = hardening // {
           User = "vss";
           SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
-          ExecStart = getExe package;
+          ExecStart = "${cfg.package}/bin/vss-server";
           # Not for PostgreSQL: its peer auth would see this uid as nobody.
           PrivateUsers = true;
           Restart = "on-failure";
@@ -113,12 +143,23 @@ in
       };
     };
 
-    assertions = listener.assertions {
-      inherit cfg;
-      firewallEnabled = config.networking.firewall.enable;
-      path = "services.lsp.vss-server";
-      server = "vss-server";
-    };
+    assertions =
+      listener.assertions {
+        inherit cfg;
+        firewallEnabled = config.networking.firewall.enable;
+        path = "services.lsp.vss-server";
+        server = "vss-server";
+      }
+      ++ [
+        {
+          assertion = cfg.package.lsp.signatureAuth or false == true;
+          message = "services.lsp.vss-server.package does not declare passthru.lsp.signatureAuth = true, and a build without sigs either exits or, under --cfg noop_authorizer, serves every client's store without auth: use packages.vss-server, or a build with sigs that declares it.";
+        }
+      ]
+      ++ lib.mapAttrsToList (route: sets: {
+        assertion = !sets;
+        message = "${route} can set ${jwtKey}, which switches a vss-server built with jwt from signature auth to JWT: remove it.";
+      }) jwtRoutes;
 
     users = {
       users = genAttrs [ "vss" "vss-postgresql" ] (name: {
