@@ -25,19 +25,32 @@ Rejected:
 - nixpkgs' cached Core with `-disablewallet` for mainnet: it would spare
   a local build of Core at each nixpkgs bump, but ship the wallet code
   and leave its absence to a flag.
+- An option where the deployment names its build's flavour (stock or
+  patched): the claim would sit apart from the build it describes, and
+  nothing would check that they agree. The build's own `passthru` travels
+  with it through `override` and `overrideAttrs`.
 
 ## Behaviour
 
-- `services.lsp.bitcoind.mainnet.enable` runs `bitcoind-mainnet` from
-  `packages.bitcoind`, stock Core, with Core's mainnet defaults: DNS
-  seeds, and its data at the top of the data directory.
-- `services.lsp.bitcoind.mutinynet.enable` runs `bitcoind-mutinynet`
-  from `packages.bitcoind-mutinynet`, Core with `-signetblocktime`, on
+- `services.lsp.bitcoind.<network>.package` is the build each network
+  runs: by default `packages.bitcoind`, stock Core, for mainnet and
+  regtest, and `packages.bitcoind-mutinynet`, Core with
+  `-signetblocktime`, for mutinynet.
+- While mutinynet is enabled, its package must declare
+  `passthru.lsp.signetBlockTime`: evaluation fails for one that does
+  not, naming the option, since Core without the patch refuses the flag
+  and every start would fail. A
+  package without `passthru.lsp` counts as stock. Mainnet and regtest
+  take any build.
+- `services.lsp.bitcoind.mainnet.enable` runs `bitcoind-mainnet` with
+  Core's mainnet defaults: DNS seeds, and its data at the top of the
+  data directory.
+- `services.lsp.bitcoind.mutinynet.enable` runs `bitcoind-mutinynet` on
   mutinynet's signet: its challenge, a 30 s block time, its seed peer
   as `-addnode`, and no DNS seeds.
-- `services.lsp.bitcoind.regtest.enable` runs `bitcoind-regtest` from
-  `packages.bitcoind` with `-regtest`: a private chain with no peers,
-  starting at its genesis block, that the client mines through RPC.
+- `services.lsp.bitcoind.regtest.enable` runs `bitcoind-regtest` with
+  `-regtest`: a private chain with no peers, starting at its genesis
+  block, that the client mines through RPC.
 - It accepts no inbound peers (`-listen=0`) and makes outbound ones only.
 - RPC listens on loopback, 127.0.0.1 and ::1, Core's default, at
   `rpc.port`, the network's RPC port: 8332 for mainnet, 38332 for
@@ -74,7 +87,9 @@ Rejected:
   `<blocksDir>/<chain subdirectory>/blocks`, which is `<blocksDir>/blocks`
   on mainnet; the chain state, block index and indexes stay in the data
   directory. The unit requires the mount that holds it.
-- No wallet: both packages are built without one.
+- No wallet: both default packages are built without one. A package a
+  deployment sets may carry one, and then every `rpc.group` member
+  reaches its wallet calls: the module passes no `-disablewallet`.
 - The unit is `Type=notify`: active once bitcoind has loaded its chain
   state, not when the process starts. It has no start timeout and ten
   minutes to stop.
@@ -141,11 +156,14 @@ and that mutinynet's seed peer answers on first start.
   ordered after it, is not read until bitcoind restarts: the deployment
   orders the file's creation before `bitcoind-<network>`.
 - The data directory is lost: the node syncs the chain again from its
-  peers. No state is unique to it, since it holds no wallet.
+  peers. With a default package no state is unique to it, since it
+  holds no wallet; a wallet a deployment's package created is lost
+  with it.
 
 ## Constraints
 
-- A network joins as an entry with its package, flags and RPC port.
+- A network joins as an entry with its default package, the
+  capabilities its package must declare, its flags and RPC port.
 - The node validates mutinynet's blocks without Inquisition's soft forks.
   It accepts every block an Inquisition node accepts but enforces fewer
   rules, and it does not relay transactions using their opcodes.
@@ -198,6 +216,15 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   that hash and mutinynet's challenge from `getblockchaininfo`.
 - RPC binds "127.0.0.1 and ::1 i.e., localhost" by default: v32.1
   src/init.cpp:737.
+- An unknown command-line parameter fails Core's argument parsing,
+  "Invalid parameter %s" (v32.1 src/common/args.cpp:230-236), and
+  bitcoind's start with "Error parsing command line arguments: %s"
+  (src/bitcoind.cpp:120-122), so stock Core given `-signetblocktime`
+  fails to start. Read 2026-12-13. The `bitcoind-mutinynet` check runs
+  `packages.bitcoind` with the flag and pins that failure.
+  `tests/bitcoind-assertions.nix` pins the assertion with nixpkgs'
+  `bitcoind` and with a stand-in package without `passthru.lsp`, and
+  that a set package reaches the unit's `ExecStart`.
 - Mainnet's genesis block is
   000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f
   (v32.1 src/kernel/chainparams.cpp:160), its RPC port 8332 and its

@@ -3,27 +3,43 @@
 let
   inherit (pkgs) lib;
 
-  # The option named first by each services.lsp.bitcoind assertion that fails, for these mainnet RPC settings.
+  configWith =
+    settings:
+    (pkgs.nixos [
+      module
+      settings
+      { system.stateVersion = lib.trivial.release; }
+    ]).config;
+
+  # The option named first by each services.lsp.bitcoind assertion that fails.
+  failingWith =
+    settings:
+    map (a: lib.head (lib.splitString " " a.message)) (
+      lib.filter (
+        a: !a.assertion && lib.hasPrefix "services.lsp.bitcoind." a.message
+      ) (configWith settings).assertions
+    );
+
+  # The same, for these mainnet RPC settings.
   failing =
     rpc:
-    let
-      inherit
-        (pkgs.nixos [
-          module
-          {
-            services.lsp.bitcoind.mainnet = {
-              enable = true;
-              inherit rpc;
-            };
-            system.stateVersion = lib.trivial.release;
-          }
-        ])
-        config
-        ;
-    in
-    map (a: lib.head (lib.splitString " " a.message)) (
-      lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.bitcoind." a.message) config.assertions
-    );
+    failingWith {
+      services.lsp.bitcoind.mainnet = {
+        enable = true;
+        inherit rpc;
+      };
+    };
+
+  # Stands for any build that declares no capability, as upstream's.
+  stock = pkgs.writeShellScriptBin "bitcoind" "";
+  withBlockTime = stock.overrideAttrs { passthru.lsp.signetBlockTime = true; };
+
+  network = name: settings: {
+    services.lsp.bitcoind.${name} = {
+      enable = true;
+    }
+    // settings;
+  };
 
   users =
     names:
@@ -85,6 +101,42 @@ let
     testAllowFromAlone = {
       expr = failing { allowFrom = [ "192.0.2.2" ]; };
       expected = [ "services.lsp.bitcoind.mainnet.rpc.bind" ];
+    };
+    testMutinynetDefault = {
+      expr = failingWith (network "mutinynet" { });
+      expected = [ ];
+    };
+    # Stock Core refuses -signetblocktime, so mutinynet would fail every start.
+    testMutinynetStock = {
+      expr = failingWith (network "mutinynet" { package = stock; });
+      expected = [ "services.lsp.bitcoind.mutinynet.package" ];
+    };
+    testMutinynetNixpkgs = {
+      expr = failingWith (network "mutinynet" { package = pkgs.bitcoind; });
+      expected = [ "services.lsp.bitcoind.mutinynet.package" ];
+    };
+    testMutinynetDisabled = {
+      expr = failingWith { services.lsp.bitcoind.mutinynet.package = stock; };
+      expected = [ ];
+    };
+    testMutinynetCapable = {
+      expr = failingWith (network "mutinynet" { package = withBlockTime; });
+      expected = [ ];
+    };
+    testMainnetStock = {
+      expr = failingWith (network "mainnet" { package = stock; });
+      expected = [ ];
+    };
+    testRegtestStock = {
+      expr = failingWith (network "regtest" { package = stock; });
+      expected = [ ];
+    };
+    testExecStart = {
+      expr =
+        lib.hasPrefix "${stock}/bin/bitcoind "
+          (configWith (network "regtest" { package = stock; }))
+          .systemd.services.bitcoind-regtest.serviceConfig.ExecStart;
+      expected = true;
     };
   };
 in

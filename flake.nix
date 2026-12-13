@@ -47,7 +47,7 @@
           };
         in
         {
-          # Builds the patched bitcoind, which flake check alone only evaluates.
+          # Builds the patched bitcoind, which flake check alone only evaluates; stock Core refuses its flag.
           bitcoind-mutinynet =
             pkgs.runCommand "bitcoind-mutinynet-patch"
               { nativeBuildInputs = [ self.packages.${system}.bitcoind-mutinynet ]; }
@@ -56,6 +56,10 @@
                 bitcoind -help | grep -q -- -signetblocktime
                 if bitcoind -signet -signetblocktime=30 2> err; then exit 1; fi
                 grep -q 'signetblocktime cannot be set without -signetchallenge' err
+                if ${
+                  lib.getExe' self.packages.${system}.bitcoind "bitcoind"
+                } -signet -signetblocktime=30 2> stock; then exit 1; fi
+                grep -q 'Error parsing command line arguments: Invalid parameter -signetblocktime=30' stock
                 touch $out
               '';
 

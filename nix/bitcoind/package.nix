@@ -20,6 +20,7 @@ assert lib.assertMsg (bitcoind.version == "32.1")
   # nixpkgs' test runs its bitcoind module against stock Core.
   passthru = old.passthru // {
     tests = { };
+    lsp.signetBlockTime = true;
   };
 
   meta = removeAttrs old.meta [ "maintainers" ] // {

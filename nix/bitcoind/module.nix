@@ -16,6 +16,7 @@ let
     filterAttrs
     getExe
     getExe'
+    literalMD
     mapAttrs
     mapAttrs'
     mapAttrsToList
@@ -33,22 +34,29 @@ let
   hardening = import ../hardening.nix;
   notify = getExe' config.systemd.package "systemd-notify";
 
+  # `requires`: the capabilities a network's package must declare in passthru.lsp, and why.
   networks = {
     mainnet = {
-      package = packages.${pkgs.stdenv.hostPlatform.system}.bitcoind;
+      package = "bitcoind";
+      carries = "stock Core built without its wallet";
+      requires = { };
       rpcPort = 8332;
       args = [ ];
     };
 
     # A private chain at height 0, which a client's own tests mine.
     regtest = {
-      package = packages.${pkgs.stdenv.hostPlatform.system}.bitcoind;
+      package = "bitcoind";
+      carries = "stock Core built without its wallet";
+      requires = { };
       rpcPort = 18443;
       args = [ "-regtest" ];
     };
 
     mutinynet = {
-      package = packages.${pkgs.stdenv.hostPlatform.system}.bitcoind-mutinynet;
+      package = "bitcoind-mutinynet";
+      carries = "Core built without its wallet, with -signetblocktime, which stock Core lacks";
+      requires.signetBlockTime = "mutinynet's 30 s blocks need -signetblocktime";
       rpcPort = 38332;
       args = [
         "-signet"
@@ -139,6 +147,21 @@ in
 {
   options.services.lsp.bitcoind = mapAttrs (name: network: {
     enable = mkEnableOption "bitcoind following ${name}, outbound peers only, RPC on loopback (Core's default)";
+
+    package = mkOption {
+      type = types.package;
+      default = packages.${pkgs.stdenv.hostPlatform.system}.${network.package};
+      defaultText = literalMD "this flake's `packages.${network.package}`";
+      description = concatStringsSep " " (
+        [
+          "Bitcoin Core for ${name}. The default is ${network.carries}; a package set here may carry a wallet."
+        ]
+        ++ mapAttrsToList (
+          capability: why:
+          "While ${name} is enabled, evaluation fails for a package that does not declare `passthru.lsp.${capability}`: ${why}."
+        ) network.requires
+      );
+    };
 
     blocksDir = mkOption {
       type = types.nullOr (
@@ -233,7 +256,7 @@ in
   config = {
     services.bitcoind = mapAttrs (name: network: {
       enable = true;
-      inherit (network) package;
+      inherit (cfg.${name}) package;
       rpc = {
         port = network.rpcPort;
         users = mapAttrs (_: u: { inherit (u) passwordHMAC; }) (hmacUsers cfg.${name}.rpc.users);
@@ -262,9 +285,13 @@ in
     assertions = concatMap (
       name:
       let
-        inherit (cfg.${name}) rpc;
+        inherit (cfg.${name}) rpc package;
       in
-      concatMap (user: [
+      mapAttrsToList (capability: why: {
+        assertion = package.lsp.${capability} or false == true;
+        message = "services.lsp.bitcoind.${name}.package does not declare passthru.lsp.${capability}, and ${why}: use packages.${networks.${name}.package}, or a build that has it and declares it.";
+      }) networks.${name}.requires
+      ++ concatMap (user: [
         {
           assertion = builtins.match "[A-Za-z0-9_-]+" user != null && user != "__cookie__";
           message = "services.lsp.bitcoind.${name}.rpc.users names ${user}: a name takes letters, digits, _ and - alone, and __cookie__ is the cookie's.";
