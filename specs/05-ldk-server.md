@@ -164,6 +164,22 @@ does not own:
   does every channel the LSP opened on `tender-lsp-1`, which keeps the
   limit it stored then. A buy whose A exceeds the limit fails back
   (`splice_fallback = "fail_payment"`) before anything is spliced.
+- A client that waits more blocks before `splice_locked` than its JIT
+  invoice's CLTV leaves room for fails the buy after the LSP has spliced
+  its coins in: the LSP forwards the HTLC only once the client has
+  locked, and the client then refuses it (`IncorrectPaymentDetails`,
+  inferred to be its CLTV check). An LDK Node client checks the HTLC
+  against its invoice's own `min_final_cltv_expiry_delta`, bLIP-52's +2
+  included, and adds nothing for its splice depth, so only the payer's
+  padding absorbs the blocks mined while the HTLC is held (inferred from
+  the code in Evidence). An LDK Server client waits LDK's default
+  `inbound_splice_min_depth` of 6, which it cannot change: paid by an
+  LND node on mutinynet it refused the HTLC; paid by an LDK node, on
+  mutinynet and in the VM test, it took it after the same six blocks. A
+  client with `inbound_splice_min_depth = 0` would lock before the
+  splice confirms (inferred from RL's description of a depth of 0,
+  Evidence). The spliced coins stay in the client's channel, on the
+  LSP's side.
 - bitcoind is down when the node starts: the node fails to build and
   systemd retries every 30 s (inferred).
 
@@ -406,13 +422,111 @@ below at their new lines.
   connects to the P2P port; a VM on eth2's network reaches the node by
   ping, and its connection to the P2P port is dropped until it times
   out.
+- On mutinynet, 2026-12-13, at `tender-lsp-2`, an LSP node run by this
+  module with the schedule of `lsps2` 10,000 ppm, minimum fee 0,
+  payments 1,010,102 to 250,000,000 msat, 100% over-provisioning, its
+  bitcoind on Core v32.1 with mutinynet's patch. Clients and payers of
+  its own were LDK Server nodes of the same build, run beside it on
+  loopback, with bitcoind's cookie as their chain source; the outside
+  peer and payer was mutinynet's faucet node, an LND; the public
+  explorer is mutinynet.com's API.
+  - Sync and LSPS0/LSPS2: the node's best block (height and hash)
+    equalled bitcoind's, which equalled the explorer's tip. A client
+    naming the LSP logged "Discovered protocols for LSP <id>: [2]"; it
+    skipped the offer at 1,010,101 and at 250,000,001 msat ("doesn't
+    meet LSP limits (min: 1010102msat, max: 250000000msat)") and chose
+    it at 1,010,102 msat for 10,102 msat and at 250,000,000 msat for
+    2,500,000 msat, each invoice's one hop hint the LSP.
+  - The package path: a version 3 transaction paying no fee, with a
+    0-sat P2A output, and a version 3 child paying 400 sat spending it,
+    both built with no key (the parent spent a P2A output the node had
+    paid 5,000 sat to, and kept 5,000 sat at P2A beside the anchor),
+    went to the node's bitcoind through `submitpackage`: "success"; the
+    explorer listed the parent unconfirmed 1 s later, and both were
+    mined in one block 28 s after the submit. The bitcoind's
+    transaction-relaying peers were eight Bitcoin Inquisition 29.1 nodes
+    and one MutinyNet 29.2 node; no `addnode` beyond the module's seed.
+  - Force-close: a 20,000 sat channel the LSP opened to a client pushing
+    5,000 sat was of channel type bits 40/46 with feerate 0. The LSP's
+    force-close put in bitcoind's mempool, within 5 s, a version 3
+    commitment paying no fee with outputs of 0 sat to `OP_1 <0x4e73>`,
+    5,000 to the client and 15,000 to the LSP, and a child paying 349
+    sat, spending the anchor and a confirmed wallet coin; both were
+    mined in one block, which the explorer reports too. The LSP's 15,000
+    sat was claimable 143 blocks after it, the client's `to_self_delay`
+    of 144; the sweep, 14,879 sat at a 121 sat fee, was mined the block
+    after. The wallet's anchor reserve was 25,000 sat for the one
+    channel.
+  - JIT receives: a client (`trust_peer_0conf`) paid by a second node
+    over its own 100,000 sat channel to the LSP. At 1,010,102 msat the
+    LSP opened a 2,000 sat channel at 0 confirmations, bits 40/46,
+    feerate 0, and the client received 1,000,000 msat, 10,102 skimmed.
+    At 3,030,304 msat the LSP logged "Splicing 6000sats into channel"
+    and the channel grew 6,002 sat, to 8,002; the payment completed 183
+    to 188 s later, after the client's six confirmations, and the client
+    received 3,000,000 msat, 30,304 skimmed, with an HTLC maximum from
+    the LSP of 7,648,000 msat. Two runs gave the same figures.
+  - Announced channel: with an alias set, a 50,000 sat announced channel
+    the LSP opened to an LND peer (mutinynet's faucet node) was of
+    channel type bits 12/22 (anchors): the peer offered no zero-fee
+    commitments. It was usable six confirmations after the open, and an
+    RGS server run by this repository's module (spec 04) on the same
+    network served it from its next snapshot, within the hour. A channel
+    opened to the LSP by the same peer was announced too, and accepted.
+  - From the network: the same LND peer, paying a client's JIT invoice
+    of 5,000,000 msat, reached the client through the LSP over that
+    peer's channel to the LSP; the LSP opened a 9,900 sat channel at 0
+    confirmations, bits 40/46, and the client received 4,950,000 msat,
+    50,000 skimmed. A second invoice of 15,000,000 msat from the same
+    client: the LSP logged "Splicing 29700sats into channel" at once;
+    the client, an LDK Server node at LDK's default depth of 6, sent
+    `splice_locked` six blocks later, the LSP forwarded, and 1 s later
+    the client logged "Failed back inbound payment with hash … Other
+    (LDK: Some(Local { reason: IncorrectPaymentDetails }))". The channel
+    kept the 29,700 sat on the LSP's side.
+- The CLTV budget of a JIT receive, bLIP-52 (read 2026-12-13): section
+  3, "Invoice Generation", a client's invoice "contains a
+  `min_final_cltv_expiry_delta` that is at least +2 higher than its
+  normal setting"; "The client MUST impose its normal setting on
+  actual received payment"; and a client that "intends to wait for
+  confirmation before sending the preimage (when `client_trusts_lsp`
+  is not specified or is `false`), it MUST increase the margin to 2
+  plus the number of confirmations it intends to wait", which covers
+  the new channel's funding, not a splice's lock. Section 4, "Payment": the LSP "MAY ignore new
+  blocks being mined", since "the requirement to add +2 to the `c` /
+  `min_final_cltv_expiry_delta` gives enough protection for up to two
+  blocks being mined, from the time the payer sent out the payment, to
+  the time the LSP is able to deliver the HTLCs inside a new JIT
+  channel".
+- LN's JIT invoice and its check, at RL 0.3.0-rc4 (LS Cargo.lock
+  :1585-1587): LN sets the invoice's `min_final_cltv_expiry_delta` to
+  RL's `MIN_FINAL_CLTV_EXPIRY_DELTA` + 2 (LN src/liquidity/client/
+  lsps2/mod.rs:55, 1141), 42 + 2 (RL lightning/src/ln/
+  channelmanager.rs:3296, lightning/src/chain/channelmonitor.rs:
+  277-330), and creates the payment with that same value (LN mod.rs:
+  1096-1103), which RL keeps in the payment secret and returns on
+  receipt (RL lightning/src/ln/inbound_payment.rs:312-315, 478-482). RL
+  fails a received HTLC with `IncorrectPaymentDetails` when its CLTV
+  expiry is below the current height plus that value
+  (channelmanager.rs:9256-9262); its other final-hop expiry check fails
+  with `PaymentClaimBuffer` instead (lightning/src/ln/onion_payment.rs:
+  405). So the client enforces 44, not its normal 42, and adds nothing
+  for a splice it waits to lock (inferred from these lines). Inferred:
+  the refusal on mutinynet is that check, once six blocks had used the
+  LND payer's padding; LDK payers padded enough for the same six.
+- An LDK Server node's own splice depths: LN's node config has
+  `inbound_splice_min_depth`, unset by default and applied to every
+  channel when set (LN src/config.rs:384-389, 623-624); LS leaves it unset
+  (ldk-server/src/main.rs:156-170), so its channels take RL's default
+  of 6 (RL lightning/src/util/config.rs:718). LS's
+  `[liquidity.lsps2_service]` depths reach only the channels it serves
+  as an LSP (LN src/liquidity/service/lsps2.rs:202, 1327), and its
+  `update-channel-config` keeps a channel's current depths (ldk-server/
+  src/api/mod.rs:138, api/update_channel_config.rs:31-41). Read
+  2026-12-13.
 
 ## Open questions
 
-- Mutinynet's relay path for a zero-fee commitment package: every hop
-  from our bitcoind to the block producer needs Core v29's policy, and
-  the producer must mine it. The VM test shows one hop, between two
-  Core v32.1 nodes.
 - Whether a payment below 1,010,102 msat fails at the channel, as the
   client's 1,000 sat reserve on the LSP's side implies (inferred: RL
   lightning/src/ln/channel.rs:7290, 5966-5967); the test shows 1,010,102
