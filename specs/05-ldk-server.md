@@ -224,11 +224,12 @@ does not own:
   the code in Evidence). An LDK Server client waits LDK's default
   `inbound_splice_min_depth` of 6, which it cannot change: paid by an
   LND node on mutinynet it refused the HTLC; paid by an LDK node, on
-  mutinynet and in the VM test, it took it after the same six blocks. A
-  client with `inbound_splice_min_depth = 0` would lock before the
-  splice confirms (inferred from RL's description of a depth of 0,
-  Evidence). The spliced coins stay in the client's channel, on the
-  LSP's side.
+  mutinynet and in the VM test, it took it after the same six blocks.
+  The spliced coins stay in the client's channel, on the LSP's side. An
+  LDK Node client with `inbound_splice_min_depth = 0`, paid by the same
+  LND node on mutinynet, locked as the splice was signed, before it
+  confirmed, and took the HTLC; no block reached the LSP's bitcoind
+  while it was held (Evidence).
 - bitcoind is down when the node starts: the node fails to build and
   systemd retries every 30 s (inferred).
 
@@ -631,6 +632,39 @@ below at their new lines.
     the client logged "Failed back inbound payment with hash … Other
     (LDK: Some(Local { reason: IncorrectPaymentDetails }))". The channel
     kept the 29,700 sat on the LSP's side.
+- On mutinynet, 2026-12-14, the same node, build and schedule, its
+  depths the defaults in Behaviour. The client, by its own report an
+  LDK Node client on the forks this spec pins at splice depths inbound 0
+  and outbound 0, taking 0-conf channels from the LSP, was paid by
+  mutinynet's faucet node, an LND, through its LNURL-withdraw. Found in
+  the LSP's journal, its bitcoind and its channel list unless marked;
+  the client's build, settings and receipts are the client's report.
+  - At 20,000,000 msat the LSP opened a 39,600 sat channel, bits 40/46,
+    ready at 0 confirmations, and forwarded 19,800,000 msat, 200,000
+    kept. The client reported receiving 19,800,000 msat.
+  - At 30,000,000 msat the LSP logged "Splicing 59400sats into channel"
+    and "new channel value: 99003 sats (old: 39600 sats)". It sent
+    `splice_locked` "upon exchanging tx_signatures", the client's arrived
+    225 ms later, and the LSP forwarded 29,700,000 msat, 300,000 kept,
+    1.8 s after that. The next block, which reached the LSP's bitcoind
+    28 s after both had locked, confirmed the splice. The channel then
+    held 49,500,000 msat on the client's side and 49,503 sat on the
+    LSP's.
+  - No block reached the LSP's bitcoind while either HTLC was held, about
+    3 and 4 s from the monitor update on the payer's channel to the
+    forward, so bLIP-52's +2 margin was not exercised.
+  - The channel grew 59,403 sat, 3 more than the LSP's 59,400, and the 3
+    are on the LSP's side. The splice spends the channel and four P2WPKH
+    wallet coins, and has a change output and a fee of 457 sat for
+    1,804 WU. The LSP's coins less its change come to 59,860 sat: the
+    59,400 and BDK's fee of 460, of which the transaction pays 457 and
+    the channel takes 3. Inferred from the regtest finding above, taking
+    272 WU per P2WPKH input (41 bytes of input and 108 WU of witness),
+    so 384 of its 656 for the channel's: BDK counts 214, 1,472 and
+    124 WU, 1,810, and rounds each up at 253 sat/kWU, 55 + 373 + 32 =
+    460; LDK counts 1 WU less per input, 1,805, and rounds up once, 457.
+    The feerate is inferred too: 457 sat is 253 sat/kWU on 1,805 WU
+    rounded up, and 254 would give 459.
 - The CLTV budget of a JIT receive, bLIP-52 (read 2026-12-13): section
   3, "Invoice Generation", a client's invoice "contains a
   `min_final_cltv_expiry_delta` that is at least +2 higher than its
