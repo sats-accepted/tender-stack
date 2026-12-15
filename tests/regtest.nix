@@ -18,10 +18,13 @@ in
           # electrs' and PostgreSQL's files outgrow the default 1 GiB.
           diskSize = 4096;
         };
-        services.lsp.regtest = {
-          enable = true;
-          firewall.interfaces = [ "eth1" ];
-          rpcAllowFrom = [ nodes.client.networking.primaryIPAddress ];
+        services.lsp = {
+          vss-server.enable = true;
+          regtest = {
+            enable = true;
+            firewall.interfaces = [ "eth1" ];
+            rpcAllowFrom = [ nodes.client.networking.primaryIPAddress ];
+          };
         };
       };
 

@@ -6,11 +6,27 @@
   system.stateVersion = "26.05";
   networking.hostName = "regtest";
 
-  services.lsp.regtest = {
-    enable = true;
-    firewall.interfaces = [ "eth0" ];
-    rpcAllowFrom = [ "10.0.2.2" ];
-    exportDirectory = "/export";
+  services = {
+    lsp = {
+      regtest = {
+        enable = true;
+        firewall.interfaces = [ "eth0" ];
+        rpcAllowFrom = [ "10.0.2.2" ];
+        exportDirectory = "/export";
+      };
+
+      # The profile leaves VSS to its host (spec 07), which this guest is.
+      vss-server = {
+        enable = true;
+        bindAddress = "0.0.0.0";
+        firewall.interfaces = [ "eth0" ];
+      };
+    };
+
+    openssh = {
+      enable = true;
+      settings.PasswordAuthentication = false;
+    };
   };
 
   virtualisation = {
@@ -30,11 +46,6 @@
         securityModel = "none";
       };
     };
-  };
-
-  services.openssh = {
-    enable = true;
-    settings.PasswordAuthentication = false;
   };
 
   systemd.services.regtest-ssh-key = {

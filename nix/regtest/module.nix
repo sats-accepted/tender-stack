@@ -14,6 +14,7 @@ let
     mkEnableOption
     mkIf
     mkOption
+    optional
     optionalString
     replicate
     types
@@ -30,6 +31,9 @@ let
     ];
   };
   lsp = config.services.lsp.ldk-server.regtest;
+  # Read, never set: VSS is the host's, one for every network (spec 07); regtest-export waits for it when it runs.
+  vss = config.services.lsp.vss-server;
+  vssHost = if vss.bindAddress == "0.0.0.0" then "127.0.0.1" else vss.bindAddress;
   bitcoind = config.services.bitcoind.regtest;
   inherit (config.services.lsp.bitcoind.regtest) rpc;
 
@@ -154,7 +158,7 @@ let
 in
 {
   options.services.lsp.regtest = {
-    enable = mkEnableOption "a regtest network from the modules: bitcoind with its wallet, Esplora, the LSP's LDK Server on staging's LSPS2 terms, a payer LDK Server, RGS and VSS, with fixed public seeds and a fixed public RPC password";
+    enable = mkEnableOption "a regtest network from the modules: bitcoind with its wallet, Esplora, the LSP's LDK Server on spec 05's LSPS2 schedule, a payer LDK Server and RGS, with fixed public seeds and a fixed public RPC password. It leaves `services.lsp.vss-server`, one per host, to the host";
 
     firewall.interfaces = mkOption {
       type = types.listOf types.str;
@@ -182,11 +186,6 @@ in
 
   config = mkIf cfg.enable {
     assertions = [
-      {
-        assertion =
-          !config.services.lsp.bitcoind.mainnet.enable && !config.services.lsp.bitcoind.mutinynet.enable;
-        message = "services.lsp.regtest is on beside mainnet or mutinynet services: its seeds and RPC password are public, so run it on a host of its own.";
-      }
       {
         assertion = open == (cfg.rpcAllowFrom != [ ]);
         message = "services.lsp.regtest.firewall.interfaces and services.lsp.regtest.rpcAllowFrom go together: set both, or neither.";
@@ -250,10 +249,6 @@ in
         enable = true;
         peers = [ "${lspId}@127.0.0.1:${toString lsp.port}" ];
       };
-
-      vss-server = listener // {
-        enable = true;
-      };
     };
 
     networking.firewall.interfaces = lib.genAttrs cfg.firewall.interfaces (_: {
@@ -308,8 +303,8 @@ in
             "ldk-server-regtest.service"
             "regtest-payer.service"
             "rgs-regtest-http.service"
-            "vss-server.service"
-          ];
+          ]
+          ++ optional vss.enable "vss-server.service";
           path = [
             pkgs.curl
             pkgs.jq
@@ -340,7 +335,7 @@ in
               ${bitcoinCli} generatetodescriptor 1 'raw(51)' > /dev/null
             fi
             until curl -sf http://127.0.0.1:${toString config.services.lsp.esplora.regtest.port}/blocks/tip/height > /dev/null; do sleep 0.2; done
-            until curl -sf -o /dev/null http://127.0.0.1:${toString config.services.lsp.vss-server.port}/metrics; do sleep 0.2; done
+            ${optionalString vss.enable "until curl -sf -o /dev/null http://${vssHost}:${toString vss.port}/metrics; do sleep 0.2; done"}
             until curl -s -o /dev/null http://127.0.0.1:${toString config.services.lsp.rgs.regtest.port}/; do sleep 0.2; done
             for node in lsp:/var/lib/ldk-server-regtest:${toString lspGrpc} payer:${payerDir}:${toString ports.payerGrpc}; do
               IFS=: read -r name dir port <<< "$node"

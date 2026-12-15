@@ -34,9 +34,16 @@ Rejected:
   ppm, no minimum fee, payments of 1010102 to 250000000 msat,
   over-provisioning 1000000 ppm, the module's other defaults and its
   splice defaults); `services.lsp.rgs.regtest`, taking gossip from the
-  LSP; `services.lsp.vss-server`; and the payer, `regtest-payer`, an
-  LDK Server node from the LSP's package that serves no LSPS2 and
-  announces no address.
+  LSP; and the payer, `regtest-payer`, an LDK Server node from the
+  LSP's package that serves no LSPS2 and announces no address.
+- The profile neither enables nor configures `services.lsp.vss-server`.
+  VSS is one per host and serves any network
+  (nix/vss-server/module.nix:65-73), so a profile that set it would set
+  the host's only VSS: opening the profile would add its interfaces to
+  that VSS's firewall, a host binding it elsewhere than the profile did
+  would fail evaluation on the conflicting `bindAddress`, and regtest
+  clients would write to the same store as any other. A host that wants
+  VSS beside the profile enables it itself; `regtest-vm` does.
 - The schedule is fixed, and `lsps2.enable` is on: a package without
   LSPS2 service fails evaluation (spec 05) instead of dropping it.
 - The LSP's seed is BIP39's test vector for 32 zero bytes, and its node
@@ -54,26 +61,25 @@ Rejected:
   loopback alone. Set, each listens on every IPv4 address, and those
   interfaces admit its port: bitcoind's RPC and REST 18443 (from
   `rpcAllowFrom` alone, which evaluation requires with it; REST takes
-  no credentials, spec 02), Esplora
-  3002, the LSP's P2P 19735, RGS 18011, VSS 8080, the payer's P2P
-  29735, and the LSP's and payer's admin APIs at 13537 and 23537.
+  no credentials, spec 02), Esplora 3002, the LSP's P2P 19735, RGS
+  18011, the payer's P2P 29735, and the LSP's and payer's admin APIs at
+  13537 and 23537.
 - The admin APIs stay on loopback (spec 05); a forwarder unit per node
   carries 13537 to the LSP's 13536 and 23537 to the payer's 23536.
-- `regtest-export` waits until bitcoind, Esplora, VSS and RGS's HTTP
-  server answer and both nodes report their node info, first mining a
-  block if bitcoind reports initial block download. It writes to
-  `exportDirectory` (default `/run/regtest`) a directory per node,
-  `lsp` and `payer`, each with `tls.crt`, `admin.macaroon`,
+- `regtest-export` waits until bitcoind, Esplora, RGS's HTTP server and,
+  when the host enables it, VSS answer and both nodes report their node
+  info, first mining a block if bitcoind reports initial block download.
+  It writes to `exportDirectory` (default `/run/regtest`) a directory
+  per node, `lsp` and `payer`, each with `tls.crt`, `admin.macaroon`,
   `node-info.json` and `node-id`, and then `ready`, holding the time in
   seconds.
-- Evaluation fails while `services.lsp.bitcoind.mainnet` or
-  `.mutinynet` is on beside the profile.
 
 `packages.regtest-vm` (`regtest-vm`, and `just regtest-up` and
 `regtest-down`):
 - The guest has 2 GiB of memory, 2 cores and a 4 GiB qcow2 disk, reads
   the host's Nix store, and runs the profile open on its one interface
-  to QEMU's user network, whose gateway is `rpcAllowFrom`.
+  to QEMU's user network, whose gateway is `rpcAllowFrom`. It also runs
+  `services.lsp.vss-server`, open on that interface at 8080.
 - `regtest-vm up` keeps its state in `--dir` (default
   `$XDG_STATE_HOME/lsp-regtest`). It starts on a new disk unless
   `--keep`, refuses to start while a guest from the same directory
@@ -99,7 +105,8 @@ Rejected:
 
 ## Boundaries
 
-- The profile owns the services' settings on regtest and the payer.
+- The profile owns the services' settings on regtest and the payer,
+  and no state outside its own regtest instances.
   The host owns how a client reaches the interfaces; `regtest-vm`
   forwards host loopback ports to them.
 - `regtest-vm` needs Nix and nothing run as root. With `/dev/kvm`
@@ -151,14 +158,20 @@ Rejected:
 
 ## Constraints
 
-- Every secret here is public: the seeds are BIP39's test vectors and
-  the RPC password is in this file. The export keeps each certificate's
-  and macaroon's mode from the node (0600 and 0400), so only the
-  export's owner reads them: root, or in `regtest-vm` the host's user
-  that owns the shared directory. A macaroon grants the whole admin API
-  (spec 05). The profile is for regtest only, whose
-  coins are worth nothing, and evaluation fails beside mainnet or
-  mutinynet.
+- The seeds and the RPC password are public: the seeds are BIP39's
+  test vectors, and the password is in this spec. They control only
+  this profile's regtest instances. The seeds are the keys of the
+  regtest LSP and payer, which hold regtest coins alone. The password
+  belongs to the `harness` and `payer` users of `bitcoind-regtest`, an
+  instance apart from any other network's, with its own data
+  directory, cookie and RPC port (spec 02). A mainnet or mutinynet
+  instance on the same host shares none of them. The same values used
+  anywhere else, a seed for a node on another network or the password
+  for another RPC user, are anyone's to read.
+- The export keeps each certificate's and macaroon's mode from the
+  node (0600 and 0400), so only the export's owner reads them: root, or
+  in `regtest-vm` the host's user that owns the shared directory. A
+  macaroon grants the whole admin API (spec 05).
 
 ## Evidence
 
@@ -197,11 +210,19 @@ Rejected:
   ldk-server/src/util/entropy.rs:26-32); both start, and
   `tests/regtest.nix` reads both node ids above from the export. Read
   2026-12-15.
-- `tests/regtest.nix` runs the profile with a second machine as the
-  client: it reads the export, funds through a bitcoind wallet as
-  `harness`, has the payer open an announced channel to the LSP, buys a
-  JIT channel from a client node of its own through the LSP, paid by
-  the payer, and finds the channel in an RGS snapshot after a restart.
+- `tests/regtest-assertions.nix` evaluates the profile, closed and
+  open, beside a host VSS bound to another address on another
+  interface, and beside mainnet and mutinynet bitcoind: none of the
+  profile's assertions fails, the VSS keeps its bind and interfaces,
+  `regtest-export` waits for it (and for no VSS without one), and
+  neither other network gains an RPC user, the fallback fee or the
+  wallet.
+- `tests/regtest.nix` runs the profile, with VSS enabled beside it, and
+  a second machine as the client: it reads the export, funds through a
+  bitcoind wallet as `harness`, has the payer open an announced channel
+  to the LSP, buys a JIT channel from a client node of its own through
+  the LSP, paid by the payer, and finds the channel in an RGS snapshot
+  after a restart.
 - QEMU's user network takes forwards from `QEMU_NET_OPTS` at start, so
   the guest carries none of its own: nixpkgs 3457b69
   nixos/modules/virtualisation/qemu-vm.nix:1352-1371. Read 2026-12-15.

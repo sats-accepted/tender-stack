@@ -21,6 +21,15 @@ let
     );
 
   defaults = configWith { };
+  otherNetworks.services.lsp.bitcoind = {
+    mainnet.enable = true;
+    mutinynet.enable = true;
+  };
+  hostVss.services.lsp.vss-server = {
+    enable = true;
+    bindAddress = "192.0.2.7";
+    firewall.interfaces = [ "wan0" ];
+  };
   open.services.lsp.regtest = {
     firewall.interfaces = [ "eth1" ];
     rpcAllowFrom = [ "192.0.2.2" ];
@@ -34,13 +43,83 @@ let
       expr = failingWith { };
       expected = [ ];
     };
-    testBesideMutinynet = {
-      expr = failingWith { services.lsp.bitcoind.mutinynet.enable = true; };
-      expected = [ "services.lsp.regtest" ];
+    testBesideOtherNetworks = {
+      expr =
+        let
+          config = configWith otherNetworks;
+          unit = name: config.services.bitcoind.${name}.extraCmdlineOptions;
+        in
+        {
+          failing = failingWith otherNetworks;
+          users = map (name: config.services.lsp.bitcoind.${name}.rpc.users) [
+            "mainnet"
+            "mutinynet"
+          ];
+          fallbackFee = map (name: lib.any (lib.hasPrefix "-fallbackfee") (unit name)) [
+            "mainnet"
+            "mutinynet"
+          ];
+          wallet = map (name: config.services.lsp.bitcoind.${name}.wallet) [
+            "mainnet"
+            "mutinynet"
+          ];
+        };
+      expected = {
+        failing = [ ];
+        users = [
+          { }
+          { }
+        ];
+        fallbackFee = [
+          false
+          false
+        ];
+        wallet = [
+          false
+          false
+        ];
+      };
     };
-    testBesideMainnet = {
-      expr = failingWith { services.lsp.bitcoind.mainnet.enable = true; };
-      expected = [ "services.lsp.regtest" ];
+    testLeavesVss = {
+      expr = services.vss-server.enable;
+      expected = false;
+    };
+    testBesideHostVss = {
+      expr =
+        map
+          (
+            regtest:
+            let
+              settings = lib.recursiveUpdate regtest hostVss;
+              config = configWith settings;
+              export = config.systemd.services.regtest-export;
+            in
+            {
+              failing = failingWith settings;
+              inherit (config.services.lsp.vss-server) bindAddress;
+              vssInterfaces = config.services.lsp.vss-server.firewall.interfaces;
+              waits =
+                lib.elem "vss-server.service" export.after && lib.hasInfix "192.0.2.7:8080/metrics" export.script;
+            }
+          )
+          [
+            { }
+            open
+          ];
+      expected = lib.replicate 2 {
+        failing = [ ];
+        bindAddress = "192.0.2.7";
+        vssInterfaces = [ "wan0" ];
+        waits = true;
+      };
+    };
+    testExportWithoutVss = {
+      expr =
+        let
+          export = defaults.systemd.services.regtest-export;
+        in
+        lib.elem "vss-server.service" export.after || lib.hasInfix "/metrics" export.script;
+      expected = false;
     };
     testInterfacesAlone = {
       expr = failingWith { services.lsp.regtest.firewall.interfaces = [ "eth1" ]; };
@@ -58,7 +137,6 @@ let
       expr = lib.sort lib.lessThan (configWith open).networking.firewall.interfaces.eth1.allowedTCPPorts;
       expected = [
         3002
-        8080
         13537
         18011
         18443
@@ -127,9 +205,8 @@ let
         services.esplora.regtest
         services.ldk-server.regtest
         services.rgs.regtest
-        services.vss-server
       ];
-      expected = lib.replicate 4 "127.0.0.1";
+      expected = lib.replicate 3 "127.0.0.1";
     };
   };
 in

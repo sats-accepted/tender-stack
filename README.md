@@ -19,10 +19,11 @@ configuration.
 ## A regtest network for end-to-end tests
 
 `nixosModules.regtest` runs these modules as one regtest network: bitcoind
-with a wallet, Esplora, the LSP with spec 05's LSPS2 schedule, a payer node,
-RGS and VSS ([spec 07](specs/07-regtest.md)). On a Linux host with Nix, a
-user runs it in a local VM, without root, under KVM where they can open
-`/dev/kvm`:
+with a wallet, Esplora, the LSP with spec 05's LSPS2 schedule, a payer node
+and RGS ([spec 07](specs/07-regtest.md)). It leaves VSS, one per host, to
+the host, which sets `services.lsp.vss-server.enable` if it wants one. On a
+Linux host with Nix, a user runs the network in a local VM, which runs VSS
+too, without root, under KVM where they can open `/dev/kvm`:
 
 ```sh
 just regtest-up                    # from another repository: nix run <this flake>#regtest-vm -- up
