@@ -298,6 +298,15 @@
 
           rgs = pkgs.testers.runNixOSTest (import ./tests/rgs.nix { module = self.nixosModules.rgs; });
 
+          regtest = pkgs.testers.runNixOSTest (
+            import ./tests/regtest.nix { module = self.nixosModules.regtest; }
+          );
+
+          regtest-assertions = import ./tests/regtest-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.regtest;
+          };
+
           rgs-assertions = import ./tests/rgs-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.rgs;
@@ -425,6 +434,17 @@
           imports = [
             self.nixosModules.bitcoind
             (import ./nix/rgs/module.nix self.packages)
+          ];
+        };
+
+        regtest = {
+          _file = ./nix/regtest/module.nix;
+          imports = [
+            self.nixosModules.esplora
+            self.nixosModules.ldk-server
+            self.nixosModules.rgs
+            self.nixosModules.vss-server
+            ./nix/regtest/module.nix
           ];
         };
 

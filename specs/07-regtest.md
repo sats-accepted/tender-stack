@@ -1,0 +1,158 @@
+# Spec 07: Regtest network
+
+## Motivation
+
+A client's end-to-end tests need a Lightning network to run against.
+The ones this repository's services serve build their own in Docker:
+bitcoind, an LSP and a payer as LDK Server nodes, and the client's other
+servers, each configured by hand. Those copies drift from what the
+modules run: different LSPS2 terms, splice depths, builds and flags.
+`nixosModules.regtest` runs one regtest network from the modules
+themselves, with the LSP on spec 05's schedule, under
+`services.lsp.regtest`, so a client tests against what it will meet.
+
+It is for tests run one after another. A test suite that starts a
+network per test, many at once, keeps its containers: a guest takes
+seconds to boot, not the fraction of one a container takes.
+
+Rejected:
+- Named LDK Server instances in spec 05's module, so the payer would
+  be a second module instance: every option path, rule and test of
+  spec 05 would change for a node only this profile runs.
+- The payer as the funding source, its on-chain wallet mined to: the
+  clients fund through bitcoind's wallet (`createwallet`,
+  `sendtoaddress`).
+
+## Behaviour
+
+- `services.lsp.regtest.enable` turns on, all on regtest:
+  `services.lsp.bitcoind.regtest` with `wallet` and nixpkgs' `bitcoind`;
+  `services.lsp.esplora.regtest`; `services.lsp.ldk-server.regtest`
+  with alias `regtest-lsp` and spec 05's schedule (opening fee 10000
+  ppm, no minimum fee, payments of 1010102 to 250000000 msat,
+  over-provisioning 1000000 ppm, the module's other defaults and its
+  splice defaults); `services.lsp.rgs.regtest`, taking gossip from the
+  LSP; `services.lsp.vss-server`; and the payer, `regtest-payer`, an
+  LDK Server node from the LSP's package that serves no LSPS2 and
+  announces no address.
+- The schedule is fixed, and `lsps2.enable` is on: a package without
+  LSPS2 service fails evaluation (spec 05) instead of dropping it.
+- The LSP's seed is BIP39's test vector for 32 zero bytes, and its node
+  id 032713c3f0458d32aa5eeacb5b86e52e9ff64fc96bad34842598f2f909cd337071;
+  the payer's is the vector for 32 0xff bytes, node id
+  0223349fbb14f5ae13da1d42d919ef09da385101e2309643cc284757a23aaa5879.
+  Each is written only where no seed exists yet.
+- bitcoind runs with `-fallbackfee=0.0001`, so its wallet sends at
+  10 sat/vB while the chain has no fee estimates.
+- bitcoind's RPC takes user `harness` and user `payer`, both with
+  password `regtest`. `harness` may call the chain, mining and wallet
+  RPCs a test funds and mines with; `payer` the chain calls ldk-node
+  makes.
+- `firewall.interfaces` empty (the default), every service listens on
+  loopback alone. Set, each listens on every IPv4 address, and those
+  interfaces admit its port: bitcoind's RPC and REST 18443 (from
+  `rpcAllowFrom` alone, which evaluation requires with it; REST takes
+  no credentials, spec 02), Esplora
+  3002, the LSP's P2P 19735, RGS 18011, VSS 8080, the payer's P2P
+  29735, and the LSP's and payer's admin APIs at 13537 and 23537.
+- The admin APIs stay on loopback (spec 05); a forwarder unit per node
+  carries 13537 to the LSP's 13536 and 23537 to the payer's 23536.
+- `regtest-export` waits until bitcoind, Esplora, VSS and RGS's HTTP
+  server answer and both nodes report their node info, first mining a
+  block if bitcoind reports initial block download. It writes to
+  `exportDirectory` (default `/run/regtest`) a directory per node,
+  `lsp` and `payer`, each with `tls.crt`, `admin.macaroon`,
+  `node-info.json` and `node-id`, and then `ready`, holding the time in
+  seconds.
+- Evaluation fails while `services.lsp.bitcoind.mainnet` or
+  `.mutinynet` is on beside the profile.
+
+## Boundaries
+
+- The profile owns the services' settings on regtest and the payer.
+  The host owns how a client reaches the interfaces.
+- The client owns its own nodes, which reach the network over
+  bitcoind's RPC as `harness` or `payer` and the LSP's P2P port, and
+  its wallet in bitcoind, created with `createwallet`.
+- The LSP takes gossip from its peers: its `rgsServerUrl` is unset.
+
+## Failure modes
+
+- The node certificates name `localhost` and 127.0.0.1 only (spec 05),
+  so a client calling an admin API by another address fails TLS
+  verification; it calls through a forward to 127.0.0.1.
+- RGS writes a snapshot at its start and then at each 3-hour step, so a
+  channel announced after the start reaches clients only after a
+  restart of `rgs-regtest` or the next step.
+- Esplora serves nothing while bitcoind is in initial block download,
+  which Core enters at each start and leaves only once its tip is under
+  24 h old: a fresh chain, or a kept one left a day. `regtest-export`
+  mines a block for it.
+- A service that never answers holds `regtest-export`, and the boot
+  with it, until the unit's 10-minute start timeout fails it; `ready`
+  is then never written.
+- A host where `ldk-server-regtest` ran before the profile keeps that
+  node's random seed: the LSP's id differs from the one above, and RGS,
+  which dials the fixed id, takes no gossip. Deleting
+  `/var/lib/ldk-server-regtest` (the node's funds and channels with it)
+  restores the fixed seed.
+- A node started before bitcoind answers exits ("Failed to determine
+  the current chain tip on first startup") and is restarted: the LSP
+  30 s later (spec 05), the payer 5 s later.
+
+## Constraints
+
+- Every secret here is public: the seeds are BIP39's test vectors and
+  the RPC password is in this file. The export holds both admin
+  macaroons readable by every local user, and a macaroon grants the
+  whole admin API (spec 05). The profile is for regtest only, whose
+  coins are worth nothing, and evaluation fails beside mainnet or
+  mutinynet.
+
+## Evidence
+
+- ldk-server reads its BIP39 mnemonic from `keys_mnemonic` in its
+  storage directory and writes a random one only when the file is
+  absent: ldk-server ba5c446 ldk-server/src/util/entropy.rs:20-48. Read
+  2026-12-15. On the zero-entropy vector the LSP's node id is
+  032713c3…7071: `tests/regtest.nix` reads it from the export, and RGS
+  connects to it by that id.
+- The admin API's self-signed certificate names `localhost` and
+  127.0.0.1 plus any `[tls] hosts`: ba5c446
+  ldk-server/src/util/tls.rs:119-120. Read 2026-12-15.
+- The admin macaroon is at
+  `<storage>/<network>/macaroons/admin.macaroon` and the certificate at
+  `<storage>/tls.crt`: ba5c446 ldk-server/src/main.rs:110,148,
+  ldk-server/src/macaroons/persistence.rs:26-28,
+  ldk-server/src/util/tls.rs:65. Read 2026-12-15.
+- Core's wallet falls back to no fee rate by default
+  (`DEFAULT_FALLBACK_FEE = 0`, v32.1 src/wallet/wallet.h:106) and then
+  refuses to send without an estimate: "Fee estimation failed.
+  Fallbackfee is disabled." (src/wallet/spend.cpp:1174). Read
+  2026-12-15.
+- RGS's snapshot interval must be a positive multiple of 10800 s
+  (`RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL`, default 10800): rgs
+  5e9bf58 src/config.rs:46-53. Read 2026-12-15.
+- Core sets initial block download at each start and clears it once
+  the tip is within `-maxtipage`, default 24 h: v32.1
+  src/validation.cpp:3291-3299, src/chain.h:431-437,
+  src/kernel/chainstatemanager_opts.h:24. electrs a5e1bd6 waits while
+  bitcoind reports it (src/daemon.rs:1266-1271) and logs "waiting for
+  bitcoind sync to finish". Read 2026-12-15.
+- The two seeds are the 24-word vectors for entropy 00…00 and ff…ff
+  in the vectors BIP 39 links from its "Test vectors" section
+  (trezor/python-mnemonic vectors.json). ldk-server parses the file as
+  a BIP39 mnemonic and fails on one it cannot (ba5c446
+  ldk-server/src/util/entropy.rs:26-32); both start, and
+  `tests/regtest.nix` reads both node ids above from the export. Read
+  2026-12-15.
+- `tests/regtest.nix` runs the profile with a second machine as the
+  client: it reads the export, funds through a bitcoind wallet as
+  `harness`, has the payer open an announced channel to the LSP, buys a
+  JIT channel from a client node of its own through the LSP, paid by
+  the payer, and finds the channel in an RGS snapshot after a restart.
+
+## Open questions
+
+- Whether the LSP should take its graph from RGS; nothing here needs
+  it, and RGS's snapshot lags its gossip.
