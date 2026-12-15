@@ -136,10 +136,11 @@ rule for its port. It does not own:
 - Light mode costs one bitcoind call per transaction a client fetches.
 - The first pass needs the most memory. On mutinynet in light mode,
   with electrs' default RocksDB settings, it reached 3.37 GiB, where
-  the kernel killed it during the full compaction; caught up, electrs held
-  2.3 GiB (Evidence). A reindex, after a lost index or a `lightMode`
-  switch, starts a new database and so runs the same first pass
-  (inferred from the sentinel, Evidence).
+  the kernel killed it during the full compaction; caught up, electrs
+  held 2.3 GiB, and 1.7 GiB after a restart (Evidence). A reindex,
+  after a lost index or a `lightMode` switch, starts a new database and
+  so runs the same first pass (inferred from the sentinel, Evidence).
+  A restart over a finished index does not (Evidence).
 
 ## Evidence
 
@@ -249,6 +250,10 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
     06:44:04. RSS peaked at 2.61 GiB with 704 MiB of the guest
     available, then held at 2.30 GiB with about 1000 MiB available.
   - The index took 8.4 GiB once compacted (`du`).
+  - Third start, 07:23:45, at the guest's boot after its memory went to
+    8 GiB: every database's sentinel present, no header download and no
+    compaction; 3675345 blocks already indexed, the HTTP port open at
+    07:24:14. Over the next 10 minutes RSS held at 1.70 GiB.
   - From the guest's link address, caught up: tip height and hash,
     `/blocks`, block by height, header and status, a transaction, its
     hex, raw bytes, status, merkle-block proof and outspend, a script's
