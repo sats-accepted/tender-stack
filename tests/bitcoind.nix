@@ -1,4 +1,4 @@
-# Spec 02: bitcoind, a mainnet, a mutinynet and a regtest instance (nixpkgs' bitcoind, with its wallet) on one host, started offline at their genesis blocks,
+# Spec 02: bitcoind, a mainnet, a mutinynet and a regtest instance (nixpkgs' bitcoind, with its wallet, loaded once `wallet` is on) on one host, started offline at their genesis blocks,
 # mainnet's block files on a disk of their own, its REST on and an RPC user, and mutinynet's user from a password file.
 { module }:
 let
@@ -73,6 +73,7 @@ in
       # The host's part: the directory exists and belongs to the unit's user.
       systemd.tmpfiles.rules = [ "d ${blocksDir} 0750 bitcoind-mainnet bitcoind-mainnet - -" ];
       environment.systemPackages = [ pkgs.curl ];
+      specialisation.wallet.configuration.services.lsp.bitcoind.regtest.wallet = true;
     };
 
   testScript =
@@ -195,6 +196,17 @@ in
       # Mining needs no wallet: a coinbase to an anyone-can-spend script.
       machine.succeed(f"{instances['regtest']['cli']} generatetodescriptor 1 'raw(51)'")
       assert machine.succeed(f"{instances['regtest']['cli']} getblockcount").strip() == "1"
+
+      # With the wallet option, the same build loads a wallet and serves its calls.
+      machine.succeed("/run/current-system/specialisation/wallet/bin/switch-to-configuration test")
+      machine.wait_for_unit("bitcoind-regtest.service")
+      assert "-disablewallet" not in machine.succeed("systemctl show -P ExecStart bitcoind-regtest")
+      regtest = instances["regtest"]["cli"]
+      machine.succeed(f"{regtest} -rpcwait createwallet probe")
+      address = machine.succeed(f"{regtest} -rpcwallet=probe getnewaddress").strip()
+      machine.succeed(f"{regtest} generatetoaddress 101 {address}")
+      assert float(machine.succeed(f"{regtest} -rpcwallet=probe getbalance")) == 50, "no mature coinbase"
+      machine.succeed("test -d /var/lib/bitcoind-regtest/regtest/wallets/probe")
 
       # The cookie keeps every call, stop included.
       machine.succeed(f"{instances['mainnet']['cli']} stop")

@@ -167,7 +167,7 @@ in
       defaultText = literalMD "this flake's `packages.${network.package}`";
       description = concatStringsSep " " (
         [
-          "Bitcoin Core for ${name}. The default is ${network.carries}. Unless a package declares `passthru.lsp.noWallet`, the unit passes `-disablewallet`, so Core loads no wallet and serves no wallet RPC."
+          "Bitcoin Core for ${name}. The default is ${network.carries}. Unless a package declares `passthru.lsp.noWallet` or `wallet` is on, the unit passes `-disablewallet`, so Core loads no wallet and serves no wallet RPC."
         ]
         ++ mapAttrsToList (
           capability: why:
@@ -192,6 +192,12 @@ in
       type = types.bool;
       default = false;
       description = "Index every transaction, for clients that fetch confirmed transactions by txid, as an Electrum server does.";
+    };
+
+    wallet = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Serve Core's wallet RPC: the unit leaves out `-disablewallet`. The package must be built with the wallet, which the defaults are not. Every client of the cookie then reaches the wallet's calls, and the data directory holds the wallets' keys, which exist nowhere else.";
     };
 
     rest.enable = mkEnableOption "Core's REST interface on the RPC port; it takes no credentials, so whoever reaches the port reads it";
@@ -293,7 +299,9 @@ in
         ++ optional cfg.${name}.rest.enable "-rest"
         ++ whitelists cfg.${name}.rpc.users
         ++ binds cfg.${name}.rpc
-        ++ optional (cfg.${name}.package.lsp.noWallet or false != true) "-disablewallet";
+        ++ optional (
+          !cfg.${name}.wallet && cfg.${name}.package.lsp.noWallet or false != true
+        ) "-disablewallet";
     }) enabled;
 
     assertions = concatMap (
@@ -316,6 +324,10 @@ in
         }
       ]) (attrNames rpc.users)
       ++ [
+        {
+          assertion = !(cfg.${name}.wallet && package.lsp.noWallet or false == true);
+          message = "services.lsp.bitcoind.${name}.wallet is on, but package declares passthru.lsp.noWallet, a build without the wallet: set package to a build with it that ${name} accepts, such as packages.${networks.${name}.package} rebuilt with the wallet, or turn wallet off.";
+        }
         {
           # Core ignores -rpcbind without -rpcallowip, and admits sources it cannot be reached from otherwise.
           assertion = (rpc.bind == [ ]) == (rpc.allowFrom == [ ]);

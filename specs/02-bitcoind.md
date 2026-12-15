@@ -90,14 +90,20 @@ Rejected:
   `<blocksDir>/<chain subdirectory>/blocks`, which is `<blocksDir>/blocks`
   on mainnet; the chain state, block index and indexes stay in the data
   directory. The unit requires the mount that holds it.
-- No wallet: a package that declares `passthru.lsp.noWallet` is taken
-  to be built without one, and the unit passes `-disablewallet` for
-  every other package: Core then loads no wallet, `-wallet` included,
-  and answers every wallet RPC "Method not found". Both default
-  packages declare it, true only while some entry of their `cmakeFlags`
-  names `ENABLE_WALLET` and each such entry is exactly
-  `-DENABLE_WALLET:BOOL=FALSE`, so a rebuild with the wallet through
-  `override` or `overrideAttrs` gets the flag.
+- No wallet by default: a package that declares `passthru.lsp.noWallet`
+  is taken to be built without one, and while `wallet` is off (the
+  default) the unit passes `-disablewallet` for every other package:
+  Core then loads no wallet, `-wallet` included, and answers every
+  wallet RPC "Method not found". Both default packages declare it, true
+  only while some entry of their `cmakeFlags` names `ENABLE_WALLET` and
+  each such entry is exactly `-DENABLE_WALLET:BOOL=FALSE`, so a rebuild
+  with the wallet through `override` or `overrideAttrs` gets the flag.
+- `wallet` on leaves out `-disablewallet`, so a package built with the
+  wallet serves its RPC to the cookie's clients and to any RPC user
+  whose `calls` name them. While the network is enabled, evaluation
+  fails if the package declares `passthru.lsp.noWallet`, since that
+  build has no wallet; the message names the network's default package
+  rebuilt with the wallet as the fix.
 - The unit is `Type=notify`: active once bitcoind has loaded its chain
   state, not when the process starts. It has no start timeout and ten
   minutes to stop.
@@ -164,7 +170,14 @@ and that mutinynet's seed peer answers on first start.
   ordered after it, is not read until bitcoind restarts: the deployment
   orders the file's creation before `bitcoind-<network>`.
 - The data directory is lost: the node syncs the chain again from its
-  peers. No state is unique to it, since it holds no wallet.
+  peers. With `wallet` off, no state is unique to it. With `wallet` on,
+  it holds the wallet's keys, found nowhere else: whatever they control
+  is lost with it unless the deployment backs the wallet up, which the
+  module does not do.
+- With `wallet` on, bitcoind restarts with only the wallets its
+  settings name loaded: one a client made with `createwallet` stays
+  unloaded after a restart unless it was created with
+  `load_on_startup`, and the client loads it with `loadwallet`.
 
 ## Constraints
 
@@ -251,9 +264,17 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   from `listwallets`, with both log lines, and starts `packages.bitcoind`
   with the flag. `tests/bitcoind-assertions.nix` pins that the default
   packages' units carry no `-disablewallet`, and that a package without
-  the declaration, or a default rebuilt with the wallet, gets it.
+  the declaration, or a default rebuilt with the wallet, gets it unless
+  `wallet` is on; that `wallet` on fails with a default package and
+  passes with nixpkgs' `bitcoind` or a default rebuilt with the wallet.
+- Core loads at startup the wallets in its `wallet` setting, which
+  `createwallet` and `loadwallet` add to only when called with
+  `load_on_startup` true: v32.1 src/wallet/load.cpp:81,123,
+  src/wallet/rpc/wallet.cpp:367. Read 2026-12-15.
   `tests/bitcoind.nix` runs regtest on nixpkgs' `bitcoind` and has
-  its `createwallet` answered "Method not found".
+  its `createwallet` answered "Method not found"; switched to `wallet`
+  on, the same build creates a wallet, mines to its address and reports
+  the matured coinbase as its balance.
 - Mainnet's genesis block is
   000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f
   (v32.1 src/kernel/chainparams.cpp:160), its RPC port 8332 and its

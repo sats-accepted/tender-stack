@@ -156,6 +156,60 @@ let
       expr = failing { allowFrom = [ "192.0.2.2" ]; };
       expected = [ "services.lsp.bitcoind.mainnet.rpc.bind" ];
     };
+    testWalletDefaultPackage = {
+      expr = failingWith (network "regtest" { wallet = true; });
+      expected = [ "services.lsp.bitcoind.regtest.wallet" ];
+    };
+    testWalletNixpkgs = {
+      expr = failingWith (
+        network "regtest" {
+          wallet = true;
+          package = pkgs.bitcoind;
+        }
+      );
+      expected = [ ];
+    };
+    testWalletRebuiltDefaults = {
+      expr = [
+        (failingWith (
+          network "mainnet" {
+            wallet = true;
+            package = (defaultPackage "mainnet").override { withWallet = true; };
+          }
+        ))
+        (failingWith (
+          network "mutinynet" {
+            wallet = true;
+            package = (defaultPackage "mutinynet").overrideAttrs (old: {
+              cmakeFlags = lib.remove (lib.cmakeBool "ENABLE_WALLET" false) old.cmakeFlags;
+            });
+          }
+        ))
+      ];
+      expected = [
+        [ ]
+        [ ]
+      ];
+    };
+    testWalletKeepsWallet = {
+      expr =
+        map
+          (
+            package:
+            disablesWallet "mainnet" {
+              inherit package;
+              wallet = true;
+            }
+          )
+          [
+            stock
+            pkgs.bitcoind
+          ];
+      expected = [
+        false
+        false
+      ];
+    };
     testMutinynetDefault = {
       expr = failingWith (network "mutinynet" { });
       expected = [ ];
