@@ -108,7 +108,14 @@ Rejected:
 - The client owns its own nodes, which reach the network over
   bitcoind's RPC as `harness` or `payer` and the LSP's P2P port, and
   its wallet in bitcoind, created with `createwallet`.
-- The LSP takes gossip from its peers: its `rgsServerUrl` is unset.
+- The LSP takes its graph from its peers: `rgsServerUrl` is unset, as
+  spec 05's default (maintainer, 2026-12-15). RGS here takes gossip
+  from the LSP alone, and an LDK Server node given an RGS source relays
+  none of its peers' gossip and answers no gossip query, passing on
+  only its own channels' announcements (Evidence). Inferred, untested:
+  fed back from RGS, the LSP would learn only its own channels, and RGS
+  would never hear of channels the LSP is not party to, such as those
+  between a client's own nodes.
 
 ## Failure modes
 
@@ -219,7 +226,17 @@ Rejected:
   nixos/lib/qemu-common.nix:39 asks for `accel=kvm:tcg`. Read
   2026-12-15.
 
+- With an RGS source, ldk-node gives the peer handler an
+  `IgnoringMessageHandler` for routing messages instead of its P2P
+  gossip sync: ldk-node 681da29 src/builder.rs:2389-2410,2450-2470.
+  That handler answers every announcement `Ok(false)`, every channel
+  update `Ok(None)`, and range queries with nothing (rust-lightning
+  d94367cb lightning/src/ln/peer_handler.rs:172-213). The peer handler
+  forwards a peer's announcement only on `true` and its update only on
+  `Some` (:2737-2768), and broadcasts the node's own channel
+  announcements whatever the handler answers (:3371-3383). Read
+  2026-12-15.
+
 ## Open questions
 
-- Whether the LSP should take its graph from RGS; nothing here needs
-  it, and RGS's snapshot lags its gossip.
+- None.
