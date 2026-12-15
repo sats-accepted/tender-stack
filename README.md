@@ -16,6 +16,41 @@ configuration.
 | Esplora | [Blockstream/electrs](https://github.com/Blockstream/electrs), new-index | `nixosModules.esplora` | [06](specs/06-esplora.md) | Esplora clients on the LAN (ldk-node) |
 | Regtest network | the modules above, on regtest | `nixosModules.regtest` | [07](specs/07-regtest.md) | a client's end-to-end tests |
 
+## A regtest network for end-to-end tests
+
+`nixosModules.regtest` runs these modules as one regtest network: bitcoind
+with a wallet, Esplora, the LSP with spec 05's LSPS2 schedule, a payer node,
+RGS and VSS ([spec 07](specs/07-regtest.md)). On a Linux host with Nix, a
+user runs it in a local VM, without root, under KVM where they can open
+`/dev/kvm`:
+
+```sh
+just regtest-up                    # from another repository: nix run <this flake>#regtest-vm -- up
+. ~/.local/state/lsp-regtest/env   # or $XDG_STATE_HOME/lsp-regtest/env: endpoints, node ids, credentials
+just regtest-down
+```
+
+`up` starts on a new disk and returns once every service answers. Every
+port is forwarded on 127.0.0.1 alone; `--offset N` moves them all by N, past
+a port that is taken, and `nix run .#regtest-vm -- ports` lists them. A
+second copy takes both `--offset N` and its own `--dir DIR`, and so do its
+`down` and `ssh`. `--keep` reuses the last disk.
+
+A client's tests drive it from the host:
+- Mine and fund through bitcoind's RPC as `$REGTEST_BITCOIND_RPC_USER`:
+  `createwallet`, `getnewaddress`, `generatetoaddress` 101 blocks to that
+  address so its first coinbase matures, then `sendtoaddress` to a node's
+  address and mine a block to confirm it. After an `up --keep`,
+  `loadwallet` the wallet again.
+- Call the LSP and the payer at `$REGTEST_LSP_GRPC` and `$REGTEST_PAYER_GRPC`
+  with the certificate and macaroon the env file names, as
+  `ldk-server-cli -b "$REGTEST_LSP_GRPC" -t "$REGTEST_LSP_TLS_CERT" -m "$(cat "$REGTEST_LSP_MACAROON")"`.
+- Point the client's own nodes at `$REGTEST_LSP_P2P`, `$REGTEST_ESPLORA_URL`,
+  `$REGTEST_RGS_URL` and `$REGTEST_VSS_URL`.
+- Run a command in the guest with `nix run .#regtest-vm -- ssh -- <command>`,
+  for instance `systemctl restart rgs-regtest` for a snapshot with the
+  channels announced since its start.
+
 How to work on this repository is in [AGENTS.md](AGENTS.md).
 
 ## License
