@@ -10,6 +10,8 @@ modules run: different LSPS2 terms, splice depths, builds and flags.
 `nixosModules.regtest` runs one regtest network from the modules
 themselves, with the LSP on spec 05's schedule, under
 `services.lsp.regtest`, so a client tests against what it will meet.
+`packages.regtest-vm` runs it in a QEMU guest that a user starts on a
+Linux host with Nix and KVM, without root.
 
 It is for tests run one after another. A test suite that starts a
 network per test, many at once, keeps its containers: a guest takes
@@ -67,10 +69,42 @@ Rejected:
 - Evaluation fails while `services.lsp.bitcoind.mainnet` or
   `.mutinynet` is on beside the profile.
 
+`packages.regtest-vm` (`regtest-vm`, and `just regtest-up` and
+`regtest-down`):
+- The guest has 2 GiB of memory, 2 cores and a 4 GiB qcow2 disk, reads
+  the host's Nix store, and runs the profile open on its one interface
+  to QEMU's user network, whose gateway is `rpcAllowFrom`.
+- `regtest-vm up` keeps its state in `--dir` (default
+  `$XDG_STATE_HOME/lsp-regtest`). It starts on a new disk unless
+  `--keep`, refuses to start while a guest from the same directory
+  runs, and forwards each guest port to 127.0.0.1 alone, at the host
+  port listed by `regtest-vm ports` plus `--offset`. It fails before
+  starting the guest if a host port lies outside 1024-32767 or
+  something already listens on it.
+- Each `up` makes a new SSH key pair in the directory and hands the
+  public half to the guest through a shared directory; `regtest-vm
+  ssh` runs a command as root with it. The export is shared the same
+  way, to `<dir>/export`.
+- `up` returns once `ready` appears. It fails, naming the console
+  log, when the guest exits first, or after `--timeout` (default
+  300 s), having stopped the guest. It then writes `<dir>/env`, which
+  a client sources: exported variables holding every endpoint as the
+  host reaches it, the RPC user and password, both node ids, and the
+  paths of both certificates and macaroons.
+- `up` empties only a directory it made itself, marked by
+  `.regtest-vm`, and refuses one holding other files.
+- `regtest-vm down` powers the guest off and kills it if it is still
+  running 30 s later. A recorded pid counts as the guest only while it
+  is a process whose command line names the directory's disk.
+
 ## Boundaries
 
 - The profile owns the services' settings on regtest and the payer.
-  The host owns how a client reaches the interfaces.
+  The host owns how a client reaches the interfaces; `regtest-vm`
+  forwards host loopback ports to them.
+- `regtest-vm` needs Nix and nothing run as root. With `/dev/kvm`
+  readable and writable by the user it runs under KVM; without, QEMU
+  emulates the guest, far slower (not measured).
 - The client owns its own nodes, which reach the network over
   bitcoind's RPC as `harness` or `payer` and the LSP's P2P port, and
   its wallet in bitcoind, created with `createwallet`.
@@ -78,6 +112,14 @@ Rejected:
 
 ## Failure modes
 
+- `regtest-vm` started with a library path from its caller's
+  environment would load those libraries into QEMU; it clears
+  `LD_LIBRARY_PATH` first.
+- A host port above 32767 lies in the range Linux gives outgoing
+  connections by default, where one may hold it for a moment, so `up`
+  refuses it rather than fail now and then.
+- A kept disk restarts bitcoind with the client's wallet unloaded
+  (spec 02): the client calls `loadwallet`.
 - The node certificates name `localhost` and 127.0.0.1 only (spec 05),
   so a client calling an admin API by another address fails TLS
   verification; it calls through a forward to 127.0.0.1.
@@ -103,9 +145,11 @@ Rejected:
 ## Constraints
 
 - Every secret here is public: the seeds are BIP39's test vectors and
-  the RPC password is in this file. The export holds both admin
-  macaroons readable by every local user, and a macaroon grants the
-  whole admin API (spec 05). The profile is for regtest only, whose
+  the RPC password is in this file. The export keeps each certificate's
+  and macaroon's mode from the node (0600 and 0400), so only the
+  export's owner reads them: root, or in `regtest-vm` the host's user
+  that owns the shared directory. A macaroon grants the whole admin API
+  (spec 05). The profile is for regtest only, whose
   coins are worth nothing, and evaluation fails beside mainnet or
   mutinynet.
 
@@ -151,6 +195,29 @@ Rejected:
   `harness`, has the payer open an announced channel to the LSP, buys a
   JIT channel from a client node of its own through the LSP, paid by
   the payer, and finds the channel in an RGS snapshot after a restart.
+- QEMU's user network takes forwards from `QEMU_NET_OPTS` at start, so
+  the guest carries none of its own: nixpkgs 3457b69
+  nixos/modules/virtualisation/qemu-vm.nix:1352-1371. Read 2026-12-15.
+- `ip_local_port_range`, the ports Linux gives outgoing TCP and UDP,
+  defaults to 32768-60999 (torvalds/linux
+  Documentation/networking/ip-sysctl.rst, read 2026-12-15 on master),
+  and read so on the measured host. There a forward to 33002 failed to
+  bind once while nothing listened on it; that an outgoing connection
+  held it is inferred.
+- Measured 2026-12-15 on a 32-core x86_64 host, every package already
+  built: `up` to `ready` 16-17 s on a new disk and 11-12 s with
+  `--keep`, 18 s for a second copy beside the first; QEMU's resident
+  memory 706-748 MiB per guest; the disk 84 MiB new and 120 MiB after a
+  wallet and a funded LSP. After `down` and `up --keep`, the chain and
+  the LSP's balance were kept and the client's wallet loaded again with
+  `loadwallet`.
+- The admin macaroon is written mode 0400 (ba5c446
+  ldk-server/src/macaroons/persistence.rs:115); the certificate with
+  `fs::write` (ldk-server/src/util/tls.rs:141), so under the unit's
+  `UMask=0077` (nix/hardening.nix) it is 0600. Read 2026-12-15.
+- QEMU falls back to emulation where KVM is missing: nixpkgs 3457b69
+  nixos/lib/qemu-common.nix:39 asks for `accel=kvm:tcg`. Read
+  2026-12-15.
 
 ## Open questions
 

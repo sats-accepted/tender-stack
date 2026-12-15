@@ -318,6 +318,8 @@ in
             Type = "oneshot";
             RemainAfterExit = true;
             TimeoutStartSec = "10min";
+            # A shared directory's files belong to the host's user, so cp sets each mode (the node's, less this umask) and nothing chmods.
+            UMask = "0022";
             # Root, to read both nodes' 0700 state and to write a directory a host may share in.
             CapabilityBoundingSet = [ "CAP_DAC_OVERRIDE" ];
             ExecStartPre = "+${getExe' pkgs.coreutils "mkdir"} -p ${escapeShellArg cfg.exportDirectory}";
@@ -345,7 +347,7 @@ in
               until [ -s "$dir/tls.crt" ] && [ -s "$dir/regtest/macaroons/admin.macaroon" ]; do sleep 0.2; done
               mkdir -p "$out/$name"
               until ${cli} -b "127.0.0.1:$port" -t "$dir/tls.crt" -m "$(< "$dir/regtest/macaroons/admin.macaroon")" get-node-info > "$out/$name/node-info.json"; do sleep 0.2; done
-              install -m 0644 "$dir/tls.crt" "$dir/regtest/macaroons/admin.macaroon" "$out/$name/"
+              cp --remove-destination "$dir/tls.crt" "$dir/regtest/macaroons/admin.macaroon" "$out/$name/"
               jq -r .node_id "$out/$name/node-info.json" > "$out/$name/node-id"
             done
             date +%s > "$out/ready"

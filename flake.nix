@@ -302,6 +302,25 @@
             import ./tests/regtest.nix { module = self.nixosModules.regtest; }
           );
 
+          # Without booting a guest: the forwards for an offset, and the offsets refused.
+          regtest-vm-ports =
+            pkgs.runCommand "regtest-vm-ports" { nativeBuildInputs = [ self.packages.${system}.regtest-vm ]; }
+              ''
+                regtest-vm ports --offset 1000 > ports
+                grep -qx 'bitcoind_rpc 18443 19443' ports
+                grep -qx 'ssh 22 19022' ports
+                [ "$(wc -l < ports)" -eq 9 ]
+                if regtest-vm ports --offset 15000 2> err; then exit 1; fi
+                grep -qx 'regtest-vm: --offset 15000 puts bitcoind_rpc on port 33443, outside 1024-32767' err
+                if regtest-vm up --offset x 2> err; then exit 1; fi
+                grep -qx 'regtest-vm: --offset takes an integer, not x' err
+                if regtest-vm up --offset 010 2> err; then exit 1; fi
+                grep -qx 'regtest-vm: --offset takes an integer, not 010' err
+                if regtest-vm up --timeout x 2> err; then exit 1; fi
+                grep -qx 'regtest-vm: --timeout takes a positive number of seconds, not x' err
+                touch $out
+              '';
+
           regtest-assertions = import ./tests/regtest-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.regtest;
@@ -488,6 +507,27 @@
             lsps2Splice = false;
           };
           rapid-gossip-sync-server = pkgs.callPackage ./nix/rgs/package.nix { src = rgs; };
+          regtest-vm = pkgs.writeShellApplication {
+            name = "regtest-vm";
+            runtimeInputs = [
+              pkgs.coreutils
+              pkgs.iproute2
+              pkgs.openssh
+              pkgs.util-linux
+            ];
+            text = ''
+              vm=${
+                (nixpkgs.lib.nixosSystem {
+                  inherit system;
+                  modules = [
+                    self.nixosModules.regtest
+                    ./nix/regtest/vm.nix
+                  ];
+                }).config.system.build.vm
+              }/bin/run-regtest-vm
+            ''
+            + builtins.readFile ./nix/regtest/launcher.sh;
+          };
           vss-server = pkgs.callPackage ./nix/vss-server/package.nix { src = vss-server; };
         }
       );
