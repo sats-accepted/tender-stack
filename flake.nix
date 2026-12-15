@@ -135,6 +135,15 @@
                 touch $out
               '';
 
+          esplora-assertions = import ./tests/esplora-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.esplora;
+          };
+
+          esplora-regtest = pkgs.testers.runNixOSTest (
+            import ./tests/esplora-regtest.nix { module = self.nixosModules.esplora; }
+          );
+
           # Builds Fulcrum and checks the protocol range the override exists for.
           fulcrum =
             pkgs.runCommand "fulcrum-protocol" { nativeBuildInputs = [ self.packages.${system}.fulcrum ]; }
@@ -385,6 +394,14 @@
           # Imported by nixosModules.fulcrum too, so a host importing both loads it once.
           key = toString ./nix/bitcoind/module.nix;
           imports = [ (import ./nix/bitcoind/module.nix self.packages) ];
+        };
+
+        esplora = {
+          _file = ./nix/esplora/module.nix;
+          imports = [
+            self.nixosModules.bitcoind
+            (import ./nix/esplora/module.nix self.packages)
+          ];
         };
 
         fulcrum = {

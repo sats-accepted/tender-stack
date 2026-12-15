@@ -1,0 +1,182 @@
+# Spec 06: Esplora on regtest answers, from across its firewall, every path an ldk-node client calls.
+{ module }:
+{
+  name = "esplora-regtest";
+
+  nodes = {
+    server = {
+      imports = [ module ];
+      virtualisation.vlans = [ 1 ];
+      services.lsp.esplora.regtest = {
+        enable = true;
+        bindAddress = "0.0.0.0";
+        firewall.interfaces = [ "eth1" ];
+      };
+    };
+
+    lan =
+      { pkgs, ... }:
+      {
+        virtualisation.vlans = [ 1 ];
+        environment.systemPackages = [ pkgs.curl ];
+      };
+  };
+
+  testScript =
+    { nodes, ... }:
+    let
+      inherit (nodes.server.services.lsp.bitcoind.regtest) rpc;
+      bitcoind = nodes.server.services.bitcoind.regtest;
+      inherit (nodes.server.services.lsp.esplora.regtest) port;
+      url = "http://${nodes.server.networking.primaryIPAddress}:${toString port}";
+      cli = "runuser -u ${bitcoind.user} -- ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcwait -datadir=${bitcoind.dataDir} -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile}";
+    in
+    ''
+      import hashlib
+      import json
+
+      # ldk-node's zero-fee-commitment probe: a package spending outputs no chain has
+      # (lightningdevkit/ldk-node 09dc294 src/chain/mod.rs:42-54, MIT or Apache-2.0).
+      PROBE = [
+          "0300000000010160d0cdb72f2ddf719f40ca32f44614c67577fc75996140544003915683c34a310000000000fdffffff0201000000000000000451024e73876100000000000022512042731375894dad3b25092cd0f713dc5bee4a71e30a95e1db3d880906d7eba1fa01409327942924218e4eb1635a7cce6706fcb37b8bbb61a2f0b863573566814e09419a3501e02252043bb237d479304632282fe9159db9e9a6ae6ec5bedea9f0f115a97b0e00",
+          "0300000000010296f6d302603c6f515582462aa25403eb7651b8184e992b3c20cbc6fa935f019a0000000000ffffffff96f6d302603c6f515582462aa25403eb7651b8184e992b3c20cbc6fa935f019a0100000000fdffffff015660000000000000225120ac18cd599a1be003595854e2eeec18dbe1c92d04b0ba05812d04445e3fcf16bc0001401462a35808d77a164f0a23a84c4721d1545befd09ad19945bb8aa0ea5576953a9699038725f944b1bc429942ef47e6504a554babf022cb15db53be2d8c1dbfe5a97b0e00",
+      ]
+
+      def cli(*args):
+          return server.succeed("${cli} " + " ".join(f"'{a}'" for a in args)).strip()
+
+      def get(path):
+          return lan.succeed(f"curl -sSf ${url}{path}")
+
+      def get_json(path):
+          return json.loads(get(path))
+
+      # For retry(), which a raised failure would end.
+      def answers(path):
+          status, out = lan.execute(f"curl -sSf ${url}{path}")
+          return out if status == 0 else None
+
+      def post(path, body, status=200):
+          lan.succeed(f"printf %s '{body}' > /tmp/body")
+          out = lan.succeed(f"curl -sS -o /tmp/reply -w '%{{http_code}}' --data-binary @/tmp/body ${url}{path}")
+          reply = lan.succeed("cat /tmp/reply")
+          assert int(out) == status, (path, out, reply)
+          return reply
+
+      start_all()
+      lan.wait_for_unit("network.target")
+      server.wait_for_unit("bitcoind-regtest.service")
+
+      # An anyone-can-spend P2WSH(OP_TRUE): bitcoind here has no wallet, so the test spends by hand.
+      script = json.loads(cli("decodescript", "51"))["segwit"]
+      address, spk = script["address"], script["hex"]
+      scripthash = hashlib.sha256(bytes.fromhex(spk)).hexdigest()
+
+      def spend(outpoints, outputs, version=2):
+          unsigned = cli("createrawtransaction", json.dumps(outpoints), json.dumps(outputs))
+          if version != 2:
+              unsigned = version.to_bytes(4, "little").hex() + unsigned[8:]
+          # Segwit marker and flag after the version; each input's witness is the script itself.
+          return unsigned[:8] + "0001" + unsigned[8:-8] + "010151" * len(outpoints) + unsigned[-8:]
+
+      def txid(raw):
+          return json.loads(cli("decoderawtransaction", raw))["txid"]
+
+      # 110 coinbases to one script: more history than four pages, and a mature first coinbase.
+      blocks = json.loads(cli("generatetoaddress", "110", address))
+      server.wait_for_open_port(${toString port})
+
+      def at_tip(_):
+          return answers("/blocks/tip/height") == "110"
+
+      retry(at_tip)
+
+      with subtest("blocks"):
+          assert get("/blocks/tip/hash") == blocks[-1]
+          assert get("/block-height/1") == blocks[0]
+          recent = get_json("/blocks")
+          assert [b["id"] for b in recent] == blocks[::-1][:10], recent
+          header = get(f"/block/{blocks[-1]}/header")
+          assert header == cli("getblockheader", blocks[-1], "false"), header
+          status = get_json(f"/block/{blocks[-1]}/status")
+          assert status["in_best_chain"] and status["height"] == 110, status
+
+      with subtest("script history, paged as bdk_esplora pages it"):
+          seen, last = [], None
+          while True:
+              page = get_json(f"/scripthash/{scripthash}/txs" + (f"/chain/{last}" if last else ""))
+              seen += [t["txid"] for t in page]
+              if len(page) < 25:
+                  break
+              last = page[-1]["txid"]
+          assert len(seen) == 110 and len(set(seen)) == 110, len(seen)
+
+      coinbase = json.loads(cli("getblock", blocks[0]))["tx"][0]
+
+      with subtest("transactions"):
+          tx = get_json(f"/tx/{coinbase}")
+          assert tx["vout"][0]["scriptpubkey"] == spk, tx
+          raw = cli("getrawtransaction", coinbase, "false", blocks[0])
+          assert get(f"/tx/{coinbase}/hex") == raw
+          assert lan.succeed(f"set -o pipefail; curl -sSf ${url}/tx/{coinbase}/raw | od -An -v -tx1 | tr -d ' \\n'") == raw
+          assert get_json(f"/tx/{coinbase}/status")["block_hash"] == blocks[0]
+          get(f"/tx/{coinbase}/merkleblock-proof")
+          assert get_json(f"/tx/{coinbase}/outspend/0") == {"spent": False}
+          assert isinstance(get_json("/fee-estimates"), dict)
+
+      with subtest("broadcast"):
+          raw = spend([{"txid": coinbase, "vout": 0}], {address: 49.9999})
+          assert post("/tx", raw) == txid(raw)
+
+          def spent(_):
+              out = answers(f"/tx/{coinbase}/outspend/0")
+              return out is not None and json.loads(out) == {"spent": True, "txid": txid(raw), "vin": 0, "status": {"confirmed": False}}
+
+          retry(spent)
+
+      with subtest("packages"):
+          # A zero-fee v3 parent that only its child's fee carries in.
+          second = json.loads(cli("getblock", blocks[1]))["tx"][0]
+          parent = spend([{"txid": second, "vout": 0}], {address: 50}, version=3)
+          child = spend([{"txid": txid(parent), "vout": 0}], {address: 49.9999}, version=3)
+          result = json.loads(post("/txs/package", json.dumps([parent, child])))
+          assert result["package_msg"] == "success", result
+
+          def pending(_):
+              return answers(f"/tx/{txid(child)}/status") is not None
+
+          retry(pending)
+          assert get_json(f"/tx/{txid(child)}/status")["confirmed"] is False
+
+          # The probe's inputs exist nowhere: bitcoind answers a result, so the client reads support.
+          result = json.loads(post("/txs/package", json.dumps(PROBE)))
+          assert result["package_msg"] == "transaction failed", result
+
+      with subtest("the server follows bitcoind through a restart, which rewrites the cookie"):
+          pid = server.succeed("systemctl show -P MainPID esplora-regtest").strip()
+          server.succeed("systemctl restart bitcoind-regtest.service")
+          mined = json.loads(cli("generatetoaddress", "1", address))
+
+          def follows(_):
+              return answers("/blocks/tip/hash") == mined[0]
+
+          retry(follows)
+          # The same process, reconnected: neither exited nor restarted by systemd.
+          assert server.succeed("systemctl show -P MainPID esplora-regtest").strip() == pid
+          assert server.succeed("systemctl show -P NRestarts esplora-regtest").strip() == "0"
+          server.succeed("journalctl -u esplora-regtest | grep -q 'reconnecting to bitcoind'")
+
+      with subtest("listeners: the API on its address, electrs' others on loopback alone"):
+          pid = server.succeed("systemctl show -P MainPID esplora-regtest").strip()
+          listeners = server.succeed(f"ss -Hltnp | grep 'pid={pid},' | awk '{{print $4}}'").split()
+          assert "0.0.0.0:${toString port}" in listeners, listeners
+          others = [a for a in listeners if a != "0.0.0.0:${toString port}"]
+          assert len(others) == 2 and all(a.startswith("127.0.0.1:") for a in others), listeners
+
+      with subtest("each mode's index in its own directory"):
+          server.succeed("test -d /var/lib/private/esplora-regtest/light/regtest")
+          server.fail("test -e /var/lib/private/esplora-regtest/full")
+
+      server.succeed("systemd-analyze security --threshold=11 esplora-regtest.service")
+    '';
+}

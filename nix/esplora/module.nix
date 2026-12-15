@@ -1,0 +1,182 @@
+# Spec 06: Esplora, one Blockstream electrs per network over services.lsp.bitcoind's RPC.
+packages:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  inherit (lib)
+    any
+    attrNames
+    attrValues
+    concatMap
+    concatStringsSep
+    filterAttrs
+    hasPrefix
+    literalMD
+    mapAttrs
+    mapAttrs'
+    mapAttrsToList
+    mkEnableOption
+    mkMerge
+    mkOption
+    nameValuePair
+    optional
+    optionalString
+    types
+    ;
+
+  cfg = config.services.lsp.esplora;
+  hardening = import ../hardening.nix;
+
+  # electrs' --network and its default HTTP port (a5e1bd6 src/config.rs:505-575).
+  networks = {
+    mainnet = {
+      electrsNetwork = "mainnet";
+      port = 3000;
+    };
+    mutinynet = {
+      electrsNetwork = "signet";
+      port = 3003;
+    };
+    regtest = {
+      electrsNetwork = "regtest";
+      port = 3002;
+    };
+  };
+
+  stateDir = name: "esplora-${name}";
+  privateDir = name: "/var/lib/private/${stateDir name}";
+  mode = name: if cfg.${name}.lightMode then "light" else "full";
+
+  enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
+  listener = import ../listener.nix lib;
+
+  # electrs reads the cookie only at <daemon-dir>/.cookie, below a subdirectory named for any network but mainnet (a5e1bd6 src/config.rs:709-724, 894-939).
+  cookieLink =
+    name: network:
+    pkgs.writeShellScript "esplora-${name}-cookie" ''
+      dir=$RUNTIME_DIRECTORY${
+        optionalString (network.electrsNetwork != "mainnet") "/${network.electrsNetwork}"
+      }
+      mkdir -p "$dir"
+      ln -sfn ${config.services.lsp.bitcoind.${name}.rpc.cookieFile} "$dir/.cookie"
+    '';
+
+  args =
+    name: network:
+    [
+      "--network=${network.electrsNetwork}"
+      # electrs reads blk*.dat with default signet's magic alone (a5e1bd6 src/chain.rs:49-51), and mutinynet's differs.
+      "--jsonrpc-import"
+      "--daemon-dir=/run/${stateDir name}"
+      "--daemon-rpc-addr=127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}"
+      "--db-dir=/var/lib/${stateDir name}/${mode name}"
+      "--http-addr=${cfg.${name}.bindAddress}:${toString cfg.${name}.port}"
+      # Both always start (a5e1bd6 src/bin/electrs.rs:67,181-188); port 0 keeps them off every port a client knows.
+      "--electrum-rpc-addr=127.0.0.1:0"
+      "--monitoring-addr=127.0.0.1:0"
+    ]
+    ++ optional cfg.${name}.lightMode "--lightmode";
+in
+{
+  imports = [
+    {
+      options.services.lsp.esplora = mapAttrs (
+        _: network:
+        listener.options {
+          bindAddress = "IPv4 address electrs' Esplora HTTP port listens on.";
+          port = {
+            default = network.port;
+            description = "Port of electrs' Esplora REST API, plain HTTP without TLS.";
+          };
+          interfaces = "Interfaces whose firewall admits `port`. The API has no auth, so these are its gatekeeper.";
+        }
+      ) networks;
+    }
+  ];
+
+  options.services.lsp.esplora = mapAttrs (name: _: {
+    enable = mkEnableOption "Blockstream's electrs, an Esplora server over services.lsp.bitcoind.${name}, which it enables";
+
+    package = mkOption {
+      type = types.package;
+      default = packages.${pkgs.stdenv.hostPlatform.system}.blockstream-electrs;
+      defaultText = literalMD "this flake's `packages.blockstream-electrs`";
+      description = "electrs for ${name}, run as its `bin/electrs`. The default is Blockstream's new-index, linked against the RocksDB its crate was built for; its script history pages hold at most 25 confirmed entries after the mempool's, as ldk-node's wallet sync expects.";
+    };
+
+    lightMode = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Run electrs' `--lightmode`: about half the disk, with raw transactions and block metadata fetched from bitcoind on demand. Each mode keeps its index in its own directory under the state directory, so a switch builds a new index from the start beside the old one, which stays until deleted by hand.";
+    };
+  }) networks;
+
+  config = {
+    services.lsp.bitcoind = mapAttrs (_: _: { enable = true; }) enabled;
+
+    systemd.services = mapAttrs' (
+      name: network:
+      nameValuePair "esplora-${name}" {
+        description = "Esplora (Blockstream electrs) over bitcoind-${name}";
+        wantedBy = [ "multi-user.target" ];
+        wants = [ "bitcoind-${name}.service" ];
+        after = [ "bitcoind-${name}.service" ];
+        # StateDirectory's own mount dependency covers the /var/lib symlink, not the directory behind it.
+        unitConfig.RequiresMountsFor = [ (privateDir name) ];
+        serviceConfig = hardening // {
+          ExecStartPre = cookieLink name network;
+          ExecStart = "${cfg.${name}.package}/bin/electrs ${concatStringsSep " " (args name network)}";
+          DynamicUser = true;
+          SupplementaryGroups = [ config.services.lsp.bitcoind.${name}.rpc.group ];
+          RuntimeDirectory = stateDir name;
+          RuntimeDirectoryMode = "0700";
+          StateDirectory = stateDir name;
+          StateDirectoryMode = "0700";
+          # RocksDB keeps up to 100000 table files open (a5e1bd6 src/new_index/db.rs:102).
+          LimitNOFILE = 131072;
+          Restart = "on-failure";
+          RestartSec = "30s";
+
+          PrivateUsers = true;
+          RestrictAddressFamilies = [
+            "AF_INET"
+            "AF_INET6"
+          ];
+          SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+        };
+      }
+    ) enabled;
+
+    networking.firewall.interfaces = mkMerge (
+      mapAttrsToList (name: _: listener.rules cfg.${name}) enabled
+    );
+
+    assertions = concatMap (
+      name:
+      listener.assertions {
+        cfg = cfg.${name};
+        firewallEnabled = config.networking.firewall.enable;
+        path = "services.lsp.esplora.${name}";
+        server = "electrs";
+      }
+      ++ [
+        {
+          # DynamicUser keeps the first a symlink; a mount below the second escapes RequiresMountsFor and, for a mode's directory, a mode switch.
+          assertion =
+            !(any (
+              fs:
+              let
+                under = dir: fs.mountPoint == dir || hasPrefix "${dir}/" fs.mountPoint;
+              in
+              under "/var/lib/${stateDir name}" || hasPrefix "${privateDir name}/" fs.mountPoint
+            ) (attrValues config.fileSystems));
+          message = "services.lsp.esplora.${name}: fileSystems mounts /var/lib/${stateDir name}, ${privateDir name}'s contents, or a path below either: mount ${privateDir name} itself instead.";
+        }
+      ]
+    ) (attrNames enabled);
+  };
+}

@@ -1,0 +1,211 @@
+# Spec 06: Esplora, the module's assertions and the command line it writes, evaluated without a VM.
+{ pkgs, module }:
+let
+  inherit (pkgs) lib;
+
+  configWith =
+    settings:
+    (pkgs.nixos [
+      module
+      {
+        services.lsp.esplora.mutinynet.enable = true;
+        system.stateVersion = lib.trivial.release;
+      }
+      settings
+    ]).config;
+
+  # The option named first by each services.lsp.esplora assertion that fails.
+  # Conditions first: other modules' messages may not evaluate while their assertions hold.
+  failing =
+    settings:
+    map (a: lib.head (lib.splitString " " a.message)) (
+      lib.filter (
+        a: !a.assertion && lib.hasPrefix "services.lsp.esplora." a.message
+      ) (configWith settings).assertions
+    );
+
+  unit = network: settings: (configWith settings).systemd.services."esplora-${network}".serviceConfig;
+  args = network: settings: lib.tail (lib.splitString " " (unit network settings).ExecStart);
+
+  only = network: {
+    services.lsp.esplora.mutinynet.enable = lib.mkForce false;
+    services.lsp.esplora.${network}.enable = true;
+  };
+  mainnet = only "mainnet";
+  regtest = only "regtest";
+
+  stand-in = pkgs.runCommand "electrs" { } "mkdir -p $out/bin && touch $out/bin/electrs";
+
+  wrong = lib.runTests {
+    testExecStart = {
+      expr =
+        lib.hasPrefix "${stand-in}/bin/electrs "
+          (unit "mutinynet" {
+            services.lsp.esplora.mutinynet.package = stand-in;
+          }).ExecStart;
+      expected = true;
+    };
+    testMutinynetLight = {
+      expr = args "mutinynet" { };
+      expected = [
+        "--network=signet"
+        "--jsonrpc-import"
+        "--daemon-dir=/run/esplora-mutinynet"
+        "--daemon-rpc-addr=127.0.0.1:38332"
+        "--db-dir=/var/lib/esplora-mutinynet/light"
+        "--http-addr=127.0.0.1:3003"
+        "--electrum-rpc-addr=127.0.0.1:0"
+        "--monitoring-addr=127.0.0.1:0"
+        "--lightmode"
+      ];
+    };
+    testFullModeDirectory = {
+      expr =
+        let
+          settings.services.lsp.esplora.mutinynet.lightMode = false;
+        in
+        {
+          lightmode = lib.elem "--lightmode" (args "mutinynet" settings);
+          db = lib.elem "--db-dir=/var/lib/esplora-mutinynet/full" (args "mutinynet" settings);
+          mounts = (configWith settings).systemd.services.esplora-mutinynet.unitConfig.RequiresMountsFor;
+        };
+      expected = {
+        lightmode = false;
+        db = true;
+        mounts = [ "/var/lib/private/esplora-mutinynet" ];
+      };
+    };
+    testMainnet = {
+      expr = args "mainnet" mainnet;
+      expected = [
+        "--network=mainnet"
+        "--jsonrpc-import"
+        "--daemon-dir=/run/esplora-mainnet"
+        "--daemon-rpc-addr=127.0.0.1:8332"
+        "--db-dir=/var/lib/esplora-mainnet/light"
+        "--http-addr=127.0.0.1:3000"
+        "--electrum-rpc-addr=127.0.0.1:0"
+        "--monitoring-addr=127.0.0.1:0"
+        "--lightmode"
+      ];
+    };
+    testRegtest = {
+      expr = args "regtest" regtest;
+      expected = [
+        "--network=regtest"
+        "--jsonrpc-import"
+        "--daemon-dir=/run/esplora-regtest"
+        "--daemon-rpc-addr=127.0.0.1:18443"
+        "--db-dir=/var/lib/esplora-regtest/light"
+        "--http-addr=127.0.0.1:3002"
+        "--electrum-rpc-addr=127.0.0.1:0"
+        "--monitoring-addr=127.0.0.1:0"
+        "--lightmode"
+      ];
+    };
+    testTurnsOnBitcoind = {
+      expr = (configWith { }).services.lsp.bitcoind.mutinynet.enable;
+      expected = true;
+    };
+    testLoopbackWithoutFirewall = {
+      expr = failing { networking.firewall.enable = false; };
+      expected = [ ];
+    };
+    testBeyondLoopbackWithoutFirewall = {
+      expr = failing {
+        # RFC 5737's documentation range: any address outside 127/8 counts.
+        services.lsp.esplora.mutinynet.bindAddress = "192.0.2.1";
+        networking.firewall.enable = false;
+      };
+      expected = [ "services.lsp.esplora.mutinynet.bindAddress" ];
+    };
+    testInterfaceOnLoopback = {
+      expr = failing { services.lsp.esplora.mutinynet.firewall.interfaces = [ "eth1" ]; };
+      expected = [ "services.lsp.esplora.mutinynet.firewall.interfaces" ];
+    };
+    testInterfaceBeyondLoopback = {
+      expr =
+        let
+          settings.services.lsp.esplora.mutinynet = {
+            bindAddress = "0.0.0.0";
+            firewall.interfaces = [ "eth1" ];
+          };
+        in
+        {
+          failing = failing settings;
+          ports = (configWith settings).networking.firewall.interfaces.eth1.allowedTCPPorts;
+        };
+      expected = {
+        failing = [ ];
+        ports = [ 3003 ];
+      };
+    };
+    testMountOverSymlink = {
+      expr = failing {
+        fileSystems."/var/lib/esplora-mutinynet" = {
+          device = "/mnt/index/esplora";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ "services.lsp.esplora.mutinynet:" ];
+    };
+    testMountBelowSymlink = {
+      expr = failing {
+        fileSystems."/var/lib/esplora-mutinynet/light" = {
+          device = "/mnt/index/esplora";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ "services.lsp.esplora.mutinynet:" ];
+    };
+    testMountBelowPrivate = {
+      expr = failing {
+        fileSystems."/var/lib/private/esplora-mutinynet/light" = {
+          device = "/mnt/index/esplora";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ "services.lsp.esplora.mutinynet:" ];
+    };
+    testMountPointNotName = {
+      expr = failing {
+        fileSystems.index = {
+          mountPoint = "/var/lib/esplora-mutinynet";
+          device = "/mnt/index/esplora";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ "services.lsp.esplora.mutinynet:" ];
+    };
+    testMountOverPrivate = {
+      expr = failing {
+        fileSystems."/var/lib/private/esplora-mutinynet" = {
+          device = "/mnt/index/esplora";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ ];
+    };
+  };
+in
+# electrs reads the cookie below a subdirectory named for any network but mainnet; read at build, not evaluation.
+pkgs.runCommand "esplora-assertions" { } (
+  if wrong == [ ] then
+    ''
+      link() {
+        grep -qx "dir=\$RUNTIME_DIRECTORY$2" "$3"
+        grep -qx "ln -sfn /run/bitcoind-$1/cookie \"\$dir/.cookie\"" "$3"
+      }
+      link mainnet "" ${(unit "mainnet" mainnet).ExecStartPre}
+      link mutinynet /signet ${(unit "mutinynet" { }).ExecStartPre}
+      link regtest /regtest ${(unit "regtest" regtest).ExecStartPre}
+      touch $out
+    ''
+  else
+    "echo ${lib.escapeShellArg (builtins.toJSON wrong)} >&2; exit 1"
+)
