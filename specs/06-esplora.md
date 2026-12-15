@@ -334,6 +334,16 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
     within 55 ms in all 588 requests, all 200. Each `/fee-estimates`
     that refreshed electrs' cache took 3.0 s (12 of 12), with 2 or 3
     reconnects logged at the same instant; the others took under 1 ms.
+  - With `--daemon-rpc-conn-max-age=20`, after a boot at 10:30, measured
+    the same way over 10:30:42 to 10:41:14 (no client until 10:35:47,
+    then the same client until 10:41:05): electrs logged no reconnect.
+    bitcoind still logged 16 "HTTP client idle timeout" lines, all for
+    electrs sockets, and none of those sockets was used again. electrs
+    held 3 to 6 connections and opened 75 over the window. All 240
+    client requests answered 200 within 8 ms. Each of the 4
+    `/fee-estimates` that refreshed the cache opened 3 to 5 new
+    connections to bitcoind in the same second and answered within
+    8 ms.
 
 ## Open questions
 
