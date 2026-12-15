@@ -154,7 +154,10 @@
 
       with subtest("the server follows bitcoind through a restart, which rewrites the cookie"):
           pid = server.succeed("systemctl show -P MainPID esplora-regtest").strip()
-          server.succeed("systemctl restart bitcoind-regtest.service")
+          # Down past electrs' 5 s main-loop poll, so a request fails and reconnects even if its connection was due a recycle.
+          server.succeed("systemctl stop bitcoind-regtest.service")
+          server.sleep(10)
+          server.succeed("systemctl start bitcoind-regtest.service")
           mined = json.loads(cli("generatetoaddress", "1", address))
 
           def follows(_):
@@ -165,6 +168,19 @@
           assert server.succeed("systemctl show -P MainPID esplora-regtest").strip() == pid
           assert server.succeed("systemctl show -P NRestarts esplora-regtest").strip() == "0"
           server.succeed("journalctl -u esplora-regtest | grep -q 'reconnecting to bitcoind'")
+
+      with subtest("a pooled RPC connection idle past bitcoind's timeout costs a client no wait"):
+          get("/fee-estimates")
+          since = server.succeed("date +%s").strip()
+          # Past bitcoind's 30 s -rpcservertimeout and electrs' 60 s fee cache (a5e1bd6 src/new_index/query.rs:27),
+          # so the next call asks bitcoind again over the idle pool (src/daemon.rs:1538-1559, 1819-1826).
+          server.sleep(65)
+          took = float(lan.succeed("curl -sSf -o /dev/null -w '%{time_total}' ${url}/fee-estimates"))
+          assert took < 1, took
+          journal = server.succeed(f"journalctl -u esplora-regtest --since @{since} -o cat")
+          # Regtest has no fee data: the refresh logs one such line per target it asked bitcoind about.
+          assert "failed estimating fee" in journal, journal
+          assert "reconnecting to bitcoind" not in journal, journal
 
       with subtest("listeners: the API on its address, electrs' others on loopback alone"):
           pid = server.succeed("systemctl show -P MainPID esplora-regtest").strip()

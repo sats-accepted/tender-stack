@@ -73,6 +73,8 @@ let
       "--jsonrpc-import"
       "--daemon-dir=/run/${stateDir name}"
       "--daemon-rpc-addr=127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}"
+      # Below Core's 30 s -rpcservertimeout (v32.1 src/httpserver.h:42): a socket bitcoind closed costs a request 3 s (a5e1bd6 src/daemon.rs:1415-1419).
+      "--daemon-rpc-conn-max-age=20"
       "--db-dir=/var/lib/${stateDir name}/${mode name}"
       "--http-addr=${cfg.${name}.bindAddress}:${toString cfg.${name}.port}"
       # Both always start (a5e1bd6 src/bin/electrs.rs:67,181-188); port 0 keeps them off every port a client knows.

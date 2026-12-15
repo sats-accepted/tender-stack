@@ -59,6 +59,12 @@ Rejected:
   through a link the unit makes at each start in its runtime
   directory. It reads the cookie at each connection, so a restarted
   bitcoind, with a new cookie, serves it again.
+- electrs replaces each of its RPC connections to bitcoind once the
+  connection is 20 s old, just before that connection's next request.
+  The new connection costs one connect and one handshake on loopback.
+  bitcoind still closes a connection left idle past its timeout, but
+  electrs replaces it before reusing it, so a client's request never
+  waits on a connection bitcoind has closed.
 - `lightMode` (default true) runs electrs' light mode: it leaves raw
   transactions and block metadata out of its index and asks bitcoind for
   them on each request. Each mode's index lives in its own directory,
@@ -104,6 +110,12 @@ rule for its port. It does not own:
   connect.
 - bitcoind stops or restarts: electrs reconnects with the new cookie and
   follows the chain again.
+- A connection electrs reuses after bitcoind closed it costs that
+  request 3 s: electrs waits that long before reconnecting and retrying.
+  The 20 s replacement leaves two ways in. If the new connection cannot
+  be opened, electrs keeps the old one and tries again only after
+  30 s. If the new connection fails its handshake, the request takes
+  the same 3 s path.
 - electrs exits with an error: `Restart=on-failure` starts it again
   after 30 s.
 - `port` is taken on `bindAddress`: electrs fails only when it opens its
@@ -134,6 +146,14 @@ rule for its port. It does not own:
 - A 400 from `POST /txs/package` carries "RPC error", not bitcoind's
   message.
 - Light mode costs one bitcoind call per transaction a client fetches.
+- The 20 s replacement assumes that bitcoind closes an idle RPC
+  connection after Core's default `-rpcservertimeout` of 30 s, which
+  spec 02's module does not expose; a host that sets it through
+  nixpkgs' `services.bitcoind` directly is outside spec 02. A bitcoind
+  set to close idle connections below 20 s brings back the 3 s waits.
+  electrs' own help text advises minutes for this flag, to avoid a
+  reconnect on the request path; here that reconnect is to loopback,
+  with no 3 s wait.
 - The first pass needs the most memory. On mutinynet in light mode,
   with electrs' default RocksDB settings, it reached 3.37 GiB, where
   the kernel killed it during the full compaction; caught up, electrs
@@ -206,6 +226,32 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
 - A database without sentinel 'F' runs a full compaction, then gets the
   sentinel (src/new_index/schema.rs:402-418, src/new_index/db.rs:198-210);
   a new database has none.
+- electrs keeps one RPC connection for its main loop and chain queries,
+  polled every 5 s (src/bin/electrs.rs:82-126, 198-213), and one per
+  thread of a pool of `--daemon-parallelism` threads, 4 by default
+  (src/config.rs:279-283, src/daemon.rs:1538-1559). That pool fetches
+  new blocks and mempool transactions (src/daemon.rs:1652, 1713) and
+  fee estimates for 28 targets (src/daemon.rs:1819-1826,
+  src/new_index/query.rs:35). `/fee-estimates` asks bitcoind again once
+  its cache is 60 s old (src/new_index/query.rs:27, 303-345), on
+  regtest too. Light-mode reads for a client use the main connection
+  (src/daemon.rs:1433-1443, 1638, 1739).
+- On a connection error, electrs waits 3 s, replaces the connection and
+  retries the request (src/daemon.rs:1415-1419).
+- `--daemon-rpc-conn-max-age` (default 0, never) replaces a connection
+  at least that old before its next request
+  (src/config.rs:285-291, 590-594; src/daemon.rs:600-616, 1354-1363).
+  If the new socket cannot be opened, electrs keeps the old one and
+  makes no new attempt for 30 s; a handshake error on the new socket
+  is returned to the request, which takes the 3 s path
+  (src/daemon.rs:50-52, 702-760, 796-820). Connections that serve
+  broadcasts and package submissions open per call and never recycle
+  (src/daemon.rs:1445-1453).
+- Bitcoin Core v32.1 closes an RPC connection idle longer than
+  `-rpcservertimeout`, 30 s by default, and keeps one with a request in
+  progress; 0 turns the timeout off (src/httpserver.h:42,
+  src/httpserver.cpp:1165-1183, 1360). `-rpcmaxconnections` defaults to
+  16 (src/httpserver.h:47, src/httpserver.cpp:1361).
 
 - `tests/esplora-regtest.nix` (2026-12-15), regtest, light mode, from a
   second node across the firewall: every path above answers, a script
@@ -220,6 +266,11 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
   kernel picked. The index is in `light/regtest`, and no `full`
   directory exists. `systemd-analyze security` rates the unit within
   1.1 with `~@resources` filtered, 1.2 without; electrs ran with it.
+- The same test, 2026-12-15, with `--daemon-rpc-conn-max-age=20`: 65 s
+  after a `/fee-estimates`, the next one asked bitcoind again, answered
+  in under 1 s, and electrs logged no reconnect; without the flag it
+  took 3.07 s. With bitcoind stopped for 10 s, electrs logged
+  "reconnecting to bitcoind" and served the next block.
 - electrs creates the directories below `--db-dir` itself: the unit
   makes only `/var/lib/esplora-<network>`, and the test found
   `light/regtest/newindex` (log "opening DB at
@@ -263,19 +314,30 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
   - electrs logged "reconnecting to bitcoind: ... disconnected from
     daemon while receiving" 15 times between 06:44:01 and 06:54:41, up
     to 4 in one second; 10 of them came after it had caught up
-    (06:45:55 on). electrs waits 3 s before it
-    reconnects and retries the request (src/daemon.rs:1395-1419).
-    bitcoind closes an RPC connection idle for `-rpcservertimeout`, 30 s
-    by default (Bitcoin Core v32.1 src/httpserver.h:42,
-    src/httpserver.cpp:1360); that this is the cause is inferred.
+    (06:45:55 on).
+  - Caught up, before the module set a connection age, between 08:43
+    and 09:10, with bitcoind's `http` debug category switched on through
+    its `logging` RPC, and electrs' sockets to the RPC port sampled
+    every 0.5 s: electrs held 5 connections (in 1178 of 1239 samples).
+    The main one stayed open throughout. In 08:59:38 to 09:10:21,
+    bitcoind logged 17 "HTTP client idle timeout" lines, every one for
+    an electrs socket (none for its other RPC clients), and electrs
+    logged 17 reconnects. Matched by port, each reconnect used up one
+    socket bitcoind had closed: 16 of those closes are idle timeouts in
+    its log, and the 17th fell between two logging windows. A closed
+    socket stayed in CLOSE-WAIT until its next use, and a new one
+    opened 3.1 s after the reconnect. Over 08:59:38 to 09:04:45, with
+    no client, electrs reconnected 4 times.
+  - A client on the guest's link address, over 08:43 to 08:54 and
+    09:04:45 to 09:10:15, with gaps of 2 to 65 s: block, transaction,
+    status, merkle-block proof, outspend and script history answered
+    within 55 ms in all 588 requests, all 200. Each `/fee-estimates`
+    that refreshed electrs' cache took 3.0 s (12 of 12), with 2 or 3
+    reconnects logged at the same instant; the others took under 1 ms.
 
 ## Open questions
 
 - How long mainnet takes to index over JSON-RPC, how large each mode's
   index grows there, and the memory its first pass needs.
 - How large mutinynet's full-mode index grows.
-- Whether bitcoind's idle timeout causes the reconnects above (with
-  `-debug=http` it logs "HTTP client idle timeout", Bitcoin Core v32.1
-  src/httpserver.cpp:1180-1183), and whether they delay a client's
-  requests in light mode, each by 3 s.
 - TLS, if a client off the LAN ever needs it.
