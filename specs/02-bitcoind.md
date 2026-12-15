@@ -60,6 +60,9 @@ Rejected:
   loopback; evaluation requires both or neither. Loopback stays bound.
   The start waits up to 60 s for each bound address to be assigned on
   the host, then fails.
+- `rpc.bind` holding `0.0.0.0` binds every IPv4 address, loopback
+  included, beside ::1. The start waits for no address, and the other
+  `rpc.bind` entries are covered by it rather than bound on their own.
 - Clients authenticate with the cookie at `rpc.cookieFile`,
   `/run/bitcoind-<network>/cookie`, which bitcoind writes anew at each
   start. Its directory is mode 0750, owned by the unit's user and by
@@ -341,6 +344,17 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   2026-11-27. `tests/bitcoind-lan.nix` reaches RPC and REST at the
   bound address from an allowed host, is refused from another, and
   fails the start while the address is gone.
+- Core sets `IPV6_V6ONLY` on an IPv6 listener (v32.1
+  src/httpserver.cpp:750), so ::1 and 0.0.0.0 bind side by side. A bind
+  that finds the port taken fails with "Unable to bind to %s on this
+  computer. %s is probably already running." (:771-776), which Core
+  logs as a warning and passes over (:1373-1376). So 0.0.0.0 after
+  127.0.0.1 left Core on loopback alone: run 2026-12-15 on the v32.1
+  binary, `-rpcbind=127.0.0.1 -rpcbind=[::1] -rpcbind=0.0.0.0` listened
+  on 127.0.0.1 and ::1 only and logged that warning, while
+  `-rpcbind=[::1] -rpcbind=0.0.0.0` listened on 0.0.0.0 and ::1 and
+  answered on 127.0.0.1. `tests/bitcoind-lan.nix` binds 0.0.0.0 on a
+  second server and reaches it over the LAN and loopback.
 - Core 32.1 checks a source against the allow list when it accepts the
   connection and, if refused, destroys the socket without a reply
   ("Early address-based allow check": v32.1 src/httpserver.cpp:847-853).

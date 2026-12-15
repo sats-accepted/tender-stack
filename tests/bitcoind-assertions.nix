@@ -50,6 +50,19 @@ let
           (configWith (network name settings)).systemd.services."bitcoind-${name}".serviceConfig.ExecStart
       )
     );
+  # The unit's -rpcbind arguments, and whether its start waits for an address, with these RPC settings.
+  bindsWith =
+    rpc:
+    let
+      unit =
+        (configWith (network "regtest" { inherit rpc; })).systemd.services.bitcoind-regtest.serviceConfig;
+    in
+    {
+      binds = lib.filter (a: lib.isString a && lib.hasPrefix "-rpcbind=" a) (
+        builtins.split "[[:space:]]+" unit.ExecStart
+      );
+      waits = lib.any (lib.hasInfix "await-binds") (lib.toList (unit.ExecStartPre or [ ]));
+    };
   defaultPackage = name: (configWith { }).services.lsp.bitcoind.${name}.package;
 
   users =
@@ -108,6 +121,36 @@ let
     testBindAlone = {
       expr = failing { bind = [ "192.0.2.1" ]; };
       expected = [ "services.lsp.bitcoind.mainnet.rpc.bind" ];
+    };
+    testBindAddress = {
+      expr = bindsWith {
+        bind = [ "192.0.2.1" ];
+        allowFrom = [ "192.0.2.2" ];
+      };
+      expected = {
+        binds = [
+          "-rpcbind=127.0.0.1"
+          "-rpcbind=[::1]"
+          "-rpcbind=192.0.2.1"
+        ];
+        waits = true;
+      };
+    };
+    testBindWildcard = {
+      expr = bindsWith {
+        bind = [
+          "192.0.2.1"
+          "0.0.0.0"
+        ];
+        allowFrom = [ "192.0.2.2" ];
+      };
+      expected = {
+        binds = [
+          "-rpcbind=[::1]"
+          "-rpcbind=0.0.0.0"
+        ];
+        waits = false;
+      };
     };
     testAllowFromAlone = {
       expr = failing { allowFrom = [ "192.0.2.2" ]; };

@@ -11,6 +11,7 @@ let
     attrNames
     concatMap
     concatStringsSep
+    elem
     escapeShellArg
     escapeShellArgs
     filterAttrs
@@ -115,16 +116,28 @@ let
   octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
   ipv4 = "${octet}(\\.${octet}){3}";
 
+  # Core fails to bind 0.0.0.0 beside an IPv4 address already bound (v32.1 src/httpserver.cpp:771-776).
+  wildcard = rpc: elem "0.0.0.0" rpc.bind;
+
+  # No interface is ever assigned 0.0.0.0, so the start must not wait for it.
+  awaited = rpc: if wildcard rpc then [ ] else rpc.bind;
+
   # Core binds what -rpcbind lists, loopback only if listed, and starts if any bind succeeds.
   binds =
     rpc:
     optionals (rpc.bind != [ ]) (
       map (address: "-rpcbind=${address}") (
-        [
-          "127.0.0.1"
-          "[::1]"
-        ]
-        ++ rpc.bind
+        if wildcard rpc then
+          [
+            "[::1]"
+            "0.0.0.0"
+          ]
+        else
+          [
+            "127.0.0.1"
+            "[::1]"
+          ]
+          ++ rpc.bind
       )
       ++ map (source: "-rpcallowip=${source}") rpc.allowFrom
     );
@@ -241,7 +254,7 @@ in
         type = types.listOf (types.strMatching ipv4);
         default = [ ];
         example = [ "10.0.0.1" ];
-        description = "IPv4 addresses RPC and REST listen on besides loopback. The start waits up to 60 s for each to be assigned, then fails and is retried.";
+        description = "IPv4 addresses RPC and REST listen on besides loopback. The start waits up to 60 s for each to be assigned, then fails and is retried. `0.0.0.0` listens on every IPv4 address, loopback included, and is not waited for; beside it, the other addresses are covered and not bound on their own.";
       };
 
       allowFrom = mkOption {
@@ -344,7 +357,7 @@ in
             RestartSec = "30s";
             # Outside the sandbox: ip needs netlink, which RestrictAddressFamilies denies.
             ExecStartPre =
-              optional (cfg.${name}.rpc.bind != [ ]) "+${awaitBinds name cfg.${name}.rpc.bind}"
+              optional (awaited cfg.${name}.rpc != [ ]) "+${awaitBinds name (awaited cfg.${name}.rpc)}"
               ++ optional (fileUsers cfg.${name}.rpc.users != { }) "+${writeAuth name}";
 
             PrivateUsers = true;

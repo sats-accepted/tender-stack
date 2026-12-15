@@ -1,4 +1,4 @@
-# Spec 02: bitcoind, mainnet's RPC and REST bound to a LAN address, reached from an allowed host and refused to another.
+# Spec 02: bitcoind, mainnet's RPC and REST bound to a LAN address, reached from an allowed host and refused to another; regtest's bound to 0.0.0.0.
 { module }:
 let
   # Test-only: share/rpcauth/rpcauth.py probe test-only-password
@@ -28,6 +28,34 @@ in
         networking.firewall.allowedTCPPorts = [ config.services.lsp.bitcoind.mainnet.rpc.port ];
       };
 
+    # Lists its own LAN address beside 0.0.0.0.
+    wildcard =
+      {
+        config,
+        nodes,
+        pkgs,
+        ...
+      }:
+      {
+        imports = [ module ];
+        services.lsp.bitcoind.regtest = {
+          enable = true;
+          rpc = {
+            users.probe = {
+              passwordHMAC = "266fe04e9f20108a8feb5865ffc98f12$3ed5180ede73841c49950caf2af0bc19e890c76efcbba8ae00f93c76e699e2b5";
+              calls = [ "getblockcount" ];
+            };
+            bind = [
+              "0.0.0.0"
+              config.networking.primaryIPAddress
+            ];
+            allowFrom = [ nodes.client.networking.primaryIPAddress ];
+          };
+        };
+        networking.firewall.allowedTCPPorts = [ config.services.lsp.bitcoind.regtest.rpc.port ];
+        environment.systemPackages = [ pkgs.curl ];
+      };
+
     client =
       { pkgs, ... }:
       {
@@ -50,12 +78,15 @@ in
       inherit (nodes.server.services.lsp.bitcoind.mainnet.rpc) port;
       eth1 = builtins.head nodes.server.networking.interfaces.eth1.ipv4.addresses;
       url = "http://${eth1.address}:${toString port}";
+      regtestPort = nodes.wildcard.services.lsp.bitcoind.regtest.rpc.port;
+      regtestUrl = "http://${nodes.wildcard.networking.primaryIPAddress}:${toString regtestPort}";
     in
     ''
       import json
 
       call = """curl -sf --user probe:${password} --data-binary '{"jsonrpc": "2.0", "id": 0, "method": "getblockcount"}' ${url}/"""
       rest = "curl -sf ${url}/rest/chaininfo.json"
+      regtestCall = """curl -sf --user probe:${password} --data-binary '{"jsonrpc": "2.0", "id": 0, "method": "getblockcount"}' ${regtestUrl}/"""
 
       start_all()
       server.wait_for_unit("bitcoind-mainnet.service")
@@ -83,5 +114,13 @@ in
       server.succeed("journalctl -u bitcoind-mainnet -o cat | grep -F 'no interface has ${eth1.address} after 60 s'")
       server.succeed("ip addr add ${eth1.address}/${toString eth1.prefixLength} dev eth1")
       client.wait_until_succeeds(call, timeout=120)
+
+      # 0.0.0.0 beside ::1, nothing waited for, reached over the LAN and on loopback.
+      wildcard.wait_for_unit("bitcoind-regtest.service")
+      pid = wildcard.succeed("systemctl show -P MainPID bitcoind-regtest").strip()
+      listeners = wildcard.succeed(f"ss -Hltnp | grep 'pid={pid},' | awk '{{print $4}}'").split()
+      assert sorted(listeners) == sorted(["0.0.0.0:${toString regtestPort}", "[::1]:${toString regtestPort}"]), listeners
+      assert json.loads(client.succeed(regtestCall))["result"] == 0
+      assert json.loads(wildcard.succeed(regtestCall.replace("${regtestUrl}", "http://127.0.0.1:${toString regtestPort}")))["result"] == 0
     '';
 }
