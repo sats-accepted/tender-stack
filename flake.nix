@@ -3,6 +3,11 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    # Blockstream's new-index on 2026-12-03; it has no releases.
+    electrs = {
+      url = "github:Blockstream/electrs/a5e1bd6ed265a23e2be7a414ad9cc4d0fedab8d7";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     fulcrum = {
       url = "github:cculianu/Fulcrum/02e22da92355893d8696305f0741acb7a8bc61f4";
       flake = false;
@@ -31,6 +36,7 @@
     {
       self,
       nixpkgs,
+      electrs,
       fulcrum,
       ldk-server,
       ldk-server-upstream,
@@ -105,6 +111,29 @@
           bitcoind = pkgs.testers.runNixOSTest (
             import ./tests/bitcoind.nix { module = self.nixosModules.bitcoind; }
           );
+
+          # A database written under one RocksDB may fail late under another.
+          blockstream-electrs =
+            pkgs.runCommand "blockstream-electrs-rocksdb"
+              {
+                nativeBuildInputs = [
+                  pkgs.binutils
+                  self.packages.${system}.blockstream-electrs
+                ];
+              }
+              ''
+                crate=$(grep -A1 -x 'name = "librocksdb-sys"' ${electrs}/Cargo.lock | sed -n 's/^version = ".*+\(.*\)"$/\1/p')
+                readelf -d "$(command -v electrs)" > dynamic
+                grep -q 'NEEDED.*\[librocksdb\.so\.' dynamic
+                libs=$(grep -o '/nix/store/[^]:]*-rocksdb-[^]:/]*/lib' dynamic)
+                [ "$(echo "$libs" | wc -l)" -eq 1 ]
+                header=$(dirname "$libs")/include/rocksdb/version.h
+                linked=$(for part in MAJOR MINOR PATCH; do sed -n "s/^#define ROCKSDB_$part \([0-9]*\)$/\1/p" "$header"; done | paste -sd.)
+                echo "crate $crate, linked $linked"
+                [ -n "$crate" ]
+                [ "$crate" = "$linked" ]
+                touch $out
+              '';
 
           # Builds Fulcrum and checks the protocol range the override exists for.
           fulcrum =
@@ -403,6 +432,7 @@
             }
           );
           bitcoind-mutinynet = pkgs.callPackage ./nix/bitcoind/package.nix { };
+          blockstream-electrs = electrs.packages.${system}.bin;
           fulcrum = pkgs.callPackage ./nix/fulcrum/package.nix { src = fulcrum; };
           ldk-server = pkgs.callPackage ./nix/ldk-server/package.nix {
             src = ldk-server;
