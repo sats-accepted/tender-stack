@@ -13,6 +13,11 @@
       url = "github:amackillop/ldk-server/3c4a6569dd5fb0504f607525ecb0805e08a4e168";
       flake = false;
     };
+    # Tag tender-lsp-2, the build before ldk-server's.
+    ldk-server-previous = {
+      url = "github:amackillop/ldk-server/ba5c446e3abdb38ea4bdc68e3c7512ee5becbf4e";
+      flake = false;
+    };
     # Upstream's main on 2026-12-09; it has no tags.
     ldk-server-upstream = {
       url = "github:lightningdevkit/ldk-server/fa329db4a31e54a00e557387ff362fc06a0043c7";
@@ -34,6 +39,7 @@
       nixpkgs,
       electrs,
       ldk-server,
+      ldk-server-previous,
       ldk-server-upstream,
       rgs,
       vss-server,
@@ -242,6 +248,22 @@
             import ./tests/ldk-server-upstream.nix {
               module = self.nixosModules.ldk-server;
               package = self.packages.${system}.ldk-server-upstream;
+            }
+          );
+
+          ldk-server-upgrade = pkgs.testers.runNixOSTest (
+            import ./tests/ldk-server-upgrade.nix {
+              module = self.nixosModules.ldk-server;
+              package = self.packages.${system}.ldk-server;
+              # The module writes tender-lsp-3's splice keys, which tender-lsp-2 refuses, so this build declares none.
+              previous = pkgs.callPackage ./nix/ldk-server/package.nix {
+                src = ldk-server-previous;
+                version = "0.1.0-unstable-2026-12-05";
+                cargoHash = "sha256-bvldLUL/CC/AuNl+x6ciYkEDcvnxywnKu8lZiFtCvuw=";
+                homepage = "https://github.com/amackillop/ldk-server";
+                lsps2Service = true;
+                lsps2Splice = false;
+              };
             }
           );
 

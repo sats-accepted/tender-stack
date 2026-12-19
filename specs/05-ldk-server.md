@@ -194,7 +194,13 @@ does not own:
   not stop it).
 - `package` moves between builds on an existing state directory, the
   fork's LDK Node and upstream's (179b4b26) being different revisions:
-  whether each reads the other's store is unknown (untested).
+  whether each reads the other's store is unknown (untested). From
+  `tender-lsp-2` to `tender-lsp-3`, a node with a spliced JIT channel
+  and an ordinary one, and nothing pending, keeps both, its balances,
+  and its forwarding (Evidence). The move back is untested. A copy of
+  the state directory taken with the unit stopped before the new build
+  starts is a way back only while no channel has updated since: after
+  that it is the stale restore below.
 - The state directory is lost: the node comes back with the same identity
   and on-chain funds only from `keys_mnemonic`; channel state is gone,
   so its channels can only be closed by their peers (inferred).
@@ -365,6 +371,24 @@ below at their new lines.
   channel: `open` never splices; with the others, a buy that cannot be
   spliced fails back at `splice_or_fail` and opens a channel beside at
   `splice_or_open` (:1851-1859).
+- `tests/ldk-server-upgrade.nix`, 2026-12-20: on regtest the module runs
+  `tender-lsp-2`, built by nix/ldk-server/package.nix and declaring no
+  splice keys, which it would refuse in `tender-lsp-3`'s form, with the
+  schedule of `tests/ldk-server-lsps2.nix`. Two LDK Server nodes of that
+  build take part: a client trusting it for zero-conf channels and a
+  payer with a 1,000,000 sat channel to it. A JIT receive of 20,000,000
+  msat opens a 39,600 sat channel, and the LSP's `splice-in` of 59,400
+  sat grows it to 99,002 sat. The system then switches to a
+  specialisation whose only option change is `package =
+  packages.ldk-server`, which also brings the splice keys into the
+  generated file. The unit restarts: a new main PID runs
+  `tender-lsp-3`'s binary and logs its version, on the same state
+  directory and node id. Once its wallet has synced, the LSP lists the
+  same two channels, with the same ids, values, outbound and inbound
+  capacity and usability, and the same on-chain (4,999,900,591 sat) and
+  Lightning (99,202 sat) balances. A 1,000,000 msat invoice of the
+  client's, paid by the payer, then routes through the LSP, and the
+  client's outbound capacity reaches 20,800,000 msat.
 - `tests/ldk-server-upstream.nix`, 2026-12-13: with
   `packages.ldk-server-upstream` on regtest, the unit runs its
   `bin/ldk-server` and becomes active, the generated file has no

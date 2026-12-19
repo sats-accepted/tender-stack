@@ -74,6 +74,23 @@
         "type": "github"
       }
     },
+    "ldk-server-previous": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796462190,
+        "narHash": "sha256-6dceT3wiBE3w2iz0plVGOAIieRZS3h5vxlWPAkdm014=",
+        "owner": "amackillop",
+        "repo": "ldk-server",
+        "rev": "ba5c446e3abdb38ea4bdc68e3c7512ee5becbf4e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "amackillop",
+        "repo": "ldk-server",
+        "rev": "ba5c446e3abdb38ea4bdc68e3c7512ee5becbf4e",
+        "type": "github"
+      }
+    },
     "ldk-server-upstream": {
       "flake": false,
       "locked": {
@@ -128,6 +145,7 @@
       "inputs": {
         "electrs": "electrs",
         "ldk-server": "ldk-server",
+        "ldk-server-previous": "ldk-server-previous",
         "ldk-server-upstream": "ldk-server-upstream",
         "nixpkgs": "nixpkgs",
         "rgs": "rgs",
