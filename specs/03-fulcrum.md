@@ -9,10 +9,9 @@ this repository's bitcoind (spec 02), one instance per network under
 serves mainnet and mutinynet, and regtest for a client's own VM tests.
 
 Rejected:
-- nixpkgs 26.05's Fulcrum 1.12.0.1 as the default: it speaks Electrum
-  protocol up to 1.5.3, and ldk-node refuses to start against a server
-  below 1.6 once it uses zero-fee-commitment channels. See the
-  package's commit message, `git log --grep 'Electrum 1.6'`.
+- Fulcrum 1.12.0.1 and older: they speak Electrum protocol up to 1.5.3,
+  and ldk-node refuses to start against a server below 1.6 once it uses
+  zero-fee-commitment channels. See `git log --grep 'Electrum 1.6'`.
 - An RPC user for Fulcrum: it needs a secret in sops and a whitelist of
   every call Fulcrum makes. The cookie needs neither, and only Fulcrum
   is in its group.
@@ -119,7 +118,10 @@ it, as spec 01 does.
 
 Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
 - Protocol range 1.4 to 1.6: src/ServerMisc.h:30. nixpkgs 3457b69a's
-  1.12.0.1 tops out at 1.5.3: its src/ServerMisc.cpp:6-7.
+  1.12.0.1 tops out at 1.5.3: its src/ServerMisc.cpp:6-7. nixpkgs
+  nixos-26.11 (d33083e7) ships Fulcrum 2.1.4 built against `rocksdb_9_10`
+  with `meta.mainProgram = "Fulcrum"`
+  (`pkgs/by-name/fu/fulcrum/package.nix:38,55,73`, checked 2026-12-19).
 - ldk-node checks the negotiated protocol against 1.6 and fails with
   `ChainSourceNotSupported` when zero-fee-commitment support is
   required: lightningdevkit/ldk-node fb63dfe src/chain/electrum.rs:49,

@@ -82,7 +82,7 @@ in
       type = types.package;
       default = packages.${pkgs.stdenv.hostPlatform.system}.fulcrum;
       defaultText = literalMD "this flake's `packages.fulcrum`";
-      description = "Fulcrum for ${name}, run as its `bin/Fulcrum`. The default speaks Electrum protocol 1.6, which an ldk-node client on zero-fee commitments requires; nixpkgs 26.05's Fulcrum stops at 1.5.3. A build that does not know one of the keys the module writes ignores it, `peering = false` included.";
+      description = "Fulcrum for ${name}, run as its `bin/Fulcrum`. The default speaks Electrum protocol 1.6, which an ldk-node client on zero-fee commitments requires. A build that does not know one of the keys the module writes ignores it, `peering = false` included.";
     };
 
     dbMem = mkOption {
@@ -111,7 +111,7 @@ in
         # StateDirectory's own mount dependency covers the /var/lib symlink, not the directory behind it.
         unitConfig.RequiresMountsFor = [ (privateDir name) ];
         serviceConfig = hardening // {
-          # Not getExe: nixpkgs' fulcrum sets no mainProgram, and its pname is lowercase.
+          # Not getExe: a custom package need not set meta.mainProgram, and its pname may be lowercase.
           ExecStart = "${cfg.${name}.package}/bin/Fulcrum ${configFile name}";
           DynamicUser = true;
           SupplementaryGroups = [ config.services.lsp.bitcoind.${name}.rpc.group ];

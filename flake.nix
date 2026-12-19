@@ -2,15 +2,11 @@
   description = "A Lightning service provider's infrastructure, as NixOS modules";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     # Blockstream's new-index on 2026-12-03; it has no releases.
     electrs = {
       url = "github:Blockstream/electrs/a5e1bd6ed265a23e2be7a414ad9cc4d0fedab8d7";
       inputs.nixpkgs.follows = "nixpkgs";
-    };
-    fulcrum = {
-      url = "github:cculianu/Fulcrum/02e22da92355893d8696305f0741acb7a8bc61f4";
-      flake = false;
     };
     # Tag tender-lsp-2, on the fork's wallet-0.3 branch (LDK 0.3).
     ldk-server = {
@@ -37,7 +33,6 @@
       self,
       nixpkgs,
       electrs,
-      fulcrum,
       ldk-server,
       ldk-server-upstream,
       rgs,
@@ -144,7 +139,7 @@
             import ./tests/esplora-regtest.nix { module = self.nixosModules.esplora; }
           );
 
-          # Builds Fulcrum and checks the protocol range the override exists for.
+          # Checks that nixpkgs' Fulcrum speaks the protocol range spec 03 requires.
           fulcrum =
             pkgs.runCommand "fulcrum-protocol" { nativeBuildInputs = [ self.packages.${system}.fulcrum ]; }
               ''
@@ -488,8 +483,11 @@
             }
           );
           bitcoind-mutinynet = pkgs.callPackage ./nix/bitcoind/package.nix { };
-          blockstream-electrs = electrs.packages.${system}.bin;
-          fulcrum = pkgs.callPackage ./nix/fulcrum/package.nix { src = fulcrum; };
+          # 13 parallel tests/electrum.rs bitcoinds saturate disk fsyncs past corepc-client's 60 s RPC timeout.
+          blockstream-electrs = electrs.packages.${system}.bin.overrideAttrs {
+            RUST_TEST_THREADS = "2";
+          };
+          inherit (pkgs) fulcrum;
           ldk-server = pkgs.callPackage ./nix/ldk-server/package.nix {
             src = ldk-server;
             version = "0.1.0-unstable-2026-12-05";

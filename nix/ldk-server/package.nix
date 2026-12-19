@@ -3,7 +3,9 @@
   lib,
   rustPlatform,
   pkg-config,
+  aws-lc,
   openssl,
+  sqlite,
   src,
   version,
   cargoHash,
@@ -35,7 +37,11 @@ rustPlatform.buildRustPackage {
   buildFeatures = lib.optional lsps2Service "ldk-server/experimental-lsps2-support";
 
   nativeBuildInputs = [ pkg-config ];
-  buildInputs = [ openssl ];
+  buildInputs = [
+    aws-lc
+    openssl
+    sqlite
+  ];
 
   # build.rs falls back to it outside a git checkout; it ends up in `--version`.
   env.GIT_HASH = src.rev;

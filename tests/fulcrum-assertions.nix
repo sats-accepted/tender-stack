@@ -24,7 +24,7 @@ let
       ) (configWith settings).assertions
     );
 
-  # A build without meta.mainProgram, as nixpkgs' fulcrum.
+  # A build without meta.mainProgram, matching spec 03's bin/Fulcrum contract.
   stand-in = pkgs.runCommand "fulcrum" { } "mkdir -p $out/bin && touch $out/bin/Fulcrum";
 
   wrong = lib.runTests {

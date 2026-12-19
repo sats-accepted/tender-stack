@@ -38,12 +38,11 @@
       export = {
         source = ''"$REGTEST_EXPORT"'';
         target = "/export";
-        securityModel = "none";
+        writable = true;
       };
       control = {
         source = ''"$REGTEST_CONTROL"'';
         target = "/control";
-        securityModel = "none";
       };
     };
   };
