@@ -41,24 +41,18 @@ let
       key = "inbound_splice_min_depth";
       type = types.ints.u32;
       default = 1;
-      description = "confirmations before `splice_locked` for a splice the LSP adds nothing to.";
+      description = "confirmations before `splice_locked` for a splice the client adds inputs or outputs to. At 0 the client cannot fee-bump such a splice by RBF.";
     }
     {
-      option = "outboundSpliceMinDepth";
-      key = "outbound_splice_min_depth";
-      type = types.ints.u32;
-      default = 0;
-      description = "confirmations before `splice_locked` for a splice the LSP adds inputs or outputs to. At 0 it cannot be fee-bumped by RBF.";
-    }
-    {
-      option = "spliceFallback";
-      key = "splice_fallback";
+      option = "existingClientBuys";
+      key = "existing_client_buys";
       type = types.enum [
-        "fail_payment"
-        "open_channel"
+        "open"
+        "splice_or_fail"
+        "splice_or_open"
       ];
-      default = "fail_payment";
-      description = "a buy that cannot splice into the client's channel fails, or opens a second channel.";
+      default = "splice_or_fail";
+      description = "a buy from a client that already has a channel: `splice_or_fail` splices it into the channel or fails it back, `splice_or_open` opens a channel beside it instead of failing, `open` always opens one beside it.";
     }
   ];
   toml = pkgs.formats.toml { };
@@ -354,6 +348,15 @@ in
         {
           assertion = !c.lsps2.enable || c.lsps2.minPaymentSizeMsat <= c.lsps2.maxPaymentSizeMsat;
           message = "services.lsp.ldk-server.${name}.lsps2.minPaymentSizeMsat is above maxPaymentSizeMsat, so no payment can buy a channel: lower the minimum or raise the maximum.";
+        }
+        {
+          assertion = !c.lsps2.enable || !splices name || c.lsps2.existingClientBuys != null;
+          message = "services.lsp.ldk-server.${name}.lsps2.existingClientBuys is null, but package takes the fork's splice keys (passthru.lsp.lsps2Splice), and such a build refuses a config without `existing_client_buys`: set it.";
+        }
+        {
+          assertion =
+            !c.lsps2.enable || !c.lsps2.clientTrustsLsp || c.lsps2.existingClientBuys != "splice_or_fail";
+          message = "services.lsp.ldk-server.${name}.lsps2.existingClientBuys is \"splice_or_fail\" with clientTrustsLsp on, which rules out every splice, so the build refuses it: set existingClientBuys to \"splice_or_open\" or \"open\", or turn clientTrustsLsp off.";
         }
       ]
       ++ map (k: {

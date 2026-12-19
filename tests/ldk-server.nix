@@ -79,8 +79,7 @@ in
             "client_trusts_lsp": False,
             "disable_client_reserve": True,
             "inbound_splice_min_depth": 1,
-            "outbound_splice_min_depth": 0,
-            "splice_fallback": "fail_payment",
+            "existing_client_buys": "splice_or_fail",
         }, config["liquidity"]
         node = config["node"]
         assert node["enable_zero_fee_commitments"] is True, node

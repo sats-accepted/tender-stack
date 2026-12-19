@@ -87,6 +87,15 @@ in
             client_trusts_lsp = false
             disable_client_reserve = false
           ''
+          # The fork's splice keys make this one required.
+          + (
+            if nodes.network.services.lsp.ldk-server.regtest.package.lsp.lsps2Splice or false then
+              ''
+                existing_client_buys = "open"
+              ''
+            else
+              ""
+          )
         else
           "";
     in

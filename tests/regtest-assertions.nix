@@ -170,8 +170,7 @@ let
           clientTrustsLsp
           disableClientReserve
           inboundSpliceMinDepth
-          outboundSpliceMinDepth
-          spliceFallback
+          existingClientBuys
           ;
       };
       expected = {
@@ -186,8 +185,7 @@ let
         clientTrustsLsp = false;
         disableClientReserve = true;
         inboundSpliceMinDepth = 1;
-        outboundSpliceMinDepth = 0;
-        spliceFallback = "fail_payment";
+        existingClientBuys = "splice_or_fail";
       };
     };
     testWallet = {

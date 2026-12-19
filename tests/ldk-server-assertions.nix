@@ -57,8 +57,7 @@ let
   lsps2Of = settings: (configWith (regtest settings)).services.lsp.ldk-server.regtest.lsps2;
   splices = l: [
     l.inboundSpliceMinDepth
-    l.outboundSpliceMinDepth
-    l.spliceFallback
+    l.existingClientBuys
   ];
 
   wrong = lib.runTests {
@@ -103,9 +102,29 @@ let
       expr = splices (lsps2Of { });
       expected = [
         1
-        0
-        "fail_payment"
+        "splice_or_fail"
       ];
+    };
+    testForkWithoutExistingClientBuys = {
+      expr = failing (regtest {
+        lsps2.existingClientBuys = null;
+      });
+      expected = [ "services.lsp.ldk-server.regtest.lsps2.existingClientBuys" ];
+    };
+    testClientTrustsLspSpliceOrFail = {
+      expr = failing (regtest {
+        lsps2.clientTrustsLsp = true;
+      });
+      expected = [ "services.lsp.ldk-server.regtest.lsps2.existingClientBuys" ];
+    };
+    testClientTrustsLspSpliceOrOpen = {
+      expr = failing (regtest {
+        lsps2 = {
+          clientTrustsLsp = true;
+          existingClientBuys = "splice_or_open";
+        };
+      });
+      expected = [ ];
     };
     testForkLsps2Off = {
       expr = failing (regtest {
@@ -122,7 +141,6 @@ let
         package = upstream;
       });
       expected = [
-        null
         null
         null
       ];
@@ -144,7 +162,7 @@ let
     testUpstreamSplice = {
       expr = failing (regtest {
         package = upstream;
-        lsps2.spliceFallback = "open_channel";
+        lsps2.existingClientBuys = "open";
       });
       expected = [ ];
     };
@@ -172,12 +190,12 @@ let
         );
       expected = [ ];
     };
-    testLsps2WithoutSpliceFallback = {
+    testLsps2WithoutExistingClientBuys = {
       expr = failing (regtest {
         package = lsps2Only;
-        lsps2.spliceFallback = "open_channel";
+        lsps2.existingClientBuys = "open";
       });
-      expected = [ "services.lsp.ldk-server.regtest.lsps2.spliceFallback" ];
+      expected = [ "services.lsp.ldk-server.regtest.lsps2.existingClientBuys" ];
     };
     testLsps2WithoutSplice = {
       expr = [
@@ -195,7 +213,6 @@ let
         [
           null
           null
-          null
         ]
       ];
     };
@@ -204,12 +221,12 @@ let
         package = lsps2Only;
         lsps2 = {
           inboundSpliceMinDepth = 1;
-          outboundSpliceMinDepth = 0;
+          existingClientBuys = "splice_or_fail";
         };
       });
       expected = [
         "services.lsp.ldk-server.regtest.lsps2.inboundSpliceMinDepth"
-        "services.lsp.ldk-server.regtest.lsps2.outboundSpliceMinDepth"
+        "services.lsp.ldk-server.regtest.lsps2.existingClientBuys"
       ];
     };
     testBinaries = {

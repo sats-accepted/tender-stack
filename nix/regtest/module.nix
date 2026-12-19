@@ -135,6 +135,12 @@ let
       client_trusts_lsp = false
       disable_client_reserve = false
     ''
+    # The fork's splice keys make this one required.
+    +
+      optionalString ((lsp.package.lsp.lsps2Service or false) && (lsp.package.lsp.lsps2Splice or false))
+        ''
+          existing_client_buys = "open"
+        ''
   );
 
   # The admin API listens on loopback alone (spec 05); this carries it to `listener`.

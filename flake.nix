@@ -8,9 +8,9 @@
       url = "github:Blockstream/electrs/a5e1bd6ed265a23e2be7a414ad9cc4d0fedab8d7";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Tag tender-lsp-2, on the fork's wallet-0.3 branch (LDK 0.3).
+    # Tag tender-lsp-3, on the fork's wallet-0.3 branch (LDK 0.3).
     ldk-server = {
-      url = "github:amackillop/ldk-server/ba5c446e3abdb38ea4bdc68e3c7512ee5becbf4e";
+      url = "github:amackillop/ldk-server/3c4a6569dd5fb0504f607525ecb0805e08a4e168";
       flake = false;
     };
     # Upstream's main on 2026-12-09; it has no tags.
@@ -205,7 +205,7 @@
                 splice = pkgs.writeText "splice.toml" (
                   lsps2
                   + ''
-                    splice_fallback = "fail_payment"
+                    existing_client_buys = "splice_or_fail"
                   ''
                 );
               }
@@ -223,7 +223,7 @@
                 done
                 if ldk-server $splice 2> err; then exit 1; else status=$?; fi
                 [ "$status" -eq 255 ]
-                grep -q 'unknown field `splice_fallback`' err
+                grep -q 'unknown field `existing_client_buys`' err
                 touch $out
               '';
 
@@ -490,8 +490,8 @@
           inherit (pkgs) fulcrum;
           ldk-server = pkgs.callPackage ./nix/ldk-server/package.nix {
             src = ldk-server;
-            version = "0.1.0-unstable-2026-12-05";
-            cargoHash = "sha256-bvldLUL/CC/AuNl+x6ciYkEDcvnxywnKu8lZiFtCvuw=";
+            version = "0.1.0-unstable-2026-12-15";
+            cargoHash = "sha256-plrq3f7noN/X41qrutSu3THVh/S3nypN5DeEg0rxP64=";
             homepage = "https://github.com/amackillop/ldk-server";
             lsps2Service = true;
             lsps2Splice = true;

@@ -133,6 +133,7 @@ in
     max_payment_size_msat = 0
     client_trusts_lsp = false
     disable_client_reserve = false
+    existing_client_buys = "open"
     """
         server.succeed(f"mkdir -p /var/lib/ldk-{name} && cat > /var/lib/ldk-{name}/config.toml << 'EOF'\n{config}\nEOF")
         server.succeed(f"systemctl start ldk-{name}")
@@ -283,17 +284,20 @@ in
         wait_log("ldk-server-regtest", "Failed to select confirmed UTXOs: Insufficient funds")
         assert the_channel()["channel_value_sats"] == 2000
 
-    with subtest("a second receive splices in; the LSP locks at once, the client at its own depth"):
+    with subtest("a second receive splices in; both lock at once and the payment completes unconfirmed"):
         mine(1)
         lsp_wallet_synced()
+        height = int(server.succeed("bitcoin-cli-regtest getblockcount"))
         payment = pay(1010102)
         wait_log("ldk-server-regtest", "Splicing 2000sats into channel")
         wait_log("ldk-server-regtest", "to our peer upon exchanging tx_signatures")
-        wait_log("ldk-client", "Waiting for enough confirmations to send splice_locked")
+        # ldk-node locks a trusted peer's splices on a zero-conf channel at once (spec 05, Evidence).
+        wait_log("ldk-client", "to our peer upon exchanging tx_signatures")
         splice = broadcast_splice(1)
         fee, change = splice_tx(splice)
-        mine_with(splice, 6)
         assert outcome(payment) == "SUCCEEDED"
+        assert int(server.succeed("bitcoin-cli-regtest getblockcount")) == height
+        mine_with(splice, 6)
         # The channel grows 2 sat beyond the LSP's amount (spec 05, Evidence).
         assert splice_amounts(1, 2000) == (2000, 2002)
         assert fee == 251, fee
