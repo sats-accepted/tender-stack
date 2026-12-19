@@ -203,17 +203,20 @@ does not own:
   channel's funds (spec 01's finding for VSS holds here).
 - A zero-fee commitment confirms only with a fee-paying child: with no
   confirmed wallet coins the node broadcasts nothing for it.
-- Inferred from the code in Evidence, untested: no splice on an LSPS2
-  client channel can be fee-bumped by RBF, the client's own deposits and
-  sends included. The LSP's config for those channels has, by default,
-  `outbound_splice_min_depth = 0`, and rust-lightning then refuses RBF
-  on the channel, both to start one and when the client asks; it
-  refuses it too, whatever the depths, on a channel opened at 0
-  confirmations. A splice that pays too little waits to confirm, and a
-  JIT splice-in queued behind it waits for it to lock. At
-  `tender-lsp-2`, RBF and the JIT splice-in exclude each other on a
-  channel: the LSP splices a buy only into a channel at outbound depth
-  0.
+- Inferred from the code in Evidence, untested: a splice only the LSP
+  adds inputs or outputs to on an LSPS2 client channel cannot be
+  fee-bumped by RBF. The build locks those at 0 confirmations, and
+  rust-lightning refuses RBF of a pending splice that locks at 0, both
+  to start one and when the peer asks. A splice the client adds to,
+  alone or with the LSP, locks on the LSP's side at
+  `inbound_splice_min_depth`; above 0, the LSP accepts the client's RBF
+  of it, and the client may start one if its own depth for the splice
+  is above 0 too, until either side sends `splice_locked` or a
+  candidate confirms. A JIT splice-in that arrives while a splice only
+  one side adds to is pending waits for that splice to lock, so a
+  client's splice that pays too little holds the buy back until it
+  locks. Behind a splice both sides add to, the splice-in may become an
+  RBF of it instead (untraced).
 - The LSP opens and splices only with confirmed coins. A buy that
   arrives before its last open or splice confirms fails back, unless the
   wallet holds another confirmed coin: the LSP's coins in several
@@ -267,6 +270,11 @@ does not own:
   `minOpeningFeeMsat` below 2% of `minPaymentSizeMsat`, and
   `minPaymentSizeMsat` at least 1,000,000, from where rounding the fee up
   to a msat cannot take it to 2%. The module does not check it.
+- `lsps2.inboundSpliceMinDepth` stays at 1 or more. At 0 a splice only
+  the client adds inputs or outputs to locks at once on the LSP's side,
+  and rust-lightning then refuses its RBF, so the client could not
+  fee-bump its own deposits and sends (Evidence). The module does not
+  check it.
 
 ## Evidence
 
@@ -518,9 +526,11 @@ below at their new lines.
   into the channel too: under 294 sat plus the fee of that output.
 - Splice depths: `inbound_splice_min_depth` counts "splices this node
   does not contribute inputs or outputs to", `outbound_` those it does
-  (LN src/config.rs:384-395); at zero "the splice can be considered
-  locked in before its funding transaction confirms, so RBFing splices
-  will not be possible" (RL lightning/src/util/config.rs:656-671).
+  (LN src/config.rs:384-395). At 8653ce2e1, at zero "the splice can be
+  considered locked in before its funding transaction confirms, so
+  RBFing a splice whose resulting depth is zero will not be possible.
+  An RBF of a splice locks after at least one confirmation, whatever
+  this setting." (RL lightning/src/util/config.rs:656-673).
 - What the depths do on a client channel, read 2026-12-14. Found:
   - RL takes a splice's depth before `splice_locked` as the larger of
     the settings for each side that contributes: outbound if this node
@@ -533,22 +543,41 @@ below at their new lines.
     outbound depth 0 (:1681-1682, 1839-1857), else falls back
     (`OutboundSpliceRequiresConfirmations`, :1764-1766, 1827-1832). It
     ranks a channel with a negotiated splice below one without, and
-    still picks it (:1834-1835, 1859-1860).
-  - RL refuses RBF on a channel opened at 0 confirmations, "has
-    option_zeroconf, cannot RBF" (RL channel.rs:13602-13607): the LSP
-    takes the client's `minimum_depth` from `accept_channel` when
-    `trust_own_funding_0conf` is on (:5428-5432), RL's default
-    (lightning/src/util/config.rs:412), which neither LN nor LS
-    changes. It refuses RBF too on any channel whose inbound or
-    outbound splice depth is 0, "has a zero-conf splice setting, cannot
-    RBF" (channel.rs:13608-13615), both to start one
-    (`can_initiate_rbf`, :13652-13653) and on the peer's `tx_init_rbf`
-    (:14425-14426), and once either side has sent `splice_locked` or a
-    candidate has confirmed (:13672-13690, 14444-14460). The checks are
-    upstream's: RL ed992d1e, on upstream's `0.3`, is a "Backport of
-    17f682e1" from rust-lightning's main, and says "Any zero-conf
-    setting (the channel's own `minimum_depth` or either splice knob)
-    still does" disable RBF. BOLT 2 (master, read 2026-12-14 in bkb),
+    still picks it (:1834-1835, 1859-1860). At 8902f239 the outbound
+    depth it writes is always 0 (:197, 232, 1354), so every LSPS2 client
+    channel qualifies, and the ranking is unchanged (:1873-1875).
+  - At d94367cb (`tender-lsp-2`) RL refused RBF on a channel opened at
+    0 confirmations, "has option_zeroconf, cannot RBF" (RL channel.rs:
+    13602-13607), and on any channel whose inbound or outbound splice
+    depth was 0 (:13608-13615). Upstream's checks: RL ed992d1e, on
+    upstream's `0.3`, is a "Backport of 17f682e1" from rust-lightning's
+    main, and says "Any zero-conf setting (the channel's own
+    `minimum_depth` or either splice knob) still does" disable RBF.
+  - At 8653ce2e1 (`tender-lsp-3`), read 2026-12-20, the fork decides RBF
+    per splice (RL 24fb1e247, "Decide splice RBF eligibility per
+    splice"). `is_rbf_compatible` refuses it on a channel of the
+    `option_zeroconf` channel type, and on a pending splice any of whose
+    candidates has a depth of 0 at this end, "has a pending splice that
+    locks at zero confirmations, cannot RBF" (RL lightning/src/ln/
+    channel.rs:13703-13725). Both starting one (`can_initiate_rbf`,
+    :13767-13768) and the peer's `tx_init_rbf` (:14552-14553) check it,
+    and both refuse once either side has sent `splice_locked` or a
+    candidate has confirmed (:13793-13811, 14571-14587). A candidate's
+    depth is that of the sides contributing (:5224-5239), and an RBF
+    round's is at least 1 (:10121-10130). The channel's own
+    `minimum_depth` no longer counts: a JIT channel the LSP opens at 0
+    confirmations lacks `option_zeroconf`, which RL never proposes
+    (:17029-17061); the JIT channels on mutinynet below were of bits
+    40/46. So on an LSPS2 client channel, at the module's defaults, a
+    splice only the LSP adds to locks at 0 and cannot be bumped, and one
+    the client adds to locks at 1 on the LSP's side and can. With a
+    client's own `contribute_only_to_own_splices` off, LDK's default
+    (RL lightning/src/util/config.rs:737), a client's queued
+    contribution joins the LSP's splice as acceptor (channel.rs:
+    14392-14398, 14431); a JIT splice-in queued behind a splice both
+    sides add to may then be made an RBF of it (:13739-13765), whether
+    LN's feerate clears the RBF minimum untraced. BOLT 2 (master, read
+    2026-12-14 in bkb),
     "The `tx_init_rbf` Message", Rationale: "Since splice transactions
     always spend the current channel funding output, the RBF attempts
     automatically double-spend each other. We thus disallow RBF when
