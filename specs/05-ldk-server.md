@@ -810,11 +810,13 @@ below at their new lines.
   2026-12-20: LN 8902f239 (from upstream ldk-node cedbb62, "Bump LDK to
   v0.3.0-rc5") gives a channel that needs no confirmations, and whose
   depths the node's config leaves unset, an outbound depth of 0 and, if
-  the node trusts the peer for zero-conf channels, an inbound depth of
-  0 (LN src/config.rs:949-982). It applies this at `ChannelPending` and
-  at start (src/event.rs:2591-2610, src/lib.rs:379-395), except to a
+  the node trusts the peer for zero-conf channels, an inbound depth of 0
+  (LN src/config.rs:949-982). It applies this at `ChannelPending` and at
+  start (src/event.rs:2591-2610, src/lib.rs:379-395), except to a
   channel whose depths its own LSPS2 service sets (src/lib.rs:3486-
-  3492). The node trusts a peer named in `trusted_peers_0conf` or an LSP
+  3492), an exception the fork adds: cedbb62's
+  `apply_zero_conf_splice_min_depths` (its src/lib.rs:3250) has none.
+  The node trusts a peer named in `trusted_peers_0conf` or an LSP
   configured with `trust_peer_0conf` (src/lib.rs:3474-3479). LS sets
   neither depth in ldk-node's config: in ldk-server/src at 3c4a656,
   `git grep splice_min_depth` finds the LSPS2 section and
