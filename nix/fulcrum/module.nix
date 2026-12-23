@@ -82,7 +82,7 @@ in
       type = types.package;
       default = packages.${pkgs.stdenv.hostPlatform.system}.fulcrum;
       defaultText = literalMD "this flake's `packages.fulcrum`";
-      description = "Fulcrum for ${name}, run as its `bin/Fulcrum`. The default speaks Electrum protocol 1.6, which an ldk-node client on zero-fee commitments requires. A build that does not know one of the keys the module writes ignores it, `peering = false` included.";
+      description = "Fulcrum for ${name}, run as its `bin/Fulcrum`. The default speaks Electrum protocol 1.6, the first with the package broadcast a client on zero-fee commitments needs. A build that does not know one of the keys the module writes ignores it, `peering = false` included.";
     };
 
     dbMem = mkOption {
