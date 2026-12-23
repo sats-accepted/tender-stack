@@ -627,10 +627,10 @@ below at their new lines.
   locked too, a double-spend of one of those inputs would void the
   splice the channel now runs on. The 1 narrows that to a reorg of the
   confirming block.
-- Electrum and Esplora sources submit v3 packages too, and LN checks the
-  server supports it (LN src/chain/electrum.rs:414,
-  src/chain/esplora.rs:96-110, src/chain/mod.rs:714-731). Read
-  2026-12-06.
+- An Esplora source submits v3 packages too, and where zero-fee
+  commitments are required LN probes the server for `submitpackage`
+  support (LN src/chain/esplora.rs:98-121, 487-495,
+  src/chain/mod.rs:606-623 at 8902f239, read 2026-12-23).
 - `tests/ldk-server.nix`, 2026-12-06, re-run 2026-12-07 at
   `tender-lsp-2`, 2026-12-12 with bitcoind deriving the user's HMAC
   from the password file and 2026-12-20 at `tender-lsp-3`: on regtest

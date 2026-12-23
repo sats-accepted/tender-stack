@@ -4,9 +4,9 @@
 
 The first caller is an ldk-node client whose chain source cannot verify
 gossip: ldk-node builds its P2P gossip verifier only over a bitcoind
-chain source, so on Electrum or Esplora it takes the graph unverified,
-or from a rapid gossip sync (RGS) server, which verifies each channel
-against its own bitcoind. `nixosModules.rgs` runs
+chain source, so on Esplora it takes the graph unverified, or from a
+rapid gossip sync (RGS) server, which verifies each channel against its
+own bitcoind. `nixosModules.rgs` runs
 lightningdevkit/rapid-gossip-sync-server for such a client, one
 instance per network: mainnet, mutinynet (a custom signet) and regtest.
 RGS only writes snapshot files, so the module serves them over HTTP

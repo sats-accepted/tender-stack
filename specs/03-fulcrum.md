@@ -2,23 +2,26 @@
 
 ## Motivation
 
-The first caller is a wallet built on ldk-node that reads the chain
-through an Electrum server. `nixosModules.fulcrum` runs Fulcrum over
-this repository's bitcoind (spec 02), one instance per network under
+For clients that read the chain through an Electrum server. The first
+caller was a wallet built on ldk-node, which has since dropped its
+Electrum source (Evidence); an ldk-node client without one uses Esplora
+(spec 06). `nixosModules.fulcrum` runs Fulcrum over this repository's
+bitcoind (spec 02), one instance per network under
 `services.lsp.fulcrum.<network>`, for clients on the LAN or the host. It
 serves mainnet and mutinynet, and regtest for a client's own VM tests.
 
 Rejected:
 - Fulcrum 1.12.0.1 and older: they speak Electrum protocol up to 1.5.3,
-  and ldk-node refuses to start against a server below 1.6 once it uses
-  zero-fee-commitment channels. See `git log --grep 'Electrum 1.6'`.
+  and ldk-node at fb63dfe, which still has an Electrum source, refuses to
+  start against a server below 1.6 once it uses zero-fee-commitment
+  channels. See `git log --grep 'Electrum 1.6'`.
 - An RPC user for Fulcrum: it needs a secret in sops and a whitelist of
   every call Fulcrum makes. The cookie needs neither, and only Fulcrum
   is in its group.
 - Peering: Fulcrum treats signet as testnet, so it would dial testnet3's
   Electrum servers, which serve another chain. On mainnet it would
   query public servers and reach out to new ones to build a peer list
-  for clients, and ldk-node never asks for that list.
+  for clients, and ldk-node's Electrum source never asks for that list.
 
 ## Behaviour
 
@@ -100,7 +103,7 @@ it, as spec 01 does.
   so the interfaces named must reach only clients the host trusts.
 - Fulcrum takes signet for testnet: addresses are encoded as testnet's.
 - Where bitcoind has no fee estimate, Fulcrum answers `-1`, and
-  ldk-node then falls back to 1 sat/vB.
+  ldk-node's Electrum source then falls back to 1 sat/vB.
 - Fulcrum ignores configuration keys it does not know, so a misspelt key
   changes nothing; `tests/fulcrum-lan.nix` checks the behaviour each key
   is there for, with the default package. A package a deployment sets
@@ -122,12 +125,27 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   nixos-26.11 (d33083e7) ships Fulcrum 2.1.4 built against `rocksdb_9_10`
   with `meta.mainProgram = "Fulcrum"`
   (`pkgs/by-name/fu/fulcrum/package.nix:38,55,73`, checked 2026-12-19).
+- Electrum's `blockchain.transaction.broadcast_package` was "Added in
+  version 1.6" (electrum-protocol.readthedocs.io, Protocol Methods,
+  2026-12-23). A zero-fee commitment that pays no fee needs it: BOLT 3
+  at 444805d1, "`shared_anchor` Output (zero_fee_commitments)", has the
+  anchor "spent by anyone to provide incentive to mine the transaction,
+  using child-pays-for-parent", and Bitcoin Core v32.1 takes a client's
+  broadcast below the mempool's minimum fee rate only inside a package
+  (src/validation.cpp:942-945, read 2026-12-23).
+- ldk-node removed its Electrum source in a030ec3 "Drop support for
+  Electrum chain syncing" (2026-12-08): "Nodes previously syncing via
+  Electrum need to switch to an Esplora or Bitcoin Core chain source."
+  Its tag v0.7.1 (2026-10-12) still has src/chain/electrum.rs, and
+  v0.8.0-rc.1 (2026-12-15) does not (read 2026-12-23). The ldk-node
+  entries below cite commits that still had the source.
 - ldk-node checks the negotiated protocol against 1.6 and fails with
   `ChainSourceNotSupported` when zero-fee-commitment support is
   required: lightningdevkit/ldk-node fb63dfe src/chain/electrum.rs:49,
-  350-399, src/lib.rs:343-364,421-429.
+  350-399, src/lib.rs:343-364,421-429. The check came in cc37430
+  (2026-10-22); v0.7.1 has none (2026-12-23).
 - ldk-node falls back to 1 sat/vB when an estimate is missing or lower:
-  ldk-node fb63dfe src/chain/electrum.rs:819-824. Fulcrum answered
+  ldk-node fb63dfe src/chain/electrum.rs:819-825. Fulcrum answered
   `blockchain.estimatefee` with `-1` over an offline mutinynet bitcoind,
   2026-11-25.
 - Fulcrum maps Core's chain `signet` to testnet: src/BTC.cpp:176. With

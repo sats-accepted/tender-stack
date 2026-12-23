@@ -3,8 +3,8 @@
 ## Motivation
 
 The chain source for this repository's services and their clients: an
-Electrum server first, for a wallet that speaks Electrum, and later an
-LDK Server node that reads bitcoind's REST and RPC directly.
+Electrum server first, for a wallet that spoke Electrum then, and later
+an LDK Server node that reads bitcoind's RPC directly.
 `nixosModules.bitcoind` runs one bitcoind per network under
 `services.lsp.bitcoind.<network>`, on nixpkgs' `services.bitcoind`, whose
 instance name sets the unit, user and data directory. It runs mainnet
