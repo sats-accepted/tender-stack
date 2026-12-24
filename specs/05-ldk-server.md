@@ -150,16 +150,16 @@ Rejected:
   `keys_mnemonic`, the seed, written 0600 on first start. The seed's
   words are never logged; its path is, once.
 - ldk-node's SQLite store (`<network>/ldk_node_data.sqlite`) runs in
-  `WAL` mode with `synchronous=FULL` (durable across power cuts,
-  inferred from SQLite's `PRAGMA synchronous` docs, untested),
-  creating `-wal` and `-shm` sidecar files beside it. On first start
-  against an existing `DELETE`-mode database, SQLite switches it to
-  `WAL` in place. The node refuses to start if SQLite reports a
-  different effective `journal_mode` or `synchronous` level, and lazy
-  removals of superseded channel-monitor updates run in one background
-  SQLite transaction per batch instead of one commit per removal
-  (removals queued while a batch runs go into the next batch; both
-  inferred from source, untested; Evidence).
+  `WAL` mode with `synchronous=FULL` (durable across abrupt power-off,
+  Evidence), creating `-wal` and `-shm` sidecar files beside it. On
+  first start against an existing `DELETE`-mode database, SQLite
+  switches it to `WAL` in place. The node refuses to start if SQLite
+  reports a different effective `journal_mode` or `synchronous` level
+  (inferred from source, untested; Evidence). Superseded channel-monitor
+  updates are pruned lazily past 100 updates (Evidence), running in one
+  background SQLite transaction per batch with removals queued
+  mid-batch going into the next batch (transaction batching and
+  next-batch queueing inferred from source, untested; Evidence).
 - Core dumps are off (`LimitCORE=0`): one would hold the seed.
 - P2P listens on `bindAddress` (default 127.0.0.1) and `port` (mutinynet
   39735, regtest 19735). The module opens `port` on
@@ -184,10 +184,10 @@ does not own:
 - the seed's backup: the host copies `keys_mnemonic` once, off the
   machine. Nothing else in the state directory is backed up. Any copy of
   `ldk_node_data.sqlite` (for example, before an upgrade) stops
-  `ldk-server` cleanly first (inferred from source, untested, to
-  checkpoint and unlink `-wal` once the last store reference drops) and
-  verifies `ldk_node_data.sqlite-wal` is absent; if `-wal` remains (or
-  while the node is running), copy `ldk_node_data.sqlite` and
+  `ldk-server` cleanly first so SQLite checkpoints and unlinks `-wal`
+  once the last store reference drops (Evidence), and verifies
+  `ldk_node_data.sqlite-wal` is absent; if `-wal` remains (or while the
+  node is running), copy `ldk_node_data.sqlite` and
   `ldk_node_data.sqlite-wal` together as a consistent snapshot, or use
   SQLite's online backup API;
 - the RGS server, if one is named;
@@ -905,7 +905,7 @@ below at their new lines.
 - Batched lazy removals in LN `af4574f`, read 2026-12-25:
   `MonitorUpdatingPersisterAsync` writes a full monitor every
   `PERSISTER_MAX_PENDING_UPDATES = 100` updates (LN
-  `src/builder.rs:124, 2147`; RL `lightning/src/util/persist.rs:1798-1840`)
+  `src/builder.rs:124, 2147`; RL `lightning/src/util/persist.rs:1798-1840, 1922`)
   and calls `KVStore::remove(..., lazy = true)` only after the
   full-monitor write completes. `SqliteStore::remove` with `lazy = true`
   queues into `lazy_removals` (LN `src/io/sqlite_store/mod.rs:235-262,
@@ -914,8 +914,9 @@ below at their new lines.
   transaction per batch (removals queued while a batch runs start a new
   task for the next batch, `:707-725`), asserting `is_autocommit()`
   afterward (`:786`); non-lazy removals remain synchronous.
-- Shutdown and checkpoint path, read 2026-12-25 (source-read, runtime
-  checkpoint untested): on `SIGTERM`, LS breaks its event loop, notifies
+- Shutdown and checkpoint path, read 2026-12-25 (clean-stop checkpoint
+  verified in `tests/ldk-server-upgrade.nix` below): on `SIGTERM`, LS
+  breaks its event loop, notifies
   `shutdown_tx` and `systemd::notify_stopping()`, and calls
   `node.stop()` (`ldk-server/src/main.rs:773-786`), which stops peers,
   background tasks (5 s timeout, LN `src/config.rs:196`) and LDK's
@@ -933,19 +934,40 @@ below at their new lines.
   (`libsqlite3-sys-0.28.0/sqlite3/sqlite3.c:66969-67033`) to passively
   checkpoint the WAL and unlink `-wal` and `-shm` on clean close of the
   last connection.
-- `tests/ldk-server-upgrade.nix`, 2026-12-25: `previous` runs
-  `tender-lsp-3` (`3c4a656`, LN `8902f23`, which sets no `journal_mode`
-  pragma; `lsps2Splice = true`) with `existing_client_buys = "open"` on
-  its helper peers; the specialisation switches `package` to
-  `tender-lsp-4` (`a691f31`, LN `af4574f`, which refuses to start unless
-  effective `journal_mode` is `wal` and `synchronous` is `FULL`) under
-  full module hardening. The unit restarts on the new binary, logs
-  `Starting ldk-server version 0.1.0 (a691f31320f4d91ed2d2e90f843dfd7bbeb59ec2)`,
-  keeps both channels (`1,000,000` and `99,002` sat, identical ids,
-  capacities and usability) and balances (`4,999,900,591` sat on-chain,
-  `99,202` sat Lightning), and routes a `1,000,000` msat payment to the
-  client. This shows `tender-lsp-3`'s store upgraded in place onto
-  `af4574f` under full module hardening.
+- `tests/ldk-server-upgrade.nix`, 2026-12-25: `package` (`tender-lsp-4`,
+  `a691f31`, LN `af4574f`) is the base configuration and `previous`
+  (`tender-lsp-3`, `3c4a656`, LN `8902f23`, setting no `journal_mode`
+  pragma; `lsps2Splice = true`) is a specialisation whose helper peers
+  set `existing_client_buys = "open"`, under full module hardening.
+  - Pre-upgrade (`tender-lsp-3`): after opening the JIT channel and
+    splicing `59,400` sat in, `ldk_node_data.sqlite` header bytes 18-19
+    are `(1, 1)` (rollback/`DELETE` mode), with no `-wal` or `-shm`.
+  - Post-upgrade (`tender-lsp-4`): switching to the base config restarts
+    the unit on `a691f31320f4d91ed2d2e90f843dfd7bbeb59ec2`, flips header
+    bytes 18-19 to `(2, 2)` (`WAL` mode) in place with `-wal` and `-shm`
+    present, keeps both channels (`1,000,000` and `99,002` sat,
+    identical ids, capacities and usability) and balances
+    (`4,999,900,591` sat on-chain, `99,202` sat Lightning), and routes
+    `1,000,000` msat to the client (outbound `20,800,000` msat).
+  - Past `PERSISTER_MAX_PENDING_UPDATES = 100`: routing 19 payments of
+    `10,000` msat pushed `update_id` to `107` on the client channel and
+    `105` on the payer channel with zero lazy-removal or cleanup errors.
+  - Abrupt power-off: after one more settled `10,000` msat payment
+    (client outbound `21,000,000` msat), stopping `ldk-client`,
+    `ldk-payer`, and `bitcoind-regtest` flushed regtest chainstate while
+    `ldk-server-regtest` remained running on the same PID with a
+    `4,124,152`-byte `-wal`. Calling `server.crash()` then
+    `server.start()` recovered identical channel state, balances, and
+    client outbound (`21,000,000` msat), and routed another `10,000`
+    msat payment (client outbound `21,010,000` msat).
+  - Clean stop: `systemctl stop ldk-server-regtest` exited in 0.07 s with
+    both `-wal` and `-shm` unlinked, header bytes 18-19 still `(2, 2)`,
+    and `PRAGMA integrity_check` returning `ok`. Read-only inspection of
+    `monitor_updates` showed only post-100 rows left:
+    `07b821cb42b11eb785dbd524069e76646f7a7c527e79248f1b15ee22a672440c_1`
+    had 17 rows (`101..=117`) and
+    `d0c0cb80dad4d490a4e891be7943ca8077b7abcddb054a0eb87030af0c961b21_0`
+    had 15 rows (`101..=115`), showing `0..=100` were pruned.
 
 ## Open questions
 
