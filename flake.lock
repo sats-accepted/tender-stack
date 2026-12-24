@@ -127,17 +127,17 @@
     "rgs": {
       "flake": false,
       "locked": {
-        "lastModified": 1791327894,
-        "narHash": "sha256-WLjdOkPtgZlIRTVvQmbTxzLlLC9oYCZglrHEszK9do4=",
+        "lastModified": 1798135531,
+        "narHash": "sha256-mIHkrF8cMrm+GQMW/76xg9MWy0VWtXJCkzBX2Bk1WvA=",
         "owner": "amackillop",
         "repo": "rapid-gossip-sync-server",
-        "rev": "5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e",
+        "rev": "79588567ef50b50bbe69a6e6480f857fd47685e5",
         "type": "github"
       },
       "original": {
         "owner": "amackillop",
         "repo": "rapid-gossip-sync-server",
-        "rev": "5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e",
+        "rev": "79588567ef50b50bbe69a6e6480f857fd47685e5",
         "type": "github"
       }
     },

@@ -12,10 +12,13 @@ instance per network: mainnet, mutinynet (a custom signet) and regtest.
 RGS only writes snapshot files, so the module serves them over HTTP
 with nginx, at the URL shape the client asks for.
 
-The default package carries one patch, upstream PR #109, on the fork's
-branch `v2-reference-symlink`: without it, the empty delta a v2 client
-asks for right after a sync is missing, and the client's next poll
-fails.
+The default package carries two patches on the fork's branch `lsp`
+(`79588567ef50`): upstream PR #109 (`v2-reference-symlink`, `5e9bf58`),
+without which the empty delta a v2 client asks for right after a sync
+is missing and its next poll fails; and the cached-graph restart
+catch-up fix (`cached-graph-catchup`, `cedf7f9`), without which
+restarting from a populated `network_graph.bin` stalls before the
+snapshotter starts until a peer sends a new `channel_announcement`.
 
 Rejected:
 - Sharing VSS's PostgreSQL (spec 01): RGS never deletes, so on mainnet
@@ -47,12 +50,18 @@ Rejected:
   connected it exits, and systemd restarts it after 30 s.
 - Snapshots begin once RGS has taken gossip from a peer and a 5 s window
   brings fewer than 20 new messages, and then 5 s after each multiple
-  of 3 h since the Unix epoch (00:00 UTC, 03:00, …). Each generation
-  writes v1 and v2 snapshots under `/var/lib/rgs-<network>/snapshots`
-  and links `symlinks/<timestamp>.bin` and `symlinks/v2/<timestamp>.bin`,
-  `0.bin` being the full graph. With the default package the
-  snapshot's own reference timestamp is linked in both; upstream links
-  it in v1 alone (Evidence).
+  of 3 h since the Unix epoch (00:00 UTC, 03:00, …). With the default
+  package, restarting from a live `network_graph.bin` counts
+  post-pruning cached channels and updates toward catch-up (still
+  waiting at least two 5 s iterations and draining any backlog below 20
+  messages per 5 s) and writes `network_graph.bin` before starting the
+  snapshotter; upstream counts wire-received gossip alone (Evidence).
+  Each generation writes v1 and v2 snapshots under
+  `/var/lib/rgs-<network>/snapshots` and links
+  `symlinks/<timestamp>.bin` and `symlinks/v2/<timestamp>.bin`, `0.bin`
+  being the full graph. With the default package the snapshot's own
+  reference timestamp is linked in both; upstream links it in v1 alone
+  (Evidence).
 - RGS logs to the journal, minus the two lines it writes per 3-hour
   step and per link (`i: …` and `Symlinking: …`): the unit discards
   them before journald's rate limit counts them.
@@ -72,9 +81,8 @@ Rejected:
   RGS's files in it are readable by group `rgs-<network>`.
 - `rgs-<network>.service` keeps `/run/rgs-<network>` (mode 0750) with
   `RuntimeDirectoryPreserve=restart`, so systemd keeps the directory
-  and its mtime across automatic and manual restarts (manual restart
-  inferred from `systemd.exec(5)`; automatic restart VM-tested) and
-  removes it on a clean stop.
+  and its mtime across automatic and manual restarts and removes it on
+  a clean stop.
 - `rgs-<network>-freshness-check.service` (oneshot) and
   `rgs-<network>-freshness-check.timer` (`OnCalendar=hourly`) check
   that `symlinks/v2/0.bin` is non-empty and `symlinks/update_time.txt`
@@ -150,6 +158,14 @@ first five connections alone, and an eclair node does not answer.
   links that timestamp as a 3-hour step, so for up to 3 h after each
   generation its hourly polls fail and it keeps the graph it has
   (inferred from the link rule above; untested).
+- `package` lacks the cached-graph restart fix: restarting RGS with a
+  populated `network_graph.bin` stalls before the snapshotter starts
+  until a peer sends a new `channel_announcement`, leaving nginx
+  serving stale snapshots with HTTP 200 until
+  `rgs-<network>-freshness-check.service` fails once `update_time.txt`
+  ages past `freshnessCheck.maxAge` (inferred from `src/tracking.rs:123`
+  and `src/downloader.rs:64,101` at `5e9bf584934f`; untested in VM
+  tests after moving to `79588567ef50`).
 - The state is lost: RGS resyncs from peers. Clients see the full graph
   again only once RGS's first snapshot is written.
 - RGS stops publishing new snapshots while remaining active:
@@ -389,6 +405,39 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   owned by `rgs-regtest`. `systemd-analyze security --offline=true`
   scores `rgs-regtest-freshness-check.service` at 0.2 (`SAFE`);
   `tests/rgs.nix` checks `--threshold=2`.
+- Read 2026-12-25: at `5e9bf584934f` (upstream `3980d6e` catch-up
+  logic), `src/downloader.rs:64,101` increments `router.counter` only
+  on newly received wire messages, and `src/tracking.rs:123` requires
+  `previous_announcement_count > 0 && previous_update_count > 0 && counter.channel_updates > 1`.
+- Read 2026-12-25: RGS at `79588567ef50` (fork branch `lsp`: PR #109
+  `5e9bf58` plus cached-graph catch-up `cedf7f9`).
+  `src/lib.rs:81-87,124-151,156-183,187-201` reads cached
+  `network_graph.bin` on start, calls
+  `remove_stale_channels_and_tracking()` before backfilling and
+  counting `CachedGossipCounts`, runs the initial
+  `persist_network_graph` via `spawn_blocking(...).await` after
+  `Initial sync complete!` and before starting `Snapshotter`, and
+  schedules the 10-minute periodic cache loop with
+  `interval_at(now + 10 min, 10 min)`.
+  `src/tracking.rs:25-44,145-152,175-177,191-194,233-301` combines wire
+  counts with `CachedGossipCounts` via `saturating_add` in
+  `is_caught_up` (requiring `iteration > 1`, `new_message_count < 20`,
+  `announcements > 0`, `previous_updates > 0`, and
+  `current_updates > 1`). Its 6 unit tests run at build time
+  (`doCheck = true`, `cargoTestFlags = [ "--lib" ]`,
+  `checkFlags = [ "tracking::" ]`, `6 passed; 0 failed`), while
+  PG-dependent tests in `src/tests/mod.rs` stay excluded.
+- `tests/rgs.nix`, 2026-12-25 (at `79588567ef50`): after the first
+  snapshot completes, `/var/lib/rgs-regtest/network_graph.bin` is
+  non-empty. A manual `systemctl restart rgs-regtest` with no new
+  channels announced preserves `/run/rgs-regtest`'s mtime, spawns a new
+  PID that logs `Initialized from cached network graph!`,
+  `Backfilling latest gossip from cached network graph`,
+  `caught up with gossip!`, `Initial sync complete!`, and
+  `Sleeping until next snapshot capture`, strictly advances
+  `update_time.txt` (`t2 > t1`), keeps `symlinks/v2/0.bin` valid and
+  served over HTTP, and passes
+  `rgs-regtest-freshness-check.service`.
 
 ## Open questions
 

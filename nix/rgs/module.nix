@@ -131,7 +131,7 @@ let
       max_age=${maxAge}
 
       ts=""
-      # RGS deletes symlinks/ before renaming symlinks_pending/ (src/snapshot.rs:217-224).
+      # RGS deletes snapshots/ and symlinks/ before renaming pending dirs (src/snapshot.rs:217-224).
       for attempt in 1 2 3 4 5; do
         if [ -s "$v2_full" ] && raw=$(cat "$update_time" 2>/dev/null) && [ -n "$raw" ]; then
           ts=$raw
@@ -203,7 +203,7 @@ in
       type = types.package;
       default = packages.${pkgs.stdenv.hostPlatform.system}.rapid-gossip-sync-server;
       defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`";
-      description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109, which links each snapshot's reference timestamp for v2 too; without it, a v2 client's polls get 404 for up to 3 h after each snapshot.";
+      description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), which links each snapshot's reference timestamp for v2 too, and the cached-graph restart catch-up fix (7958856), which lets a restart from `network_graph.bin` resume snapshotting without waiting for a new channel announcement.";
     };
 
     peers =

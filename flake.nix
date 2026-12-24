@@ -24,7 +24,7 @@
       flake = false;
     };
     rgs = {
-      url = "github:amackillop/rapid-gossip-sync-server/5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e";
+      url = "github:amackillop/rapid-gossip-sync-server/79588567ef50b50bbe69a6e6480f857fd47685e5";
       flake = false;
     };
     vss-server = {
