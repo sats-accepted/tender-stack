@@ -109,6 +109,7 @@ in
     max_payment_size_msat = 0
     client_trusts_lsp = false
     disable_client_reserve = false
+    existing_client_buys = "open"
     """
         server.succeed(f"mkdir -p /var/lib/ldk-{name} && cat > /var/lib/ldk-{name}/config.toml << 'EOF'\n{config}\nEOF")
         server.succeed(f"systemctl start ldk-{name}")

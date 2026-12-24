@@ -10,7 +10,7 @@ LSPS2 (bLIP-52) JIT channels and, once a client has a channel, splices
 the LSP's funds into it instead of opening a second one. One instance
 runs per network: mutinynet (a custom signet) and regtest.
 
-The package is the fork's tag `tender-lsp-3` (3c4a656, branch
+The package is the fork's tag `tender-lsp-4` (a691f31, branch
 `wallet-0.3`, LDK 0.3), built with `experimental-lsps2-support`. Of the
 fork, only tagged revs are packaged.
 
@@ -149,6 +149,17 @@ Rejected:
   ldk-node's SQLite store, the admin API's TLS key and macaroons, and
   `keys_mnemonic`, the seed, written 0600 on first start. The seed's
   words are never logged; its path is, once.
+- ldk-node's SQLite store (`<network>/ldk_node_data.sqlite`) runs in
+  `WAL` mode with `synchronous=FULL` (durable across power cuts,
+  inferred from SQLite's `PRAGMA synchronous` docs, untested),
+  creating `-wal` and `-shm` sidecar files beside it. On first start
+  against an existing `DELETE`-mode database, SQLite switches it to
+  `WAL` in place. The node refuses to start if SQLite reports a
+  different effective `journal_mode` or `synchronous` level, and lazy
+  removals of superseded channel-monitor updates run in one background
+  SQLite transaction per batch instead of one commit per removal
+  (removals queued while a batch runs go into the next batch; both
+  inferred from source, untested; Evidence).
 - Core dumps are off (`LimitCORE=0`): one would hold the seed.
 - P2P listens on `bindAddress` (default 127.0.0.1) and `port` (mutinynet
   39735, regtest 19735). The module opens `port` on
@@ -171,7 +182,14 @@ does not own:
   at their own start, and the module restarts neither when its contents
   change, so a deployment that rotates it restarts both;
 - the seed's backup: the host copies `keys_mnemonic` once, off the
-  machine. Nothing else in the state directory is backed up;
+  machine. Nothing else in the state directory is backed up. Any copy of
+  `ldk_node_data.sqlite` (for example, before an upgrade) stops
+  `ldk-server` cleanly first (inferred from source, untested, to
+  checkpoint and unlink `-wal` once the last store reference drops) and
+  verifies `ldk_node_data.sqlite-wal` is absent; if `-wal` remains (or
+  while the node is running), copy `ldk_node_data.sqlite` and
+  `ldk_node_data.sqlite-wal` together as a consistent snapshot, or use
+  SQLite's online backup API;
 - the RGS server, if one is named;
 - the on-chain funds: the node opens and splices only with what its
   wallet holds, and keeps a per-channel reserve for fee bumping;
@@ -195,18 +213,33 @@ does not own:
 - `package` moves between builds on an existing state directory, the
   fork's LDK Node and upstream's (179b4b26) being different revisions:
   whether each reads the other's store is unknown (untested). From
-  `tender-lsp-2` to `tender-lsp-3`, a node with a spliced JIT channel
-  and an ordinary one, and nothing pending, keeps both, its balances,
-  and its forwarding (Evidence). The move back is untested. A copy of
+  `tender-lsp-2` to `tender-lsp-3`, and from `tender-lsp-3` to
+  `tender-lsp-4`, a node with a spliced JIT channel and an ordinary one,
+  and nothing pending, keeps both, its balances, and its forwarding
+  (Evidence). The move back is untested. A copy of
   the state directory taken with the unit stopped before the new build
   starts is a way back only while no channel has updated since: after
-  that it is the stale restore below.
+  that it is the stale restore below. Restoring `ldk_node_data.sqlite`
+  without its `-wal` drops uncheckpointed commits and is the same stale
+  restore.
 - The state directory is lost: the node comes back with the same identity
   and on-chain funds only from `keys_mnemonic`; channel state is gone,
   so its channels can only be closed by their peers (inferred).
 - A restore of the state directory older than the last channel update
   broadcasts revoked state on a force-close, and the peer takes the
   channel's funds (spec 01's finding for VSS holds here).
+- Another process holds `ldk_node_data.sqlite` locked at start
+  (including on the first-start switch from `DELETE` to `WAL`): SQLite
+  waits `sqlite-thin`'s 5 s busy timeout (inferred to cover the
+  `journal_mode=wal` switch), fails with `database is locked`, and the
+  node exits 255 while systemd retries every 30 s (inferred, untested;
+  Evidence).
+- The state directory sits on a filesystem without shared-memory `mmap`
+  support for `-shm`: SQLite cannot run `WAL`, the node fails to build
+  (`BuildError::KVStoreSetupFailed` on a unix-VFS `xShmMap` I/O error,
+  or `BuildError::KVStoreDurabilityModeUnsupported` if a VFS falls back
+  to another `journal_mode`), and it exits 255 rather than running
+  below `WAL` with `synchronous=FULL` (inferred, untested; Evidence).
 - A zero-fee commitment confirms only with a fee-paying child: with no
   confirmed wallet coins the node broadcasts nothing for it.
 - Inferred from the code in Evidence, untested: a splice only the LSP
@@ -281,6 +314,9 @@ does not own:
   and rust-lightning then refuses its RBF, so the client could not
   fee-bump its own deposits and sends (Evidence). The module does not
   check it.
+- `/var/lib/ldk-server-<network>` must reside on a local filesystem
+  supporting shared-memory `mmap` for SQLite's `-shm` sidecar beside
+  `ldk_node_data.sqlite`.
 
 ## Evidence
 
@@ -823,6 +859,93 @@ below at their new lines.
   `update-channel-config`'s defaults (api/mod.rs:138-139) alone. So an
   LDK Server client with `trust_peer_0conf` locks the LSP's splices on a
   JIT channel at once.
+- At `tender-lsp-4` (`a691f31`), read 2026-12-25: LS pins LN `af4574f`
+  (`ldk-server/Cargo.toml:16`, `Cargo.lock:1352-1354`) and RL
+  `8653ce2e1` (`Cargo.lock:1521-1523`), with bundled SQLite 3.45.0
+  (`libsqlite3-sys` 0.28.0, `Cargo.lock:1510-1512`,
+  `sqlite3/sqlite3.h:149`) and `sqlite-thin` 0.1.0
+  (`Cargo.lock:2568-2570`). The diff from `3c4a656` touches only
+  `ldk-server/Cargo.toml`, `e2e-tests/Cargo.toml`, root `Cargo.lock`,
+  `e2e-tests/Cargo.lock`, and `docs/operations.md:56-58` (root
+  `Cargo.toml` is untouched); there are no config key changes in
+  `ldk-server/src/`.
+- SQLite durability pragmas in LN `af4574f`, read 2026-12-25:
+  `configure_durability` (`src/io/sqlite_store/mod.rs:54-57, 114-169`,
+  called at `:502` before `user_version` or migrations) sets
+  `PRAGMA journal_mode=wal` and `PRAGMA synchronous=FULL` (code `2`,
+  overriding any `SQLITE_DEFAULT_WAL_SYNCHRONOUS=1` compile default) and
+  verifies both effective values, returning `DurabilityModeError`
+  (`:62-80`) on mismatch. `map_sqlite_setup_error` maps that to
+  `BuildError::KVStoreDurabilityModeUnsupported` (`src/builder.rs:256-263,
+  318-322, 804, 2906-2935`); LS retries
+  `BuildError::KVStoreAlreadyInUse` every 2 s up to 60 s
+  (`ldk-server/src/main.rs:57-58, 292-302`) and exits 255 on any other
+  build error or once that deadline passes (`:303-306`).
+  `Connection::open` (LN `src/io/sqlite_store/mod.rs:496`) applies
+  `sqlite-thin`'s `DEFAULT_BUSY_TIMEOUT_MS = 5000`
+  (`sqlite-thin-0.1.0/src/connection.rs:22, 158-163, 200`, `raw.rs:371`);
+  a locked DB fails after 5 s and maps to
+  `BuildError::KVStoreSetupFailed` (`src/builder.rs:2934`). SQLite's
+  `PRAGMA synchronous` documentation
+  (`https://www.sqlite.org/pragma.html#pragma_synchronous`, read
+  2026-12-25) states: "FULL is atomic, consistent, isolated, and durable
+  (ACID) in WAL mode and is atomic, consistent, and isolated with a
+  rollback journal" and "FULL is not necessarily durable across a power
+  loss in rollback mode"; without `EXTRA`, a transaction committed just
+  before power loss can roll back if the journal unlink has not reached
+  disk. SQLite's WAL documentation (`https://www.sqlite.org/wal.html`,
+  read 2026-12-25) states in section 1 ("Overview", Disadvantages) and
+  section 7 ("Implementation Of Shared-Memory For The WAL-Index") that
+  WAL does not work over a network filesystem because processes share
+  memory by `mmap`ing a `-shm` file in the database directory; section
+  3.1 ("Automatic Checkpoint") states that an automatic checkpoint runs
+  when the last connection closes cleanly, and section 4 ("The WAL
+  File") states that separating the database file from its `-wal` can
+  lose committed transactions or corrupt the database.
+- Batched lazy removals in LN `af4574f`, read 2026-12-25:
+  `MonitorUpdatingPersisterAsync` writes a full monitor every
+  `PERSISTER_MAX_PENDING_UPDATES = 100` updates (LN
+  `src/builder.rs:124, 2147`; RL `lightning/src/util/persist.rs:1798-1840`)
+  and calls `KVStore::remove(..., lazy = true)` only after the
+  full-monitor write completes. `SqliteStore::remove` with `lazy = true`
+  queues into `lazy_removals` (LN `src/io/sqlite_store/mod.rs:235-262,
+  343-344`) and executes `run_lazy_removals` -> `remove_batch` ->
+  `delete_in_transaction` (`:707-809`) on `StoreRuntime` in one SQLite
+  transaction per batch (removals queued while a batch runs start a new
+  task for the next batch, `:707-725`), asserting `is_autocommit()`
+  afterward (`:786`); non-lazy removals remain synchronous.
+- Shutdown and checkpoint path, read 2026-12-25 (source-read, runtime
+  checkpoint untested): on `SIGTERM`, LS breaks its event loop, notifies
+  `shutdown_tx` and `systemd::notify_stopping()`, and calls
+  `node.stop()` (`ldk-server/src/main.rs:773-786`), which stops peers,
+  background tasks (5 s timeout, LN `src/config.rs:196`) and LDK's
+  background processor (30 s timeout, LN `src/config.rs:193`,
+  `src/lib.rs:1047-1096`). Dropping `Node` at exit drops `SqliteStore`
+  (LN `src/io/sqlite_store/mod.rs:274-281`), setting `is_closed = true`
+  and synchronizing on `connection.lock()` so any active batch finishes
+  and queued ones are dropped; `StoreRuntime::drop` calls
+  `shutdown_background()` (`src/runtime.rs:370-376`). `SqliteStoreInner`
+  (and thus `Connection` and `sqlite3_close`) drops only when the last
+  `Arc<SqliteStoreInner>` drops. `Connection` finalizes cached
+  statements before calling `sqlite3_close`
+  (`sqlite-thin-0.1.0/src/connection.rs:132-136`, `raw.rs:392-399`),
+  which reaches `sqlite3WalClose`
+  (`libsqlite3-sys-0.28.0/sqlite3/sqlite3.c:66969-67033`) to passively
+  checkpoint the WAL and unlink `-wal` and `-shm` on clean close of the
+  last connection.
+- `tests/ldk-server-upgrade.nix`, 2026-12-25: `previous` runs
+  `tender-lsp-3` (`3c4a656`, LN `8902f23`, which sets no `journal_mode`
+  pragma; `lsps2Splice = true`) with `existing_client_buys = "open"` on
+  its helper peers; the specialisation switches `package` to
+  `tender-lsp-4` (`a691f31`, LN `af4574f`, which refuses to start unless
+  effective `journal_mode` is `wal` and `synchronous` is `FULL`) under
+  full module hardening. The unit restarts on the new binary, logs
+  `Starting ldk-server version 0.1.0 (a691f31320f4d91ed2d2e90f843dfd7bbeb59ec2)`,
+  keeps both channels (`1,000,000` and `99,002` sat, identical ids,
+  capacities and usability) and balances (`4,999,900,591` sat on-chain,
+  `99,202` sat Lightning), and routes a `1,000,000` msat payment to the
+  client. This shows `tender-lsp-3`'s store upgraded in place onto
+  `af4574f` under full module hardening.
 
 ## Open questions
 

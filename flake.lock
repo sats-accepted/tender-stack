@@ -60,6 +60,23 @@
     "ldk-server": {
       "flake": false,
       "locked": {
+        "lastModified": 1798095874,
+        "narHash": "sha256-5MYBBobbW1XDS0DiUI2xNC7RPEG0D309jwOIqqlqWek=",
+        "owner": "amackillop",
+        "repo": "ldk-server",
+        "rev": "a691f31320f4d91ed2d2e90f843dfd7bbeb59ec2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "amackillop",
+        "repo": "ldk-server",
+        "rev": "a691f31320f4d91ed2d2e90f843dfd7bbeb59ec2",
+        "type": "github"
+      }
+    },
+    "ldk-server-previous": {
+      "flake": false,
+      "locked": {
         "lastModified": 1797348348,
         "narHash": "sha256-1TlsaD39LRmukpCT6sIrhLjZTQ51ESgSUkuqCZc5wgg=",
         "owner": "amackillop",
@@ -71,23 +88,6 @@
         "owner": "amackillop",
         "repo": "ldk-server",
         "rev": "3c4a6569dd5fb0504f607525ecb0805e08a4e168",
-        "type": "github"
-      }
-    },
-    "ldk-server-previous": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1796462190,
-        "narHash": "sha256-6dceT3wiBE3w2iz0plVGOAIieRZS3h5vxlWPAkdm014=",
-        "owner": "amackillop",
-        "repo": "ldk-server",
-        "rev": "ba5c446e3abdb38ea4bdc68e3c7512ee5becbf4e",
-        "type": "github"
-      },
-      "original": {
-        "owner": "amackillop",
-        "repo": "ldk-server",
-        "rev": "ba5c446e3abdb38ea4bdc68e3c7512ee5becbf4e",
         "type": "github"
       }
     },

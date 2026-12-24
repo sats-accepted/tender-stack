@@ -8,14 +8,14 @@
       url = "github:Blockstream/electrs/a5e1bd6ed265a23e2be7a414ad9cc4d0fedab8d7";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Tag tender-lsp-3, on the fork's wallet-0.3 branch (LDK 0.3).
+    # Tag tender-lsp-4, on the fork's wallet-0.3 branch (LDK 0.3).
     ldk-server = {
-      url = "github:amackillop/ldk-server/3c4a6569dd5fb0504f607525ecb0805e08a4e168";
+      url = "github:amackillop/ldk-server/a691f31320f4d91ed2d2e90f843dfd7bbeb59ec2";
       flake = false;
     };
-    # Tag tender-lsp-2, the build before ldk-server's.
+    # Tag tender-lsp-3, the build before ldk-server's.
     ldk-server-previous = {
-      url = "github:amackillop/ldk-server/ba5c446e3abdb38ea4bdc68e3c7512ee5becbf4e";
+      url = "github:amackillop/ldk-server/3c4a6569dd5fb0504f607525ecb0805e08a4e168";
       flake = false;
     };
     # Upstream's main on 2026-12-09; it has no tags.
@@ -255,14 +255,14 @@
             import ./tests/ldk-server-upgrade.nix {
               module = self.nixosModules.ldk-server;
               package = self.packages.${system}.ldk-server;
-              # The module writes tender-lsp-3's splice keys, which tender-lsp-2 refuses, so this build declares none.
+              # tender-lsp-3 requires the fork's splice keys in [liquidity.lsps2_service].
               previous = pkgs.callPackage ./nix/ldk-server/package.nix {
                 src = ldk-server-previous;
-                version = "0.1.0-unstable-2026-12-05";
-                cargoHash = "sha256-bvldLUL/CC/AuNl+x6ciYkEDcvnxywnKu8lZiFtCvuw=";
+                version = "0.1.0-unstable-2026-12-15";
+                cargoHash = "sha256-plrq3f7noN/X41qrutSu3THVh/S3nypN5DeEg0rxP64=";
                 homepage = "https://github.com/amackillop/ldk-server";
                 lsps2Service = true;
-                lsps2Splice = false;
+                lsps2Splice = true;
               };
             }
           );
@@ -512,8 +512,8 @@
           inherit (pkgs) fulcrum;
           ldk-server = pkgs.callPackage ./nix/ldk-server/package.nix {
             src = ldk-server;
-            version = "0.1.0-unstable-2026-12-15";
-            cargoHash = "sha256-plrq3f7noN/X41qrutSu3THVh/S3nypN5DeEg0rxP64=";
+            version = "0.1.0-unstable-2026-12-24";
+            cargoHash = "sha256-M//IycUIsk+g9r1HILXMQdn+GOs4xaRUor61VbmGvC0=";
             homepage = "https://github.com/amackillop/ldk-server";
             lsps2Service = true;
             lsps2Splice = true;
