@@ -87,6 +87,7 @@ in
 
   testScript = ''
     import json
+    import time
 
     def cli(node, command):
         return json.loads(server.succeed(f"lightning-cli --network=regtest --lightning-dir=/var/lib/cln-{node} {command}"))
@@ -163,15 +164,91 @@ in
             status, out = server.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
             assert status != 0 and "Read-only file system" in out, (d, out)
 
+    server.succeed("systemctl start rgs-regtest-freshness-check.service")
+    orig_ts = server.succeed("cat /var/lib/rgs-regtest/symlinks/update_time.txt").strip()
+    fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    server.succeed("printf '%s' \"$(( $(date +%s) - 14401 ))\" > /var/lib/rgs-regtest/symlinks/update_time.txt")
+    status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+    assert status != 0, "freshness check accepted a stale timestamp"
+    fc_log = server.succeed(f"journalctl -u rgs-regtest-freshness-check --after-cursor='{fc_cursor}' -o cat")
+    assert "snapshot stale" in fc_log and "maxAge=14400s" in fc_log, fc_log
+    server.succeed(f"printf '%s' {orig_ts} > /var/lib/rgs-regtest/symlinks/update_time.txt")
+    server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+    server.succeed("systemctl start rgs-regtest-freshness-check.service")
+
+    fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    server.succeed("printf 'not-a-number' > /var/lib/rgs-regtest/symlinks/update_time.txt")
+    t0 = time.monotonic()
+    status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+    elapsed = time.monotonic() - t0
+    assert status != 0 and elapsed < 3.0, (status, elapsed)
+    fc_log = server.succeed(f"journalctl -u rgs-regtest-freshness-check --after-cursor='{fc_cursor}' -o cat")
+    assert "malformed timestamp" in fc_log and "not-a-number" in fc_log, fc_log
+    server.succeed(f"printf '%s' {orig_ts} > /var/lib/rgs-regtest/symlinks/update_time.txt")
+    server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+
+    fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    server.succeed("mv /var/lib/rgs-regtest/symlinks/v2/0.bin /var/lib/rgs-regtest/symlinks/v2/0.bin.bak")
+    t0 = time.monotonic()
+    status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+    elapsed = time.monotonic() - t0
+    assert status != 0 and elapsed >= 11.5, (status, elapsed)
+    fc_log = server.succeed(f"journalctl -u rgs-regtest-freshness-check --after-cursor='{fc_cursor}' -o cat")
+    assert "snapshot missing or unreadable" in fc_log, fc_log
+    server.succeed("mv /var/lib/rgs-regtest/symlinks/v2/0.bin.bak /var/lib/rgs-regtest/symlinks/v2/0.bin")
+    server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+
+    orig_runtime_mtime = server.succeed("stat -c %Y /run/rgs-regtest").strip()
+    server.succeed("mv /var/lib/rgs-regtest/symlinks/update_time.txt /var/lib/rgs-regtest/symlinks/update_time.txt.bak")
+
+    fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    server.succeed("systemctl start rgs-regtest-freshness-check.service")
+    fc_log = server.succeed(f"journalctl -u rgs-regtest-freshness-check --after-cursor='{fc_cursor}' -o cat")
+    assert "within initial-sync grace" in fc_log, fc_log
+
+    fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    server.succeed("touch -d \"@$(($(date +%s) - 14401))\" /run/rgs-regtest")
+    status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+    assert status != 0, "freshness check accepted expired initial-sync grace"
+    fc_log = server.succeed(f"journalctl -u rgs-regtest-freshness-check --after-cursor='{fc_cursor}' -o cat")
+    assert "no snapshot after" in fc_log and "maxAge 14400s" in fc_log, fc_log
+
+    server.succeed("mv /var/lib/rgs-regtest/symlinks/update_time.txt.bak /var/lib/rgs-regtest/symlinks/update_time.txt")
+    server.succeed(f"touch -d '@{orig_runtime_mtime}' /run/rgs-regtest")
+    server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+    server.succeed("systemctl start rgs-regtest-freshness-check.service")
+
+    server.wait_for_unit("rgs-regtest-freshness-check.timer")
+    assert "OnCalendar=hourly" in server.succeed("systemctl cat rgs-regtest-freshness-check.timer")
+    next_elapse = server.succeed("systemctl show -P NextElapseUSecRealtime rgs-regtest-freshness-check.timer").strip()
+    assert next_elapse not in ("", "n/a"), next_elapse
+
     # A PostgreSQL restart ends RGS's connection, and with it RGS, which systemd restarts.
     pid = server.succeed("systemctl show -P MainPID rgs-regtest").strip()
+    runtime_mtime = server.succeed("stat -c %Y /run/rgs-regtest").strip()
     cursor = server.succeed("journalctl -u rgs-regtest -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
     server.succeed("systemctl restart rgs-regtest-postgresql")
     server.wait_until_succeeds(f"journalctl -u rgs-regtest --after-cursor='{cursor}' | grep -q 'connection error'", timeout=30)
     server.wait_until_succeeds(f"new=$(systemctl show -P MainPID rgs-regtest); [ \"$new\" != 0 ] && [ \"$new\" != {pid} ]", timeout=60)
+    assert server.succeed("stat -c %Y /run/rgs-regtest").strip() == runtime_mtime
+
+    server.succeed("systemctl stop rgs-regtest.service")
+    server.succeed("test ! -e /run/rgs-regtest")
+    req_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    status, out = server.execute("systemctl start rgs-regtest-freshness-check.service 2>&1")
+    assert status != 0 and "dependency job" in out, (status, out)
+    req_log = server.succeed(f"journalctl -u rgs-regtest-freshness-check --after-cursor='{req_cursor}' -o cat")
+    assert "failed with result 'dependency'" in req_log, req_log
+    assert server.succeed("systemctl is-active rgs-regtest.service || true").strip() == "inactive"
+    next_elapse = server.succeed("systemctl show -P NextElapseUSecRealtime rgs-regtest-freshness-check.timer").strip()
+    assert next_elapse not in ("", "n/a"), next_elapse
+    server.succeed("systemctl start rgs-regtest.service")
+    server.wait_for_unit("rgs-regtest.service")
+    assert server.succeed("stat -c '%a %U' /run/rgs-regtest").split() == ["750", "rgs-regtest"]
 
     server.succeed("systemd-analyze security --no-pager --threshold=11 rgs-regtest.service")
     server.succeed("systemd-analyze security --no-pager --threshold=5 rgs-regtest-postgresql.service")
     server.succeed("systemd-analyze security --no-pager --threshold=11 rgs-regtest-http.service")
+    server.succeed("systemd-analyze security --no-pager --threshold=2 rgs-regtest-freshness-check.service")
   '';
 }

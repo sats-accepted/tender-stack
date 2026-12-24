@@ -70,6 +70,30 @@ Rejected:
   nor overlap another cluster's.
 - `/var/lib/rgs-<network>` is mode 0750, owned by `rgs-<network>`, and
   RGS's files in it are readable by group `rgs-<network>`.
+- `rgs-<network>.service` keeps `/run/rgs-<network>` (mode 0750) with
+  `RuntimeDirectoryPreserve=restart`, so systemd keeps the directory
+  and its mtime across automatic and manual restarts (manual restart
+  inferred from `systemd.exec(5)`; automatic restart VM-tested) and
+  removes it on a clean stop.
+- `rgs-<network>-freshness-check.service` (oneshot) and
+  `rgs-<network>-freshness-check.timer` (`OnCalendar=hourly`) check
+  that `symlinks/v2/0.bin` is non-empty and `symlinks/update_time.txt`
+  is at most `freshnessCheck.maxAge` seconds old (default 14,400 s;
+  evaluation fails unless it exceeds RGS's 10,800 s snapshot interval).
+  The check uses `Requisite=` and `After=` on `rgs-<network>.service`,
+  so it fails with `dependency` rather than start a stopped RGS, while
+  `OnCalendar=hourly` keeps the timer scheduled (timer-triggered
+  skipped-tick rescheduling inferred from `systemd.timer(5)`; manual
+  start dependency rejection and a scheduled `NextElapseUSecRealtime`
+  are VM-tested). It runs as a dynamic user in group `rgs-<network>`
+  with `PrivateUsers`, `PrivateNetwork`, `IPAddressDeny=any`,
+  `RestrictAddressFamilies=none`, and `~@resources`. It retries reading
+  both files up to 5 times, 3 s apart (12 s), to ride out RGS's
+  delete-and-rename swap. A malformed timestamp or an age above
+  `maxAge` fails immediately. If `update_time.txt` does not exist after
+  all retries while `/run/rgs-<network>` does, the check treats
+  `now - mtime(/run/rgs-<network>) <= maxAge` as initial-sync grace and
+  exits 0.
 - `rgs-<network>-http.service` runs nginx as a dynamic user in group
   `rgs-<network>`, and serves plain HTTP on `bindAddress` (default
   127.0.0.1) and `port` (mainnet 8011, mutinynet 38011, regtest 18011).
@@ -128,6 +152,9 @@ first five connections alone, and an eclair node does not answer.
   (inferred from the link rule above; untested).
 - The state is lost: RGS resyncs from peers. Clients see the full graph
   again only once RGS's first snapshot is written.
+- RGS stops publishing new snapshots while remaining active:
+  `rgs-<network>-freshness-check.service` fails once
+  `symlinks/update_time.txt` ages past `freshnessCheck.maxAge`.
 
 ## Constraints
 
@@ -320,6 +347,48 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   every attempt's end, so a spare keeps one dead peer from holding it
   up. A TCP accept is not a Lightning handshake or a gossip backlog; the
   host's RGS log shows those.
+- Read 2026-12-25: `src/snapshot.rs:213-224` (at `5e9bf584934f`) writes
+  `symlinks_pending/update_time.txt` with Unix epoch seconds right
+  before removing `snapshots/` and `symlinks/` and renaming the pending
+  directories into place.
+- Read 2026-12-25 on systemd 262: `systemd.exec(5)` documents
+  `RuntimeDirectoryPreserve=restart` as preserving `RuntimeDirectory=`
+  across both automatic (`Restart=`) and manual (`systemctl restart`)
+  restarts while removing it on stop, and `RestrictAddressFamilies=none`
+  as denying all socket address families. `systemd.unit(5)` documents
+  `Requisite=` as failing immediately without starting the listed unit
+  when it is not already active. `systemd.timer(5)` documents
+  `OnCalendar=` as defining wallclock calendar timers, whereas
+  `OnUnitActiveSec=` schedules relative to when the unit being
+  activated was last activated; from that, `OnCalendar=hourly`
+  continues firing after a `Requisite=` miss (inferred;
+  timer-triggered skipped-tick rescheduling is untested).
+- `tests/rgs.nix`, 2026-12-25: `rgs-regtest-freshness-check.service`
+  succeeds against the fresh snapshot, fails on a timestamp 14,401 s
+  old logging `snapshot stale` and `maxAge=14400s`, and succeeds again
+  once `update_time.txt` is restored. A malformed `update_time.txt`
+  (`not-a-number`) fails in under 3 s without retrying, logging
+  `malformed timestamp`. With `update_time.txt` present and
+  `symlinks/v2/0.bin` moved aside, the check exhausts the retry loop
+  (at least 11.5 s) and fails logging `snapshot missing or unreadable`.
+  With `update_time.txt` moved aside while `rgs-regtest` runs, the
+  check succeeds within initial-sync grace (logging `within
+  initial-sync grace`, exercising `sleep 3` and
+  `stat -c %Y /run/rgs-regtest` inside the sandbox), fails once
+  `/run/rgs-regtest`'s mtime is aged to 14,401 s ago (logging
+  `no snapshot after` and `maxAge 14400s`), and succeeds again once
+  both are restored. `rgs-regtest-freshness-check.timer` carries
+  `OnCalendar=hourly` with a scheduled `NextElapseUSecRealtime`.
+  Across the PostgreSQL restart that crashes and restarts
+  `rgs-regtest.service`, `/run/rgs-regtest` keeps the same mtime; a
+  clean `systemctl stop` removes `/run/rgs-regtest`, after which
+  starting `rgs-regtest-freshness-check.service` fails with result
+  `dependency` without starting `rgs-regtest.service`, the timer keeps
+  a scheduled `NextElapseUSecRealtime`, and starting
+  `rgs-regtest.service` recreates `/run/rgs-regtest` as mode `750`
+  owned by `rgs-regtest`. `systemd-analyze security --offline=true`
+  scores `rgs-regtest-freshness-check.service` at 0.2 (`SAFE`);
+  `tests/rgs.nix` checks `--threshold=2`.
 
 ## Open questions
 

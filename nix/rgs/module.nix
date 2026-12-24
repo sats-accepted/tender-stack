@@ -117,6 +117,60 @@ let
       }
     '';
 
+  freshnessCheck =
+    name:
+    let
+      user = "rgs-${name}";
+      maxAge = toString cfg.${name}.freshnessCheck.maxAge;
+    in
+    pkgs.writeShellScript "${user}-freshness-check" ''
+      set -euo pipefail
+      v2_full="/var/lib/${user}/symlinks/v2/0.bin"
+      update_time="/var/lib/${user}/symlinks/update_time.txt"
+      runtime_dir="/run/${user}"
+      max_age=${maxAge}
+
+      ts=""
+      # RGS deletes symlinks/ before renaming symlinks_pending/ (src/snapshot.rs:217-224).
+      for attempt in 1 2 3 4 5; do
+        if [ -s "$v2_full" ] && raw=$(cat "$update_time" 2>/dev/null) && [ -n "$raw" ]; then
+          ts=$raw
+          break
+        fi
+        if [ "$attempt" -lt 5 ]; then
+          sleep 3
+        fi
+      done
+
+      now=$(date +%s)
+
+      if [ -z "$ts" ]; then
+        if [ ! -e "$update_time" ] && [ -d "$runtime_dir" ]; then
+          started=$(stat -c %Y "$runtime_dir")
+          uptime=$((now - started))
+          if [ "$uptime" -le "$max_age" ]; then
+            echo "${user}: no snapshot yet; within initial-sync grace (''${uptime}s <= ''${max_age}s)"
+            exit 0
+          fi
+          echo "${user}: no snapshot after ''${uptime}s (maxAge ''${max_age}s): $update_time missing" >&2
+          exit 1
+        fi
+        echo "${user}: snapshot missing or unreadable ($v2_full / $update_time)" >&2
+        exit 1
+      fi
+
+      if [[ ! $ts =~ ^[0-9]+$ ]]; then
+        echo "${user}: malformed timestamp in $update_time: $ts" >&2
+        exit 1
+      fi
+
+      age=$((now - 10#$ts))
+      if [ "$age" -gt "$max_age" ]; then
+        echo "${user}: snapshot stale (update_time=$ts, age=''${age}s > maxAge=''${max_age}s)" >&2
+        exit 1
+      fi
+    '';
+
   users = concatMap (name: [
     "rgs-${name}"
     "rgs-${name}-postgresql"
@@ -159,6 +213,12 @@ in
         description = "Lightning nodes RGS takes gossip from, as `<node id>@<host>:<port>`. It asks the two-week backlog of the first five that connect, so name nodes that answer it.";
       }
       // optionalAttrs (network ? peers) { default = network.peers; };
+
+    freshnessCheck.maxAge = mkOption {
+      type = types.ints.positive;
+      default = 14400;
+      description = "Maximum age in seconds of `symlinks/update_time.txt` before `rgs-${name}-freshness-check.service` fails. Must exceed RGS's 10,800 s snapshot interval; the default leaves a 1 h margin.";
+    };
 
     backup = postgresql.backupOptions "rgs-${name}-postgresql";
   }) networks;
@@ -205,6 +265,10 @@ in
             User = user;
             StateDirectory = user;
             StateDirectoryMode = "0750";
+            RuntimeDirectory = user;
+            RuntimeDirectoryMode = "0750";
+            # Freshness check reads this directory's mtime as the initial-sync clock; restart preserves it across crash-loops.
+            RuntimeDirectoryPreserve = "restart";
             # Snapshots are readable by the group, for whatever serves them.
             UMask = "0027";
             Restart = "always";
@@ -246,9 +310,51 @@ in
           };
         }
       ) enabled)
+
+      (mapAttrs' (
+        name: _:
+        let
+          user = "rgs-${name}";
+        in
+        nameValuePair "${user}-freshness-check" {
+          description = "Check that ${user}'s snapshots are fresh";
+          # Never starts RGS when stopped; fails immediately instead.
+          requisite = [ "${user}.service" ];
+          after = [ "${user}.service" ];
+          path = [ pkgs.coreutils ];
+          serviceConfig = hardening // {
+            Type = "oneshot";
+            ExecStart = freshnessCheck name;
+            DynamicUser = true;
+            SupplementaryGroups = [ user ];
+            PrivateUsers = true;
+            PrivateNetwork = true;
+            IPAddressDeny = "any";
+            RestrictAddressFamilies = "none";
+            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+          };
+        }
+      ) enabled)
     ];
 
-    systemd.timers = mkMerge (map (p: p.timers) (attrValues postgres));
+    systemd.timers = mkMerge [
+      (mkMerge (map (p: p.timers) (attrValues postgres)))
+
+      (mapAttrs' (
+        name: _:
+        let
+          user = "rgs-${name}";
+        in
+        nameValuePair "${user}-freshness-check" {
+          description = "Hourly snapshot freshness check for ${user}";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = "hourly";
+            Unit = "${user}-freshness-check.service";
+          };
+        }
+      ) enabled)
+    ];
 
     services.lsp.internal = {
       backupDirectories = mkMerge (map (p: p.backupDirectories) (attrValues postgres));
@@ -268,6 +374,14 @@ in
         path = "services.lsp.rgs.${name}";
         server = "rgs-${name}-http";
       }
+      ++ [
+        {
+          assertion = cfg.${name}.freshnessCheck.maxAge > 10800;
+          message = "services.lsp.rgs.${name}.freshnessCheck.maxAge (${
+            toString cfg.${name}.freshnessCheck.maxAge
+          }) must exceed RGS's 10,800 s snapshot interval; set it above 10800.";
+        }
+      ]
     ) (attrNames enabled);
 
     networking.firewall.interfaces = mkMerge (

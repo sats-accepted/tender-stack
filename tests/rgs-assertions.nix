@@ -221,10 +221,33 @@ let
         mutinynet = true;
         mainnet = false;
         timers = [
+          "rgs-mainnet-freshness-check"
+          "rgs-mutinynet-freshness-check"
           "rgs-mutinynet-postgresql-backup"
           "rgs-mutinynet-postgresql-backup-check"
         ];
       };
+    };
+    testFreshnessMaxAgeAtInterval = {
+      expr =
+        let
+          config = evaluate {
+            services.lsp.rgs.mutinynet = {
+              enable = true;
+              freshnessCheck.maxAge = 10800;
+            };
+          };
+        in
+        map (a: a.message) (
+          lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.rgs." a.message) config.assertions
+        );
+      expected = [
+        "services.lsp.rgs.mutinynet.freshnessCheck.maxAge (10800) must exceed RGS's 10,800 s snapshot interval; set it above 10800."
+      ];
+    };
+    testFreshnessMaxAgeAboveInterval = {
+      expr = failing { services.lsp.rgs.mutinynet.freshnessCheck.maxAge = 10801; };
+      expected = [ ];
     };
     testRegtestNeedsPeers = {
       expr =
