@@ -31,11 +31,14 @@ just regtest-up                    # from another repository: nix run <this flak
 just regtest-down
 ```
 
-`up` starts on a new disk and returns once every service answers. Every
-port is forwarded on 127.0.0.1 alone; `--offset N` moves them all by N, past
-a port that is taken, and `nix run .#regtest-vm -- ports` lists them. A
-second copy takes both `--offset N` and its own `--dir DIR`, and so do its
-`down` and `ssh`. `--keep` reuses the last disk.
+`up` starts on a new disk and returns once every service answers. By default
+every port is forwarded on 127.0.0.1 alone; `--client-bind IPV4` binds the
+four client ports (`esplora`, `lsp_p2p`, `rgs`, `vss`) to that interface
+address (refusing `0.0.0.0`) while keeping the five admin ports on 127.0.0.1.
+`--offset N` moves all ports by N, past a port that is taken, and
+`nix run .#regtest-vm -- ports` lists them. A second copy takes both
+`--offset N` and its own `--dir DIR`, and so do its `down` and `ssh`.
+`--keep` reuses the last disk.
 
 A client's tests drive it from the host:
 - Mine and fund through bitcoind's RPC as `$REGTEST_BITCOIND_RPC_USER`:

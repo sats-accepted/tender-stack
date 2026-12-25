@@ -319,14 +319,38 @@
             import ./tests/regtest.nix { module = self.nixosModules.regtest; }
           );
 
-          # Without booting a guest: the forwards for an offset, and the offsets refused.
           regtest-vm-ports =
-            pkgs.runCommand "regtest-vm-ports" { nativeBuildInputs = [ self.packages.${system}.regtest-vm ]; }
+            pkgs.runCommand "regtest-vm-ports"
+              {
+                nativeBuildInputs = [
+                  self.packages.${system}.regtest-vm
+                  pkgs.iproute2
+                  pkgs.openssh
+                  pkgs.util-linux
+                ];
+              }
               ''
                 regtest-vm ports --offset 1000 > ports
-                grep -qx 'bitcoind_rpc 18443 19443' ports
-                grep -qx 'ssh 22 19022' ports
+                grep -qx 'bitcoind_rpc 18443 127.0.0.1 19443' ports
+                grep -qx 'esplora 3002 127.0.0.1 4002' ports
+                grep -qx 'lsp_p2p 19735 127.0.0.1 20735' ports
+                grep -qx 'rgs 18011 127.0.0.1 19011' ports
+                grep -qx 'vss 8080 127.0.0.1 9080' ports
+                grep -qx 'ssh 22 127.0.0.1 19022' ports
                 [ "$(wc -l < ports)" -eq 9 ]
+
+                regtest-vm ports --offset 1000 --client-bind 192.0.2.10 > lan-ports
+                grep -qx 'bitcoind_rpc 18443 127.0.0.1 19443' lan-ports
+                grep -qx 'esplora 3002 192.0.2.10 4002' lan-ports
+                grep -qx 'lsp_p2p 19735 192.0.2.10 20735' lan-ports
+                grep -qx 'lsp_grpc 13537 127.0.0.1 14537' lan-ports
+                grep -qx 'payer_p2p 29735 127.0.0.1 30735' lan-ports
+                grep -qx 'payer_grpc 23537 127.0.0.1 24537' lan-ports
+                grep -qx 'rgs 18011 192.0.2.10 19011' lan-ports
+                grep -qx 'vss 8080 192.0.2.10 9080' lan-ports
+                grep -qx 'ssh 22 127.0.0.1 19022' lan-ports
+                [ "$(wc -l < lan-ports)" -eq 9 ]
+
                 if regtest-vm ports --offset 15000 2> err; then exit 1; fi
                 grep -qx 'regtest-vm: --offset 15000 puts bitcoind_rpc on port 33443, outside 1024-32767' err
                 if regtest-vm up --offset x 2> err; then exit 1; fi
@@ -335,6 +359,55 @@
                 grep -qx 'regtest-vm: --offset takes an integer, not 010' err
                 if regtest-vm up --timeout x 2> err; then exit 1; fi
                 grep -qx 'regtest-vm: --timeout takes a positive number of seconds, not x' err
+                if regtest-vm up --client-bind 0.0.0.0 2> err; then exit 1; fi
+                grep -qx 'regtest-vm: --client-bind refuses 0.0.0.0: name a specific interface address' err
+                for bad in localhost 192.0.2.256 010.0.0.1 192.0.2.10/24 192.0.2.10,x; do
+                  if regtest-vm up --client-bind "$bad" 2> err; then exit 1; fi
+                  grep -qx "regtest-vm: --client-bind takes an IPv4 address, not $bad" err
+                done
+
+                cat > stub-vm <<'EOF'
+                #!${pkgs.runtimeShell}
+                set -euo pipefail
+                printf '%s\n' "$QEMU_NET_OPTS" > "$REGTEST_EXPORT/net"
+                mkdir -p "$REGTEST_EXPORT/lsp" "$REGTEST_EXPORT/payer"
+                echo "03lsp" > "$REGTEST_EXPORT/lsp/node-id"
+                echo "02payer" > "$REGTEST_EXPORT/payer/node-id"
+                echo "1" > "$REGTEST_EXPORT/ready"
+                exec sleep 30
+                EOF
+                chmod +x stub-vm
+                cat > stub-launcher <<EOF
+                #!${pkgs.runtimeShell}
+                set -euo pipefail
+                vm="$PWD/stub-vm"
+                EOF
+                cat ${./nix/regtest/launcher.sh} >> stub-launcher
+                chmod +x stub-launcher
+
+                default_env=$(./stub-launcher up --dir "$PWD/state-default" --offset 1000)
+                kill "$(cat "$PWD/state-default/pid")" 2>/dev/null || true
+                grep -qx 'hostfwd=tcp:127.0.0.1:19443-:18443,hostfwd=tcp:127.0.0.1:4002-:3002,hostfwd=tcp:127.0.0.1:20735-:19735,hostfwd=tcp:127.0.0.1:14537-:13537,hostfwd=tcp:127.0.0.1:30735-:29735,hostfwd=tcp:127.0.0.1:24537-:23537,hostfwd=tcp:127.0.0.1:19011-:18011,hostfwd=tcp:127.0.0.1:9080-:8080,hostfwd=tcp:127.0.0.1:19022-:22' "$PWD/state-default/export/net"
+                grep -qx 'export REGTEST_BITCOIND_RPC=127.0.0.1:19443' "$default_env"
+                grep -qx 'export REGTEST_ESPLORA_URL=http://127.0.0.1:4002' "$default_env"
+                grep -qx 'export REGTEST_RGS_URL=http://127.0.0.1:19011/snapshot/v2' "$default_env"
+                grep -qx 'export REGTEST_VSS_URL=http://127.0.0.1:9080/vss' "$default_env"
+                grep -qx 'export REGTEST_LSP_P2P=127.0.0.1:20735' "$default_env"
+                grep -qx 'export REGTEST_LSP_GRPC=127.0.0.1:14537' "$default_env"
+                grep -qx 'export REGTEST_PAYER_P2P=127.0.0.1:30735' "$default_env"
+                grep -qx 'export REGTEST_PAYER_GRPC=127.0.0.1:24537' "$default_env"
+
+                env_file=$(./stub-launcher up --dir "$PWD/state" --offset 1000 --client-bind 192.0.2.10)
+                kill "$(cat "$PWD/state/pid")" 2>/dev/null || true
+                grep -qx 'hostfwd=tcp:127.0.0.1:19443-:18443,hostfwd=tcp:192.0.2.10:4002-:3002,hostfwd=tcp:192.0.2.10:20735-:19735,hostfwd=tcp:127.0.0.1:14537-:13537,hostfwd=tcp:127.0.0.1:30735-:29735,hostfwd=tcp:127.0.0.1:24537-:23537,hostfwd=tcp:192.0.2.10:19011-:18011,hostfwd=tcp:192.0.2.10:9080-:8080,hostfwd=tcp:127.0.0.1:19022-:22' "$PWD/state/export/net"
+                grep -qx 'export REGTEST_BITCOIND_RPC=127.0.0.1:19443' "$env_file"
+                grep -qx 'export REGTEST_ESPLORA_URL=http://192.0.2.10:4002' "$env_file"
+                grep -qx 'export REGTEST_RGS_URL=http://192.0.2.10:19011/snapshot/v2' "$env_file"
+                grep -qx 'export REGTEST_VSS_URL=http://192.0.2.10:9080/vss' "$env_file"
+                grep -qx 'export REGTEST_LSP_P2P=192.0.2.10:20735' "$env_file"
+                grep -qx 'export REGTEST_LSP_GRPC=127.0.0.1:14537' "$env_file"
+                grep -qx 'export REGTEST_PAYER_P2P=127.0.0.1:30735' "$env_file"
+                grep -qx 'export REGTEST_PAYER_GRPC=127.0.0.1:24537' "$env_file"
                 touch $out
               '';
 

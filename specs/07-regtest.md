@@ -83,10 +83,15 @@ Rejected:
 - `regtest-vm up` keeps its state in `--dir` (default
   `$XDG_STATE_HOME/lsp-regtest`). It starts on a new disk unless
   `--keep`, refuses to start while a guest from the same directory
-  runs, and forwards each guest port to 127.0.0.1 alone, at the host
-  port listed by `regtest-vm ports` plus `--offset`. It fails before
-  starting the guest if a host port lies outside 1024-32767 or
-  something already listens on it.
+  runs, and forwards each guest port at the host port listed by
+  `regtest-vm ports` plus `--offset`. By default every forward binds
+  127.0.0.1 alone. With `--client-bind IPV4`, the four client-facing
+  forwards (`esplora`, `lsp_p2p`, `rgs`, `vss`) bind that IPv4 address
+  while the five admin forwards (`bitcoind_rpc`, `lsp_grpc`,
+  `payer_p2p`, `payer_grpc`, `ssh`) stay on 127.0.0.1; `--client-bind`
+  refuses `0.0.0.0` so a wildcard listener cannot expose ports on
+  unintended host interfaces. `up` fails before starting the guest if a
+  host port lies outside 1024-32767 or something already listens on it.
 - Each `up` makes a new SSH key pair in the directory and hands the
   public half to the guest through a shared directory; `regtest-vm
   ssh` runs a command as root with it. The export is shared the same
@@ -95,8 +100,11 @@ Rejected:
   log, when the guest exits first, or after `--timeout` (default
   300 s), having stopped the guest. It then writes `<dir>/env`, which
   a client sources: exported variables holding every endpoint as the
-  host reaches it, the RPC user and password, both node ids, and the
-  paths of both certificates and macaroons.
+  host reaches it (using `--client-bind` for the four client endpoints
+  and 127.0.0.1 for the admin ones, with `REGTEST_RGS_URL` at
+  `/snapshot/v2` without a trailing slash per spec 04), the RPC user
+  and password, both node ids, and the paths of both certificates and
+  macaroons.
 - `up` empties only a directory it made itself, marked by
   `.regtest-vm`, and refuses one holding other files.
 - `regtest-vm down` powers the guest off and kills it if it is still
@@ -108,7 +116,9 @@ Rejected:
 - The profile owns the services' settings on regtest and the payer,
   and no state outside its own regtest instances.
   The host owns how a client reaches the interfaces; `regtest-vm`
-  forwards host loopback ports to them.
+  forwards from host loopback by default, or from the `--client-bind`
+  address for the four client ports (the host firewall still controls
+  LAN access).
 - `regtest-vm` needs Nix and nothing run as root. With `/dev/kvm`
   readable and writable by the user it runs under KVM; without, QEMU
   emulates the guest, far slower (not measured).
@@ -155,6 +165,9 @@ Rejected:
 - A node started before bitcoind answers exits ("Failed to determine
   the current chain tip on first startup") and is restarted: the LSP
   30 s later (spec 05), the payer 5 s later.
+- Inferred, untested: passing `--client-bind` an IPv4 address not
+  assigned to any host interface passes validation and `ports`, then
+  QEMU fails to bind at start and `up` exits pointing at `console.log`.
 
 ## Constraints
 
@@ -172,6 +185,10 @@ Rejected:
   node (0600 and 0400), so only the export's owner reads them: root, or
   in `regtest-vm` the host's user that owns the shared directory. A
   macaroon grants the whole admin API (spec 05).
+- With `--client-bind` set to a LAN address, any peer admitted by the
+  host firewall reaches unauthenticated Esplora and RGS, a VSS where
+  any key may store (spec 01), and an LSP whose seed is public. The
+  five admin ports stay on 127.0.0.1.
 
 ## Evidence
 
@@ -223,6 +240,21 @@ Rejected:
   to the LSP, buys a JIT channel from a client node of its own through
   the LSP, paid by the payer, and finds the channel in an RGS snapshot
   after a restart.
+- `checks.regtest-vm-ports`, 2026-12-25: exercises `regtest-vm ports`
+  with `--offset` and `--client-bind`, verifies rejection of out-of-range
+  ports, malformed offsets/timeouts, non-IPv4 `--client-bind` values and
+  `0.0.0.0`, and runs `nix/regtest/launcher.sh` `up` against a stub VM
+  to verify `QEMU_NET_OPTS` and `<dir>/env` (four client ports on
+  `--client-bind`, five admin ports on `127.0.0.1`, `REGTEST_RGS_URL`
+  ending in `/snapshot/v2`).
+- Measured 2026-12-25 on a 32-core x86_64 host:
+  `regtest-vm up --offset 1000 --client-bind 127.0.0.2` booted to
+  `ready` in 16 s; `ss -Hltn` showed `esplora` (4002), `vss` (9080),
+  `rgs` (19011) and `lsp_p2p` (20735) bound to `127.0.0.2` and all five
+  admin ports bound to `127.0.0.1`, with Esplora (`/blocks/tip/height`
+  = 1), VSS (`/metrics` = 200) and RGS's HTTP server answering on
+  `127.0.0.2`, and `regtest-vm down` shutting the guest down over
+  `127.0.0.1:19022`. Cross-host LAN reachability was not tested.
 - QEMU's user network takes forwards from `QEMU_NET_OPTS` at start, so
   the guest carries none of its own: nixpkgs 3457b69
   nixos/modules/virtualisation/qemu-vm.nix:1352-1371. Read 2026-12-15.

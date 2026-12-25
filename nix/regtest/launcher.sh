@@ -3,14 +3,16 @@
 
 usage() {
   cat >&2 <<'EOF'
-usage: regtest-vm up [--dir DIR] [--offset N] [--keep] [--timeout S]
+usage: regtest-vm up [--dir DIR] [--offset N] [--client-bind IPV4] [--keep] [--timeout S]
        regtest-vm down [--dir DIR]
        regtest-vm ssh [--dir DIR] [-- COMMAND...]
-       regtest-vm ports [--offset N]
+       regtest-vm ports [--offset N] [--client-bind IPV4]
 
 up      boots the network on a new disk (--keep reuses the last one), waits
-        until it is ready, and prints the env file a client sources. Every
-        port is forwarded on 127.0.0.1 alone, at its default plus N.
+        until it is ready, and prints the env file a client sources. Client
+        ports (esplora, lsp_p2p, rgs, vss) bind --client-bind (default
+        127.0.0.1, refusing 0.0.0.0); admin ports stay on 127.0.0.1. Each
+        port is its default plus N.
 down    powers the guest off.
 ssh     runs a command in the guest as root, over a key made at each up.
 ports   prints the forwards for N and checks them, starting nothing.
@@ -41,29 +43,36 @@ die() {
   exit 1
 }
 
-# Prints "name guest host" per forward, failing on a port out of range.
+bind_addr() {
+  case $1 in
+    esplora | lsp_p2p | rgs | vss) echo "$client_bind" ;;
+    *) echo "127.0.0.1" ;;
+  esac
+}
+
+# Prints "name guest bind host" per forward, failing on a port out of range.
 ports() {
   local offset=$1 name guest host
   for f in "${forwards[@]}"; do
     read -r name guest host <<< "$f"
     host=$((host + offset))
     ((host >= 1024 && host <= max_port)) || die "--offset $offset puts $name on port $host, outside 1024-$max_port"
-    echo "$name $guest $host"
+    echo "$name $guest $(bind_addr "$name") $host"
   done
 }
 
 # Fails naming the first forward whose host port something already listens on.
 check_free() {
-  local name guest host listening
-  while read -r name guest host; do
+  local name guest bind host listening
+  while read -r name guest bind host; do
     listening=$(ss -Hltn "sport = :$host") || die "ss cannot list listening sockets, so port $host cannot be checked"
     [ -z "$listening" ] || die "port $host for $name is in use: choose another --offset"
   done
 }
 
 host_port() {
-  local offset=$1 want=$2 name guest host
-  while read -r name guest host; do
+  local offset=$1 want=$2 name guest bind host
+  while read -r name guest bind host; do
     if [ "$name" = "$want" ]; then
       echo "$host"
       return
@@ -74,6 +83,7 @@ host_port() {
 
 dir=${XDG_STATE_HOME:-$HOME/.local/state}/lsp-regtest
 offset=0
+client_bind=127.0.0.1
 keep=0
 timeout=300
 command=${1:-}
@@ -82,11 +92,12 @@ shift
 rest=()
 while [ $# -gt 0 ]; do
   case $1 in
-    --dir | --offset | --timeout)
+    --dir | --offset | --client-bind | --timeout)
       [ $# -ge 2 ] || usage
       case $1 in
         --dir) dir=$2 ;;
         --offset) offset=$2 ;;
+        --client-bind) client_bind=$2 ;;
         --timeout) timeout=$2 ;;
       esac
       shift 2
@@ -97,6 +108,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 [[ $offset =~ ^-?(0|[1-9][0-9]*)$ ]] || die "--offset takes an integer, not $offset"
+octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+[[ $client_bind =~ ^${octet}\.${octet}\.${octet}\.${octet}$ ]] || die "--client-bind takes an IPv4 address, not $client_bind"
+[ "$client_bind" != "0.0.0.0" ] || die "--client-bind refuses 0.0.0.0: name a specific interface address"
 [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout takes a positive number of seconds, not $timeout"
 [ ! -d "$dir" ] || dir=$(realpath "$dir")
 # QEMU's -virtfs takes the shared paths in a comma-separated list.
@@ -161,8 +175,8 @@ case $command in
     echo "$offset" > "$dir/offset"
 
     hostfwd=()
-    while read -r name guest host; do
-      hostfwd+=("hostfwd=tcp:127.0.0.1:$host-:$guest")
+    while read -r name guest bind host; do
+      hostfwd+=("hostfwd=tcp:$bind:$host-:$guest")
     done <<< "$mapping"
     net=$(IFS=,; echo "${hostfwd[*]}")
 
@@ -187,16 +201,16 @@ case $command in
     done
 
     {
-      while read -r name guest host; do
+      while read -r name guest bind host; do
         case $name in
-          bitcoind_rpc) echo "REGTEST_BITCOIND_RPC=127.0.0.1:$host" ;;
-          esplora) echo "REGTEST_ESPLORA_URL=http://127.0.0.1:$host" ;;
-          rgs) echo "REGTEST_RGS_URL=http://127.0.0.1:$host/snapshot/v2/" ;;
-          vss) echo "REGTEST_VSS_URL=http://127.0.0.1:$host/vss" ;;
-          lsp_p2p) echo "REGTEST_LSP_P2P=127.0.0.1:$host" ;;
-          lsp_grpc) echo "REGTEST_LSP_GRPC=127.0.0.1:$host" ;;
-          payer_p2p) echo "REGTEST_PAYER_P2P=127.0.0.1:$host" ;;
-          payer_grpc) echo "REGTEST_PAYER_GRPC=127.0.0.1:$host" ;;
+          bitcoind_rpc) echo "REGTEST_BITCOIND_RPC=$bind:$host" ;;
+          esplora) echo "REGTEST_ESPLORA_URL=http://$bind:$host" ;;
+          rgs) echo "REGTEST_RGS_URL=http://$bind:$host/snapshot/v2" ;;
+          vss) echo "REGTEST_VSS_URL=http://$bind:$host/vss" ;;
+          lsp_p2p) echo "REGTEST_LSP_P2P=$bind:$host" ;;
+          lsp_grpc) echo "REGTEST_LSP_GRPC=$bind:$host" ;;
+          payer_p2p) echo "REGTEST_PAYER_P2P=$bind:$host" ;;
+          payer_grpc) echo "REGTEST_PAYER_GRPC=$bind:$host" ;;
         esac
       done <<< "$mapping"
       echo "REGTEST_BITCOIND_RPC_USER=harness"
