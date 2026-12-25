@@ -44,10 +44,13 @@ Rejected:
 - Its database lives in `/var/lib/fulcrum-<network>`, under a dynamic
   user, which systemd keeps in `/var/lib/private/fulcrum-<network>`.
   The unit requires the mount that holds that directory, so a host can
-  put the database on another disk by mounting it there; a mount at
-  `/var/lib/fulcrum-<network>` itself fails evaluation. `dbMem`
-  (default unset) sets its cache in MiB, Fulcrum's `db_mem`, from
-  50 MiB.
+  put the database on another disk by mounting it there. A mount at
+  `/var/lib/fulcrum-<network>` or below it fails evaluation, and so does
+  one below `/var/lib/private/fulcrum-<network>`, regardless of its
+  `fileSystems` attribute name: systemd keeps the first path a symlink,
+  and a mount below the private directory escapes `RequiresMountsFor`.
+  `dbMem` (default unset) sets its cache in MiB, Fulcrum's `db_mem`,
+  from 50 MiB.
 - The firewall admits `port` only on the interfaces in
   `firewall.interfaces`. Naming an interface while `bindAddress` is on
   loopback fails evaluation, and so does a `bindAddress` beyond loopback
@@ -226,9 +229,14 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   module's `RequiresMountsFor` the start succeeds and the test fails.
   `Restart=` acts when "the service process exits, is killed, or a
   timeout is reached" (systemd.service(5), systemd 260), and a unit
-  whose dependency failed starts no process. A mount at
-  `/var/lib/fulcrum-<network>` fails evaluation:
-  `tests/fulcrum-assertions.nix`.
+  whose dependency failed starts no process.
+  `tests/fulcrum-assertions.nix` (2026-12-25) verifies evaluation fails
+  for mounts at `/var/lib/fulcrum-<network>` (by attribute name or by
+  `mountPoint` under a custom attribute name), below
+  `/var/lib/fulcrum-<network>/`, and below
+  `/var/lib/private/fulcrum-<network>/`, while mounts at
+  `/var/lib/private/fulcrum-<network>` (by attribute name or custom
+  attribute name) pass.
 - A `db_mem` key replaces that sizing, in MiB, and Fulcrum refuses a
   value below 50 MiB: src/App.cpp:1316-1327, src/Options.h:209-213. Its
   example config advises raising it for a database on a hard drive

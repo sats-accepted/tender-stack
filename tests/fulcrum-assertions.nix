@@ -70,9 +70,51 @@ let
       };
       expected = [ "services.lsp.fulcrum.mutinynet:" ];
     };
+    testMountBelowSymlink = {
+      expr = failing {
+        fileSystems."/var/lib/fulcrum-mutinynet/db" = {
+          device = "/mnt/hdd/fulcrum";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ "services.lsp.fulcrum.mutinynet:" ];
+    };
+    testMountBelowPrivate = {
+      expr = failing {
+        fileSystems."/var/lib/private/fulcrum-mutinynet/db" = {
+          device = "/mnt/hdd/fulcrum";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ "services.lsp.fulcrum.mutinynet:" ];
+    };
+    testMountPointNotName = {
+      expr = failing {
+        fileSystems.fulcrum-data = {
+          mountPoint = "/var/lib/fulcrum-mutinynet";
+          device = "/mnt/hdd/fulcrum";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ "services.lsp.fulcrum.mutinynet:" ];
+    };
     testMountOverPrivate = {
       expr = failing {
         fileSystems."/var/lib/private/fulcrum-mutinynet" = {
+          device = "/mnt/hdd/fulcrum";
+          fsType = "none";
+          options = [ "bind" ];
+        };
+      };
+      expected = [ ];
+    };
+    testMountOverPrivateNotName = {
+      expr = failing {
+        fileSystems.fulcrum-data = {
+          mountPoint = "/var/lib/private/fulcrum-mutinynet";
           device = "/mnt/hdd/fulcrum";
           fsType = "none";
           options = [ "bind" ];

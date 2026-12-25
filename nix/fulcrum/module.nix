@@ -7,9 +7,12 @@
 }:
 let
   inherit (lib)
+    any
     attrNames
+    attrValues
     concatMap
     filterAttrs
+    hasPrefix
     literalMD
     mapAttrs
     mapAttrs'
@@ -143,9 +146,16 @@ in
       }
       ++ [
         {
-          # DynamicUser keeps that path a symlink into /var/lib/private.
-          assertion = !(config.fileSystems ? "/var/lib/${stateDir name}");
-          message = "services.lsp.fulcrum.${name}: fileSystems mounts /var/lib/${stateDir name}, which systemd keeps as a symlink: mount ${privateDir name} instead.";
+          # DynamicUser keeps the first a symlink; a mount below the second escapes RequiresMountsFor.
+          assertion =
+            !(any (
+              fs:
+              let
+                under = dir: fs.mountPoint == dir || hasPrefix "${dir}/" fs.mountPoint;
+              in
+              under "/var/lib/${stateDir name}" || hasPrefix "${privateDir name}/" fs.mountPoint
+            ) (attrValues config.fileSystems));
+          message = "services.lsp.fulcrum.${name}: fileSystems mounts /var/lib/${stateDir name}, ${privateDir name}'s contents, or a path below either: mount ${privateDir name} itself instead.";
         }
       ]
     ) (attrNames enabled);
