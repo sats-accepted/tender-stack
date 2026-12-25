@@ -82,6 +82,32 @@ cause, `systemctl start <service>` clears it.
   the eight service packages without building or VM-testing them on
   `aarch64-linux`.
 
+## CVE scan
+
+```sh
+just cve-scan                      # flags go to vulnix
+just cve-scan -w whitelist.toml    # leave out advisories already triaged
+```
+
+It builds `nixosConfigurations.cve-scan`, a representative LSP host on
+mutinynet ([nix/cve-scan.nix](nix/cve-scan.nix)), and runs
+`vulnix --closure` over the result, matching the names and versions of
+the runtime closure's derivations (glibc, OpenSSL, nginx, PostgreSQL,
+pgBackRest and so on) against NVD. `just check` only evaluates that host.
+
+A clean result covers less than it may seem to:
+- The Linux kernel is not checked: vulnix 1.12.5 reads only NVD's
+  application entries, and NVD files the kernel as an operating system.
+- Rust crates compiled into `electrs`, `ldk-server`, RGS and `vss-server`
+  are not checked; that takes `cargo-audit` on each `Cargo.lock`.
+- Names match literally, so a package named unlike its NVD product, such
+  as `bitcoind-mutinynet`, matches nothing. The reverse also happens: an
+  unrelated product with the same name is reported.
+- Store paths without a local deriver are skipped; `-vv` lists them.
+
+The recipe exits 2 when an advisory is not whitelisted. vulnix also exits
+2 on some of its own errors, so read the report.
+
 ## A regtest network for end-to-end tests
 
 `nixosModules.regtest` runs these modules as one regtest network: bitcoind

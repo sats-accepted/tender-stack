@@ -16,3 +16,10 @@ regtest-up *flags:
 # Power the regtest VM off; flags go to `regtest-vm down`
 regtest-down *flags:
     nix run .#regtest-vm -- down {{flags}}
+
+# Build a representative LSP host and scan its runtime closure for CVEs; flags go to vulnix
+cve-scan *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    toplevel=$(nix build --no-link --print-out-paths .#nixosConfigurations.cve-scan.config.system.build.toplevel)
+    vulnix --closure "$toplevel" {{args}}

@@ -594,7 +594,18 @@
             touch $out
           '';
         }
+        // lib.optionalAttrs (system == "x86_64-linux") {
+          # Evaluates the scanned host, assertions included, without building it.
+          cve-scan-eval = pkgs.writeText "cve-scan-eval" (
+            builtins.unsafeDiscardStringContext self.nixosConfigurations.cve-scan.config.system.build.toplevel.drvPath
+          );
+        }
       );
+
+      nixosConfigurations.cve-scan = lib.nixosSystem {
+        system = "x86_64-linux";
+        modules = [ (import ./nix/cve-scan.nix { module = self.nixosModules.default; }) ];
+      };
 
       overlays.default = _final: prev: {
         lsp = mkPackages prev;
@@ -777,6 +788,7 @@
             just
             nixfmt
             statix
+            vulnix
           ];
           shellHook = ''
             git config core.hooksPath .githooks
