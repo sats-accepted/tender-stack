@@ -25,6 +25,7 @@ let
     self.nixosModules.rgs
     self.nixosModules.regtest
     self.nixosModules.security
+    self.nixosModules.status
     self.nixosModules.vss-server
     { system.stateVersion = lib.trivial.release; }
   ];
@@ -315,6 +316,7 @@ let
     [
       lsp.regtest.enable
       lsp.security.dbusHideProcessInformation
+      lsp.status.enable
       lsp.profiles.hardenedHost.enable
       lsp.profiles.walletBackend.enable
       lsp.profiles.fullLsp.enable

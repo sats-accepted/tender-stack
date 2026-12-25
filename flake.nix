@@ -465,6 +465,30 @@
             import ./tests/profiles.nix { module = self.nixosModules.profiles; }
           );
 
+          status-lint =
+            pkgs.runCommand "status-lint"
+              {
+                nativeBuildInputs = [
+                  pkgs.python3
+                  pkgs.ruff
+                ];
+              }
+              ''
+                cp ${./nix/status/lsp-status.py} lsp-status.py
+                python3 -m py_compile lsp-status.py
+                ruff check --no-cache lsp-status.py
+                touch $out
+              '';
+
+          status-assertions = import ./tests/status-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.default;
+          };
+
+          status = pkgs.testers.runNixOSTest (
+            import ./tests/status.nix { module = self.nixosModules.profiles; }
+          );
+
           security = pkgs.testers.runNixOSTest (
             import ./tests/security.nix { module = self.nixosModules.security; }
           );
@@ -590,6 +614,7 @@
             self.nixosModules.rgs
             self.nixosModules.regtest
             self.nixosModules.security
+            self.nixosModules.status
             self.nixosModules.vss-server
           ];
         };
@@ -643,6 +668,7 @@
             self.nixosModules.ldk-server
             self.nixosModules.rgs
             self.nixosModules.security
+            self.nixosModules.status
             self.nixosModules.vss-server
             ./nix/profiles/module.nix
           ];
@@ -687,6 +713,20 @@
           _file = ./nix/security/module.nix;
           key = "lsp#security";
           imports = [ ./nix/security/module.nix ];
+        };
+
+        status = {
+          _file = ./nix/status/module.nix;
+          key = "lsp#status";
+          imports = [
+            self.nixosModules.bitcoind
+            self.nixosModules.esplora
+            self.nixosModules.fulcrum
+            self.nixosModules.ldk-server
+            self.nixosModules.rgs
+            self.nixosModules.vss-server
+            ./nix/status/module.nix
+          ];
         };
 
         vss-server = {

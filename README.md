@@ -18,6 +18,7 @@ configuration.
 | Proxy | `nginx` + `security.acme` (nixpkgs) | `nixosModules.proxy` | [08](specs/08-proxy.md) | TLS clients reaching VSS, Esplora, or RGS |
 | Host hardening | `dbus-broker` policy (nixpkgs) | `nixosModules.security` | [09](specs/09-profiles.md) | hosts running the services |
 | Profiles | the modules above | `nixosModules.profiles` | [09](specs/09-profiles.md) | hosts running the services |
+| Status | `lsp-status` over systemd and the services | `nixosModules.status` | [10](specs/10-status.md) | operators and monitors |
 
 ## Profiles
 
@@ -36,9 +37,26 @@ services.lsp.profiles = {
 };
 ```
 
+## Status
+
+The wallet and LSP profiles install `lsp-status`
+([spec 10](specs/10-status.md)):
+
+```sh
+lsp-status           # a table of units, checks and a few facts from each service
+lsp-status --json    # the same as JSON
+lsp-status --check   # exit 1 if a unit or timer is unhealthy
+```
+
+`--check` measures unit and timer health, not whether a service has
+synced: an Esplora still indexing passes. A check marked
+`dependency_failed_trigger` (its timer fired while, say, the backup disk
+was missing) stays so until the service next completes; after fixing the
+cause, `systemctl start <service>` clears it.
+
 ## Flake outputs
 
-- `nixosModules.default` imports all ten modules without enabling any
+- `nixosModules.default` imports all eleven modules without enabling any
   service. Every exported module carries a deduplicating `key`, so
   `nixosModules.default` may be imported alongside individual
   `nixosModules.*`.

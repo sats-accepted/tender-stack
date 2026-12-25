@@ -145,6 +145,8 @@ in
 
     {
       services.lsp = {
+        status.enable = mkIf (wallet.enable || full.enable) (mkDefault true);
+
         bitcoind = optionalAttrs wallet.enable { ${wallet.network}.enable = mkDefault true; };
 
         esplora = optionalAttrs wallet.enable { ${wallet.network}.enable = mkDefault true; };

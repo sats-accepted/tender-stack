@@ -28,6 +28,9 @@ Every profile is off by default, and `nixosModules.profiles` works without
 listener off loopback. What a profile sets yields to the host's plain
 definition of the same option, with the exception under Boundaries.
 
+`walletBackend` and `fullLsp` also set `services.lsp.status.enable`
+(spec 10).
+
 ### hardenedHost
 
 With `services.lsp.profiles.hardenedHost.enable`, the module must enable
