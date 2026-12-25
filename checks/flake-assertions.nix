@@ -492,6 +492,197 @@ let
       expr = lib.filter (a: !a.assertion) allNetworks.config.assertions;
       expected = [ ];
     };
+    testBackupStateDirectoryOverlaps = {
+      expr =
+        let
+          overlapMsgs =
+            settings:
+            let
+              cfg =
+                (pkgs.nixos [
+                  self.nixosModules.default
+                  { system.stateVersion = lib.trivial.release; }
+                  settings
+                ]).config;
+            in
+            map (a: a.message) (
+              lib.filter (a: !a.assertion && lib.hasInfix " overlaps " a.message) cfg.assertions
+            );
+          vssIn =
+            directory: extra:
+            overlapMsgs (
+              lib.recursiveUpdate {
+                services.lsp.vss-server.regtest = {
+                  enable = true;
+                  backup = {
+                    enable = true;
+                    inherit directory;
+                  };
+                };
+              } extra
+            );
+          rgsIn =
+            directory: extra:
+            overlapMsgs (
+              lib.recursiveUpdate {
+                services.lsp.rgs.regtest = {
+                  enable = true;
+                  peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
+                  backup = {
+                    enable = true;
+                    inherit directory;
+                  };
+                };
+              } extra
+            );
+        in
+        {
+          ldk = vssIn "/var/lib/ldk-server-regtest" { services.lsp.ldk-server.regtest.enable = true; };
+          ldkChild = vssIn "/var/lib/ldk-server-regtest/sub" {
+            services.lsp.ldk-server.regtest.enable = true;
+          };
+          ldkAutoPw = vssIn "/var/lib/ldk-server-regtest-rpc-password" {
+            services.lsp.ldk-server.regtest.enable = true;
+          };
+          ldkAutoPwPrivate = vssIn "/var/lib/private/ldk-server-regtest-rpc-password" {
+            services.lsp.ldk-server.regtest.enable = true;
+          };
+          ldkManualPwAllowed = vssIn "/var/lib/ldk-server-regtest-rpc-password" {
+            services.lsp.ldk-server.regtest = {
+              enable = true;
+              rpc.passwordFile = "/run/secrets/ldk-rpc";
+            };
+          };
+          ldkManualPwPrivateAllowed = vssIn "/var/lib/private/ldk-server-regtest-rpc-password" {
+            services.lsp.ldk-server.regtest = {
+              enable = true;
+              rpc.passwordFile = "/run/secrets/ldk-rpc";
+            };
+          };
+          esplora = vssIn "/var/lib/esplora-regtest" { services.lsp.esplora.regtest.enable = true; };
+          esploraPrivate = vssIn "/var/lib/private/esplora-regtest" {
+            services.lsp.esplora.regtest.enable = true;
+          };
+          fulcrum = vssIn "/var/lib/fulcrum-regtest" { services.lsp.fulcrum.regtest.enable = true; };
+          fulcrumPrivate = vssIn "/var/lib/private/fulcrum-regtest" {
+            services.lsp.fulcrum.regtest.enable = true;
+          };
+          regtestPayer = vssIn "/var/lib/regtest-payer" { services.lsp.regtest.enable = true; };
+          regtestPayerPrivate = vssIn "/var/lib/private/regtest-payer" {
+            services.lsp.regtest.enable = true;
+          };
+          bitcoindData = vssIn "/var/lib/bitcoind-regtest" { services.lsp.bitcoind.regtest.enable = true; };
+          bitcoindBlocks = vssIn "/mnt/blocks" {
+            services.lsp.bitcoind.regtest = {
+              enable = true;
+              blocksDir = "/mnt/blocks";
+            };
+          };
+          bitcoindBlocksTrailingSlash = vssIn "/mnt/blocks/vss" {
+            services.lsp.bitcoind.regtest = {
+              enable = true;
+              blocksDir = "/mnt/blocks/";
+            };
+          };
+          bitcoindBlocksNormalized = vssIn "/mnt/blocks/vss" {
+            services.lsp.bitcoind.regtest = {
+              enable = true;
+              blocksDir = "/mnt//tmp/../blocks/.";
+            };
+          };
+          bitcoindBlocksRoot = vssIn "/mnt/backup/vss" {
+            services.lsp.bitcoind.regtest = {
+              enable = true;
+              blocksDir = "/";
+            };
+          };
+          rgsBlocks = rgsIn "/mnt/blocks" {
+            services.lsp.bitcoind.regtest = {
+              enable = true;
+              blocksDir = "/mnt/blocks";
+            };
+          };
+          rgsLdk = rgsIn "/var/lib/ldk-server-regtest" { services.lsp.ldk-server.regtest.enable = true; };
+          s3SkipsOverlap = overlapMsgs {
+            services.lsp = {
+              regtest.enable = true;
+              fulcrum.regtest.enable = true;
+              bitcoind.regtest.blocksDir = "/mnt/blocks";
+              vss-server.regtest.backup = {
+                enable = true;
+                type = "s3";
+                encryption = {
+                  enable = true;
+                  passphraseFile = "/run/secrets/pass";
+                };
+                s3 = {
+                  bucket = "vss-backups";
+                  endpoint = "s3.example.test";
+                  region = "us-east-1";
+                  keyFile = "/run/secrets/key";
+                  secretKeyFile = "/run/secrets/secret";
+                };
+              };
+            };
+          };
+        };
+      expected = {
+        ldk = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/ldk-server-regtest: /var/lib/ldk-server-regtest must be outside it, ideally on another disk."
+        ];
+        ldkChild = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/ldk-server-regtest: /var/lib/ldk-server-regtest/sub must be outside it, ideally on another disk."
+        ];
+        ldkAutoPw = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/ldk-server-regtest-rpc-password: /var/lib/ldk-server-regtest-rpc-password must be outside it, ideally on another disk."
+        ];
+        ldkAutoPwPrivate = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/private/ldk-server-regtest-rpc-password: /var/lib/private/ldk-server-regtest-rpc-password must be outside it, ideally on another disk."
+        ];
+        ldkManualPwAllowed = [ ];
+        ldkManualPwPrivateAllowed = [ ];
+        esplora = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/esplora-regtest: /var/lib/esplora-regtest must be outside it, ideally on another disk."
+        ];
+        esploraPrivate = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/private/esplora-regtest: /var/lib/private/esplora-regtest must be outside it, ideally on another disk."
+        ];
+        fulcrum = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/fulcrum-regtest: /var/lib/fulcrum-regtest must be outside it, ideally on another disk."
+        ];
+        fulcrumPrivate = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/private/fulcrum-regtest: /var/lib/private/fulcrum-regtest must be outside it, ideally on another disk."
+        ];
+        regtestPayer = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/regtest-payer: /var/lib/regtest-payer must be outside it, ideally on another disk."
+        ];
+        regtestPayerPrivate = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/private/regtest-payer: /var/lib/private/regtest-payer must be outside it, ideally on another disk."
+        ];
+        bitcoindData = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/bitcoind-regtest: /var/lib/bitcoind-regtest must be outside it, ideally on another disk."
+        ];
+        bitcoindBlocks = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /mnt/blocks: /mnt/blocks must be outside it, ideally on another disk."
+        ];
+        bitcoindBlocksTrailingSlash = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /mnt/blocks/: /mnt/blocks/vss must be outside it, ideally on another disk."
+        ];
+        bitcoindBlocksNormalized = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /mnt//tmp/../blocks/.: /mnt/blocks/vss must be outside it, ideally on another disk."
+        ];
+        bitcoindBlocksRoot = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /: /mnt/backup/vss must be outside it, ideally on another disk."
+        ];
+        rgsBlocks = [
+          "services.lsp.rgs.regtest.backup.directory overlaps /mnt/blocks: /mnt/blocks must be outside it, ideally on another disk."
+        ];
+        rgsLdk = [
+          "services.lsp.rgs.regtest.backup.directory overlaps /var/lib/ldk-server-regtest: /var/lib/ldk-server-regtest must be outside it, ideally on another disk."
+        ];
+        s3SkipsOverlap = [ ];
+      };
+    };
     testAllNetworksNetworkSets = {
       expr = lib.mapAttrs (name: _: lib.attrNames allNetworks.options.services.lsp.${name}) {
         bitcoind = null;

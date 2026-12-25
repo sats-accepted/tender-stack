@@ -103,8 +103,9 @@ Rejected:
   `InaccessiblePaths` and allow `AF_UNIX`, `AF_INET`, and `AF_INET6`,
   while PostgreSQL remains Unix-socket-only with `-c listen_addresses=`
   and `--auth-host=reject`. For `type = "posix"`, a repository may not
-  enter `/var/lib/rgs-<network>`, which no cluster's user can reach, nor
-  overlap another cluster's.
+  overlap the state or blocks directory of any service this flake runs
+  on the host (including `/var/lib/rgs-<network>`, which no cluster's
+  user can reach) nor another cluster's repository.
 - `/var/lib/rgs-<network>` is mode 0750, owned by `rgs-<network>`, and
   RGS's files in it are readable by group `rgs-<network>`.
 - `rgs-<network>.service` keeps `/run/rgs-<network>` (mode 0750) with
@@ -562,6 +563,9 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   `posix` without `directory` fail) and drops `PrivateNetwork`,
   `IPAddressDeny`, and `InaccessiblePaths` on `type = "s3"` while
   keeping `-c listen_addresses=`.
+- `checks/flake-assertions.nix` (2026-12-25) pins that a POSIX
+  `rgs.regtest.backup.directory` overlapping `bitcoind`'s `blocksDir`
+  or `ldk-server`'s state directory fails evaluation.
 
 ## Open questions
 

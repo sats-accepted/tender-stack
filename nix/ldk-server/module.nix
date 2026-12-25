@@ -356,6 +356,7 @@ let
 in
 {
   imports = [
+    ../backups.nix
     {
       options.services.lsp.ldk-server = mapAttrs (
         _: network:
@@ -658,6 +659,13 @@ in
     networking.firewall.interfaces = mkMerge (
       mapAttrsToList (name: _: listener.rules cfg.${name}) enabled
     );
+
+    services.lsp.internal.stateDirectories =
+      map stateDir (attrNames enabled)
+      ++ concatMap (name: [
+        "/var/lib/${passwordUnit name}"
+        "/var/lib/private/${passwordUnit name}"
+      ]) (attrNames autoPassword);
 
     users = {
       users = genAttrs (map user (attrNames enabled)) (name: {

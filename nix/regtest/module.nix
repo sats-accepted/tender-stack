@@ -164,6 +164,8 @@ let
   bitcoinCli = "${getExe' bitcoind.package "bitcoin-cli"} -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile}";
 in
 {
+  imports = [ ../backups.nix ];
+
   options.services.lsp.regtest = {
     enable = mkEnableOption "a regtest network from the modules: bitcoind with its wallet, Esplora, the LSP's LDK Server on spec 05's LSPS2 schedule, a payer LDK Server, RGS and VSS, with fixed public seeds and a fixed public RPC password";
 
@@ -209,6 +211,10 @@ in
     services.bitcoind.regtest.extraCmdlineOptions = [ "-fallbackfee=0.0001" ];
 
     services.lsp = {
+      internal.stateDirectories = [
+        payerDir
+        "/var/lib/private/regtest-payer"
+      ];
       bitcoind.regtest = {
         enable = true;
         package = pkgs.bitcoind;

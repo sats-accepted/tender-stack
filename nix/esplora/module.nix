@@ -139,6 +139,7 @@ let
 in
 {
   imports = [
+    ../backups.nix
     {
       options.services.lsp.esplora = mapAttrs (
         _: network:
@@ -265,6 +266,11 @@ in
     networking.firewall.interfaces = mkMerge (
       mapAttrsToList (name: _: listener.rules cfg.${name}) enabled
     );
+
+    services.lsp.internal.stateDirectories = concatMap (name: [
+      "/var/lib/${stateDir name}"
+      (privateDir name)
+    ]) (attrNames enabled);
 
     assertions = concatMap (
       name:

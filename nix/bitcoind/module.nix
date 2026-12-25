@@ -258,6 +258,8 @@ let
     '';
 in
 {
+  imports = [ ../backups.nix ];
+
   options.services.lsp.bitcoind = mapAttrs (name: network: {
     enable = mkEnableOption "bitcoind following ${name}, outbound peers only by default (opt-in inbound P2P via `p2p.listen`), RPC on loopback (Core's default)";
 
@@ -432,6 +434,10 @@ in
   }) networks;
 
   config = {
+    services.lsp.internal.stateDirectories = concatMap (
+      name: [ config.services.bitcoind.${name}.dataDir ] ++ blocksDirs name
+    ) (attrNames enabled);
+
     services.bitcoind = mapAttrs (name: network: {
       enable = true;
       inherit (cfg.${name}) package dbCache prune;

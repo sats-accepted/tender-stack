@@ -210,10 +210,12 @@ Rejected:
   handing them to `runuser --preserve-environment`, leaving no secrets
   in `argv` and never running pgBackRest as root.
 - For `type = "posix"`, a `backup.directory` that overlaps `/tmp`,
-  `/var/tmp`, `/run`, the state of a PostgreSQL cluster or RGS instance
-  this flake runs on the host, or another cluster's backup directory, or
-  that has a `.` or `..` component, fails evaluation. With backups off,
-  the units are those of a module without the option.
+  `/var/tmp`, `/run`, the state or blocks directory of any service this
+  flake runs on the host (including `/var/lib/private/*` for
+  `DynamicUser` units and `ldk-server-<network>-rpc-password` when
+  auto-generated), or another cluster's backup directory, or that has a
+  `.` or `..` component, fails evaluation. With backups off, the units
+  are those of a module without the option.
 
 ## Boundaries
 
@@ -750,6 +752,13 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   canary-tested zero-secret scan across unit scripts/configs/unit
   files/journal, and `systemd-analyze security` (`--threshold=14` on
   all three S3 units; `--threshold=5` on both POSIX nodes).
+- `checks/flake-assertions.nix` (2026-12-25) pins that a POSIX
+  `backup.directory` overlapping `bitcoind` (`dataDir` or `blocksDir`,
+  including trailing slashes, `//`, `.`/`..`, and `/`), `esplora`,
+  `fulcrum`, `ldk-server` (and its auto-password generator state only
+  when auto-generated), or `regtest-payer` fails evaluation with an
+  assertion naming both paths, while `type = "s3"` skips POSIX overlap
+  checks.
 
 ## Open questions
 

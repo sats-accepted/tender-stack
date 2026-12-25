@@ -1,17 +1,38 @@
-# Specs 01, 04: one host's backup repositories, kept apart from each other, from the VSS and RGS modules' state, and from per-unit paths.
+# Specs 01, 04: one host's backup repositories, kept apart from each other, from every service's state or blocks directory, and from per-unit paths.
 { config, lib, ... }:
 let
   inherit (lib)
     concatLists
+    concatStringsSep
+    filter
+    foldl'
     hasPrefix
+    init
     mapAttrsToList
     mkOption
+    splitString
     types
     ;
 
   inherit (config.services.lsp.internal) backupDirectories stateDirectories;
 
-  overlaps = a: b: hasPrefix "${a}/" "${b}/" || hasPrefix "${b}/" "${a}/";
+  normalizePath =
+    p:
+    let
+      parts = filter (s: s != "" && s != ".") (splitString "/" p);
+      resolved = foldl' (
+        acc: seg: if seg == ".." then (if acc == [ ] then [ ] else init acc) else acc ++ [ seg ]
+      ) [ ] parts;
+    in
+    "/" + concatStringsSep "/" resolved;
+
+  overlaps =
+    a: b:
+    let
+      na = normalizePath a;
+      nb = normalizePath b;
+    in
+    na == "/" || nb == "/" || hasPrefix "${na}/" "${nb}/" || hasPrefix "${nb}/" "${na}/";
 
   # Each unit sees its own /tmp and /var/tmp, and loses its /run directories at stop.
   perUnit = [
@@ -21,6 +42,8 @@ let
   ];
 in
 {
+  key = "lsp#backups";
+
   options.services.lsp.internal = {
     backupDirectories = mkOption {
       type = types.attrsOf types.str;
@@ -33,7 +56,7 @@ in
       type = types.listOf types.str;
       default = [ ];
       internal = true;
-      description = "State of the VSS and RGS modules' units. A repository in a cluster's own state shares the disk it should outlive; in another unit's 0700 or 0750 state, the cluster's user cannot reach it.";
+      description = "State and blocks directories of enabled services. A repository in a cluster's own state shares the disk it should outlive; in another unit's 0700 or 0750 state, the cluster's user cannot reach it.";
     };
   };
 
