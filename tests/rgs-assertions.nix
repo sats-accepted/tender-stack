@@ -304,6 +304,10 @@ let
         restPort = "58332";
       };
     };
+    testPrunedBitcoindFails = {
+      expr = failing { services.lsp.bitcoind.mutinynet.prune = 550; };
+      expected = [ "services.lsp.rgs.mutinynet" ];
+    };
   };
   ipv6Conf = lib.last (
     lib.splitString " "

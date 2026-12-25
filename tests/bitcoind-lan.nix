@@ -56,6 +56,22 @@ in
         environment.systemPackages = [ pkgs.curl ];
       };
 
+    p2p =
+      { config, ... }:
+      {
+        imports = [ module ];
+        services.lsp.bitcoind.regtest = {
+          enable = true;
+          dbCache = 64;
+          prune = 550;
+          p2p = {
+            listen = true;
+            bind = [ config.networking.primaryIPAddress ];
+            firewall.interfaces = [ "eth1" ];
+          };
+        };
+      };
+
     client =
       { pkgs, ... }:
       {
@@ -80,6 +96,9 @@ in
       url = "http://${eth1.address}:${toString port}";
       regtestPort = nodes.wildcard.services.lsp.bitcoind.regtest.rpc.port;
       regtestUrl = "http://${nodes.wildcard.networking.primaryIPAddress}:${toString regtestPort}";
+      p2pEth1 = builtins.head nodes.p2p.networking.interfaces.eth1.ipv4.addresses;
+      p2pPort = nodes.p2p.services.lsp.bitcoind.regtest.p2p.port;
+      p2pRpcPort = nodes.p2p.services.lsp.bitcoind.regtest.rpc.port;
     in
     ''
       import json
@@ -122,5 +141,24 @@ in
       assert sorted(listeners) == sorted(["0.0.0.0:${toString regtestPort}", "[::1]:${toString regtestPort}"]), listeners
       assert json.loads(client.succeed(regtestCall))["result"] == 0
       assert json.loads(wildcard.succeed(regtestCall.replace("${regtestUrl}", "http://127.0.0.1:${toString regtestPort}")))["result"] == 0
+
+      p2p.wait_for_unit("bitcoind-regtest.service")
+      p2p_journal = p2p.succeed("journalctl -u bitcoind-regtest -o cat")
+      assert 'Command-line arg: dbcache="64"' in p2p_journal, p2p_journal
+      assert 'Command-line arg: prune="550"' in p2p_journal, p2p_journal
+      pid = p2p.succeed("systemctl show -P MainPID bitcoind-regtest").strip()
+      listeners = p2p.succeed(f"ss -Hltnp | grep 'pid={pid},' | awk '{{print $4}}'").split()
+      assert sorted(listeners) == sorted([
+          "127.0.0.1:${toString p2pRpcPort}",
+          "[::1]:${toString p2pRpcPort}",
+          "${p2pEth1.address}:${toString p2pPort}",
+      ]), listeners
+      stranger.succeed("nc -z -w 5 ${p2pEth1.address} ${toString p2pPort}")
+      p2p.succeed("systemctl stop bitcoind-regtest")
+      p2p.succeed("ip addr del ${p2pEth1.address}/${toString p2pEth1.prefixLength} dev eth1")
+      p2p.fail("systemctl start bitcoind-regtest")
+      p2p.succeed("journalctl -u bitcoind-regtest -o cat | grep -F 'no interface has ${p2pEth1.address} after 60 s'")
+      p2p.succeed("ip addr add ${p2pEth1.address}/${toString p2pEth1.prefixLength} dev eth1")
+      stranger.wait_until_succeeds("nc -z -w 5 ${p2pEth1.address} ${toString p2pPort}", timeout=120)
     '';
 }

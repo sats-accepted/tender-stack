@@ -103,11 +103,26 @@ let
     {
       services.lsp = {
         bitcoind = {
-          mainnet.enable = true;
-          regtest.enable = true;
-          mutinynet.enable = true;
-          testnet4.enable = true;
-          signet.enable = true;
+          mainnet = {
+            enable = true;
+            p2p.listen = true;
+          };
+          regtest = {
+            enable = true;
+            p2p.listen = true;
+          };
+          mutinynet = {
+            enable = true;
+            p2p.listen = true;
+          };
+          testnet4 = {
+            enable = true;
+            p2p.listen = true;
+          };
+          signet = {
+            enable = true;
+            p2p.listen = true;
+          };
         };
         esplora = {
           mainnet.enable = true;
@@ -624,6 +639,11 @@ let
           line=${lib.escapeShellArg exec}
           port=$(printf '%s\n' "$line" | grep -oE -- '-rpcport=[0-9]+' | cut -d= -f2)
           add_port "bitcoind-${n}-rpc" "$port"
+          p2p=$(printf '%s\n' "$line" | grep -oE -- '-port=[0-9]+' | cut -d= -f2)
+          add_port "bitcoind-${n}-p2p" "$p2p"
+          add_port "bitcoind-${n}-onion" "$((p2p + 1))"
+          printf '%s\n' "$line" | grep -qE -- '(^|[[:space:]])-listen=1([[:space:]\\]|$)'
+          printf '%s\n' "$line" | grep -qE -- '(^|[[:space:]])-listenonion=0([[:space:]\\]|$)'
         '') bitcoindExecs
       )}
 
@@ -713,8 +733,8 @@ let
 
       total=$(wc -l < "$ports_file")
       unique=$(awk '{ print $1 }' "$ports_file" | sort -u | wc -l)
-      if [ "$total" -ne 36 ] || [ "$unique" -ne 36 ]; then
-        echo "expected 36 unique TCP ports, got total=$total unique=$unique" >&2
+      if [ "$total" -ne 46 ] || [ "$unique" -ne 46 ]; then
+        echo "expected 46 unique TCP ports, got total=$total unique=$unique" >&2
         sort -n "$ports_file" >&2
         exit 1
       fi

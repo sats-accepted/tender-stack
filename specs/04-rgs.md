@@ -42,7 +42,8 @@ Rejected:
 
 - `services.lsp.rgs.<network>.enable` runs `rgs-<network>.service` and
   its own `rgs-<network>-postgresql.service`, and enables
-  `services.lsp.bitcoind.<network>` with `rest.enable`.
+  `services.lsp.bitcoind.<network>` with `rest.enable`. Evaluation
+  fails if `services.lsp.bitcoind.<network>.prune` is set.
 - `package` (default `packages.rapid-gossip-sync-server`, or built from
   the host's `pkgs` when `services.lsp.useVersionLockedPkgs` is `false`)
   is the build the unit runs, as its `bin/rapid-gossip-sync-server`.
@@ -490,6 +491,11 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   `checks/flake-assertions.nix` verifies `rgs-signet` environment and
   nginx listener alongside every other module with zero TCP port
   collisions.
+- Checked 2026-12-25: `rapid-gossip-sync-server` `7958856`
+  `src/verifier.rs:85-103` fetches historical funding blocks by height
+  over REST (`blockhashbyheight/<height>.bin`, then full block).
+  `tests/rgs-assertions.nix` pins that setting
+  `services.lsp.bitcoind.<network>.prune` fails evaluation.
 
 ## Open questions
 

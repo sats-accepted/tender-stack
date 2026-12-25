@@ -18,8 +18,9 @@ Rejected:
   block-time patch: mutinynet does not need its soft forks to be
   followed, and Inquisition trails Core's releases. See the package's
   commit message, `git log --grep signetblocktime`.
-- Inbound peers: they would help the network but need a port open on
-  the host's firewall, and an outbound-only node syncs the same chain.
+- Inbound peers by default: they need a firewall port, and an
+  outbound-only node syncs the same chain. `p2p.listen` stays off
+  (`-listen=0`) unless a host opts in explicitly.
 - A unit of the module's own: any host already running nixpkgs'
   `services.bitcoind` keeps its data directory when it moves to this
   module, since both use nixpkgs' instance layout.
@@ -59,7 +60,34 @@ Rejected:
 - `services.lsp.bitcoind.regtest.enable` runs `bitcoind-regtest` with
   `-regtest`: a private chain with no peers, starting at its genesis
   block, that the client mines through RPC.
-- It accepts no inbound peers (`-listen=0`) and makes outbound ones only.
+- By default it accepts no inbound peers (`-listen=0`) and makes
+  outbound ones only. Setting `p2p.listen = true` opts into inbound P2P
+  (`-listen=1 -listenonion=0 -natpmp=0`, explicitly disabling Core's
+  default PCP/NAT-PMP router port mapping) on `p2p.port` (defaults:
+  8333 for mainnet, 18444 for regtest, 38333 for mutinynet, 48333 for
+  testnet4, 58333 for signet; Core's default signet P2P port is 38333,
+  which mutinynet holds here, so signet uses 58333 so both can run side
+  by side). `p2p.bind` (default empty, letting Core bind every
+  interface and its default `127.0.0.1:(p2p.port + 1)` onion port even
+  with `-listenonion=0`; an explicit `p2p.bind` skips that extra
+  loopback listener) passes `-bind` (IPv6 bracketed), deduplicated and
+  collapsed per address family (`0.0.0.0` or `::` replacing other
+  entries in that family without auto-adding loopback), and matching
+  per-family explicit non-loopback addresses are awaited alongside
+  `rpc.bind` up to 60 s (clearing IPv6 DAD). `p2p.firewall.interfaces` (default empty) opens
+  `p2p.port` when `p2p.listen` is on; evaluation fails if
+  `p2p.firewall.interfaces` or `p2p.bind` is set with `p2p.listen` off,
+  if `p2p.listen` binds beyond loopback while `p2p.firewall.managed`
+  (default `true`) is on and `networking.firewall.enable` is off, if
+  `p2p.firewall.interfaces` is set with `p2p.firewall.managed = false`,
+  or if `p2p.firewall.interfaces` is set while `p2p.bind` is loopback
+  only.
+- `dbCache` (default `null`, `4..16384` MiB) passes `-dbcache`.
+- `prune` (default `null`, at least `550` MiB) passes `-prune` for
+  automatic block pruning. Evaluation fails if both `prune` and
+  `txindex` are enabled.
+- `proxy` (default `null`, `ipv4:port` or `[ipv6]:port`, non-link-local
+  and non-IPv4-mapped) passes `-proxy` and `-listenonion=0`.
 - RPC listens on loopback, 127.0.0.1 and ::1, Core's default, at
   `rpc.port`, the network's RPC port: 8332 for mainnet, 38332 for
   mutinynet, 48332 for testnet4, 58332 for signet, 18443 for regtest.
@@ -151,10 +179,12 @@ not own:
   arrives with the client that needs it;
 - a user's `passwordFile`: the host or the client creates it, and the
   module only reads it;
-- the firewall: the module opens no port. A host that sets `rpc.bind`
-  admits its clients in its own firewall, and Core closes the
+- the firewall: the module opens no RPC port. A host that sets
+  `rpc.bind` admits its clients in its own firewall, and Core closes the
   connection of any source outside `rpc.allowFrom` without an HTTP
-  reply.
+  reply. For inbound P2P, the module opens `p2p.port` only on
+  `p2p.firewall.interfaces` when `p2p.listen` is on (and checks
+  `networking.firewall.enable` while `p2p.firewall.managed` is on).
 
 nixpkgs' `services.bitcoind.<network>` belongs to the module: a host
 that sets it directly, rather than through `services.lsp.bitcoind`, is
@@ -182,9 +212,11 @@ and that mutinynet's seed peer answers on first start.
 - `blocksDir` is missing: systemd cannot set up the unit's mount
   namespace and fails the start (status 226/NAMESPACE) before bitcoind
   runs, so no block files land anywhere else; it retries as above.
-- An `rpc.bind` address is not assigned, because the interface that
-  holds it is not up yet: the start fails after 60 s and retries as
-  above, each attempt waiting 60 s again. If an IPv6 address is present
+- An `rpc.bind` or `p2p.bind` address is not assigned, because the
+  interface that holds it is not up yet: the start fails after 60 s and
+  retries as above, each attempt waiting 60 s again. An unassigned
+  `p2p.bind` address blocks the whole unit, RPC clients included. If an
+  IPv6 address is present
   on an interface but stuck in `tentative` or `dadfailed` after 60 s,
   the wait fails with `"$address is still tentative or dadfailed after
   60 s; not starting without it"` instead of `"no interface has
@@ -208,11 +240,16 @@ and that mutinynet's seed peer answers on first start.
   settings name loaded: one a client made with `createwallet` stays
   unloaded after a restart unless it was created with
   `load_on_startup`, and the client loads it with `loadwallet`.
+- Unsetting `prune` after blocks have been pruned does not restore
+  deleted blocks: Core requires a reindex with re-download. The
+  `esplora` and `rgs` assertions check `prune == null` at evaluation
+  time only, so they pass in that state.
 
 ## Constraints
 
 - A network joins as an entry with its default package, the
-  capabilities its package must declare, its flags and RPC port.
+  capabilities its package must declare, its flags, RPC port and
+  default P2P port.
 - The node validates mutinynet's blocks without Inquisition's soft forks.
   It accepts every block an Inquisition node accepts but enforces fewer
   rules, and it does not relay transactions using their opcodes.
@@ -237,6 +274,11 @@ and that mutinynet's seed peer answers on first start.
   `net.ipv4.ip_local_port_range`). Because `rpc.port` is read-only,
   hosts running those networks reserve them in
   `net.ipv4.ip_local_reserved_ports` rather than overriding the port.
+- Default P2P ports 38333 (mutinynet), 48333 (testnet4) and 58333
+  (signet), and their default onion ports (`p2p.port + 1`, when
+  `p2p.bind` is empty), fall inside Linux's default ephemeral port range
+  (32768-60999). Hosts either reserve them in
+  `net.ipv4.ip_local_reserved_ports` or override `p2p.port`.
 
 ## Evidence
 
@@ -472,6 +514,29 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   verifies `-testnet4`, `-signet`, `-rpcport=48332`, `-rpcport=58332`,
   unique state directories (including `services.bitcoind.<n>.dataDir`)
   and users, and zero TCP port collisions.
+- Checked 2026-12-25: in Bitcoin Core v32.1,
+  `src/kernel/chainparams.cpp:153,385,535,624` set default P2P ports
+  `8333` (mainnet), `48333` (testnet4), `38333` (signet), and `18444`
+  (regtest); `src/init.cpp:524,541,567,576-577,599,612,627` declare
+  `-dbcache`, `-prune`, `-bind` (default onion bind on port + 1),
+  `-listen`, `-listenonion`, `-port`, `-proxy`, and `-natpmp` (default
+  1, `src/mapport.h:8` `DEFAULT_NATPMP = true`; also verified in
+  `bitcoind` 32.1 `-help`); `:798-805`, `:820-843`, and `:1046-1055`
+  govern parameter interactions (including disabling `-natpmp` under
+  `-listen=0` and rejecting `-bind` with `-listen=0`). nixpkgs'
+  `nixos/modules/services/networking/bitcoind.nix:122-154,243-246`
+  wires `port`, `dbCache`, and `prune` to `-port`, `-dbcache`, and
+  `-prune`. Passing `-listenonion=0` with `-proxy` is adapted from
+  `bitcoinix/bitcoinix` `85ad9aa4` (`modules/bitcoind.nix:701-704`,
+  MIT). `checks/flake-assertions.nix` enables `p2p.listen = true` on
+  all five networks and verifies 46 unique TCP ports including P2P and
+  default onion (`p2p.port + 1`); `tests/bitcoind-assertions.nix` pins
+  all `p2p`, `prune`, `dbCache`, and `proxy` rules, proxy-only
+  `-listenonion=0`, `-natpmp=0`, `p2p.bind` per-family wildcard
+  collapsing and deduplication, and `allAwaited` filtering/dedupe
+  against `rpc.bind`; `tests/bitcoind-lan.nix` verifies
+  `p2p.listen = true` with `dbCache`, `prune`, TCP reachability on
+  `p2p.port`, and waiting on `p2p.bind`.
 
 ## Open questions
 

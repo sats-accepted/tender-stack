@@ -174,6 +174,10 @@ in
       }
       ++ [
         {
+          assertion = config.services.lsp.bitcoind.${name}.prune == null;
+          message = "services.lsp.esplora.${name} requires an unpruned bitcoind (electrs refuses pruned nodes): unset services.lsp.bitcoind.${name}.prune.";
+        }
+        {
           # DynamicUser keeps the first a symlink; a mount below the second escapes RequiresMountsFor and, for a mode's directory, a mode switch.
           assertion =
             !(any (

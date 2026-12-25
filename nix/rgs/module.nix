@@ -388,6 +388,10 @@ in
       }
       ++ [
         {
+          assertion = config.services.lsp.bitcoind.${name}.prune == null;
+          message = "services.lsp.rgs.${name} requires an unpruned bitcoind to verify historical channel funding blocks: unset services.lsp.bitcoind.${name}.prune.";
+        }
+        {
           assertion = cfg.${name}.freshnessCheck.maxAge > 10800;
           message = "services.lsp.rgs.${name}.freshnessCheck.maxAge (${
             toString cfg.${name}.freshnessCheck.maxAge

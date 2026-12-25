@@ -142,6 +142,10 @@ let
       expr = (configWith { }).services.lsp.bitcoind.mutinynet.enable;
       expected = true;
     };
+    testPrunedBitcoindFails = {
+      expr = failing { services.lsp.bitcoind.mutinynet.prune = 550; };
+      expected = [ "services.lsp.esplora.mutinynet" ];
+    };
     testLoopbackWithoutFirewall = {
       expr = failing { networking.firewall.enable = false; };
       expected = [ ];

@@ -54,7 +54,9 @@ Rejected:
 
 - `services.lsp.ldk-server.<network>.enable` runs
   `ldk-server-<network>.service` as user `ldk-server-<network>`, and
-  enables `services.lsp.bitcoind.<network>`.
+  enables `services.lsp.bitcoind.<network>`. Evaluation fails if
+  `services.lsp.bitcoind.<network>.prune` is set while `rgsServerUrl`
+  is unset.
 - `package` defaults to `packages.ldk-server` when `lsps2.enable` is on
   and to `packages.ldk-server-upstream` when it is off (or built from
   the host's `pkgs` when `services.lsp.useVersionLockedPkgs` is `false`).
@@ -382,6 +384,9 @@ does not own:
   while it was held (Evidence).
 - bitcoind is down when the node starts: the node fails to build and
   systemd retries every 30 s (inferred).
+- With `rgsServerUrl` set and `services.lsp.bitcoind.<network>.prune`
+  enabled, a node offline longer than `bitcoind`'s prune window cannot
+  catch up from pruned blocks (inferred).
 - A host is added to `grpc.tlsHosts` while
   `/var/lib/ldk-server-<network>/tls.crt` already exists: `ldk-server`
   does not regenerate an existing certificate while both `tls.crt` and
@@ -1211,6 +1216,15 @@ below at their new lines.
   the BOLT #7 DNS cap, and rendered TOML keys; `tests/ldk-server.nix`
   verifies the `bare` node and whole-token SAN-mismatch
   refusal/regeneration on `tls`.
+- Checked 2026-12-25: `tests/ldk-server-assertions.nix` pins that
+  setting `services.lsp.bitcoind.<network>.prune` fails evaluation when
+  `rgsServerUrl` is unset and passes when `rgsServerUrl` is set. Without
+  an RGS source, LDK Node verifies P2P gossip funding outputs by
+  fetching the historical funding block through
+  `lightning-block-sync/src/gossip.rs:208-213`
+  (`source.get_block(&block_hash)`, vendored rust-lightning
+  `8653ce2e17a32b679326e2e181c2318968190385`), which fails once a pruned
+  bitcoind drops that block.
 
 ## Open questions
 

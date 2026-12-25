@@ -324,6 +324,21 @@ let
       });
       expected = [ "services.lsp.ldk-server.regtest.announcementAddresses" ];
     };
+    testPrunedBitcoind = {
+      expr = [
+        (bareFailingOpts { services.lsp.bitcoind.regtest.prune = 550; })
+        (bareFailingOpts {
+          services.lsp = {
+            ldk-server.regtest.rgsServerUrl = "http://127.0.0.1:18011/snapshot/v2/";
+            bitcoind.regtest.prune = 550;
+          };
+        })
+      ];
+      expected = [
+        [ "services.lsp.ldk-server.regtest" ]
+        [ ]
+      ];
+    };
     testAnnouncementAddressesMultipleDnsFails = {
       expr = [
         (bareFailingOpts (regtest {

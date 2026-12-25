@@ -37,7 +37,8 @@ Rejected:
 
 - `services.lsp.esplora.<network>.enable` runs `esplora-<network>` from
   `package` and turns on `services.lsp.bitcoind.<network>`. It needs no
-  txindex. `package` defaults to `packages.blockstream-electrs` and
+  txindex; evaluation fails if `services.lsp.bitcoind.<network>.prune`
+  is set. `package` defaults to `packages.blockstream-electrs` and
   always comes from this flake's `electrs` input regardless of
   `services.lsp.useVersionLockedPkgs`, so its crate and linked RocksDB
   stay matched; the unit runs the package's `bin/electrs`.
@@ -382,6 +383,10 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
   `--network`, HTTP/RPC ports, and cookie links for `testnet4` and
   `signet`, and `checks/flake-assertions.nix` verifies zero TCP port
   collisions across all enabled modules.
+- Checked 2026-12-25: `electrs` `a5e1bd6` `src/daemon.rs:1263-1265`
+  rejects pruned nodes (`"pruned node is not supported"`).
+  `tests/esplora-assertions.nix` pins that setting
+  `services.lsp.bitcoind.<network>.prune` fails evaluation.
 
 ## Open questions
 

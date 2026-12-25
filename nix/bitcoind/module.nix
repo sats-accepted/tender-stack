@@ -21,13 +21,17 @@ let
     mapAttrs
     mapAttrs'
     mapAttrsToList
+    match
     mkEnableOption
     mkForce
+    mkIf
+    mkMerge
     mkOption
     nameValuePair
     optional
     optionalString
     optionals
+    toIntBase10
     types
     unique
     ;
@@ -35,6 +39,7 @@ let
   cfg = config.services.lsp.bitcoind;
   hardening = import ../hardening.nix;
   address = import ../address.nix lib;
+  listener = import ../listener.nix lib;
   notify = getExe' config.systemd.package "systemd-notify";
 
   # `requires`: the capabilities a network's package must declare in passthru.lsp, and why.
@@ -44,6 +49,7 @@ let
       carries = "stock Core built without its wallet";
       requires = { };
       rpcPort = 8332;
+      p2pPort = 8333;
       args = [ ];
     };
 
@@ -53,6 +59,7 @@ let
       carries = "stock Core built without its wallet";
       requires = { };
       rpcPort = 18443;
+      p2pPort = 18444;
       args = [ "-regtest" ];
     };
 
@@ -61,6 +68,7 @@ let
       carries = "Core built without its wallet, with -signetblocktime, which stock Core lacks";
       requires.signetBlockTime = "mutinynet's 30 s blocks need -signetblocktime";
       rpcPort = 38332;
+      p2pPort = 38333;
       args = [
         "-signet"
         "-signetchallenge=512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae"
@@ -75,6 +83,7 @@ let
       carries = "stock Core built without its wallet";
       requires = { };
       rpcPort = 48332;
+      p2pPort = 48333;
       args = [ "-testnet4" ];
     };
 
@@ -83,6 +92,7 @@ let
       carries = "stock Core built without its wallet";
       requires = { };
       rpcPort = 58332;
+      p2pPort = 58333;
       args = [ "-signet" ];
     };
   };
@@ -169,6 +179,54 @@ let
     in
     waitV4 ++ waitV6;
 
+  isPortNumber =
+    portStr:
+    let
+      p = toIntBase10 portStr;
+    in
+    p >= 1 && p <= 65535;
+  isIpHostPort =
+    s:
+    let
+      v6 = match "^\\[([0-9a-fA-F:]+)]:([1-9][0-9]{0,4})$" s;
+      v4 = match "^([^:]+):([1-9][0-9]{0,4})$" s;
+    in
+    if v6 != null then
+      let
+        host = builtins.elemAt v6 0;
+        port = builtins.elemAt v6 1;
+      in
+      address.isIPv6 host && address.ipType.check host && isPortNumber port
+    else if v4 != null then
+      address.isIPv4 (builtins.elemAt v4 0) && isPortNumber (builtins.elemAt v4 1)
+    else
+      false;
+  proxyType = types.addCheck types.str isIpHostPort // {
+    description = "IPv4 or non-link-local IPv6 SOCKS5 proxy address (ipv4:port or [ipv6]:port)";
+  };
+
+  p2pV4Binds =
+    p2p:
+    let
+      v4 = filter address.isIPv4 p2p.bind;
+    in
+    if any address.isWildcard v4 then [ "0.0.0.0" ] else unique v4;
+
+  p2pV6Binds =
+    p2p:
+    let
+      v6 = filter address.isIPv6 p2p.bind;
+    in
+    if any address.isWildcard v6 then
+      [ "[::]" ]
+    else
+      map (a: "[${a}]") (unique (map address.normalizeIPv6 v6));
+
+  p2pBinds =
+    p2p: optionals p2p.listen (map (addr: "-bind=${addr}") (p2pV4Binds p2p ++ p2pV6Binds p2p));
+
+  allAwaited = c: unique (awaited c.rpc ++ optionals c.p2p.listen (awaited c.p2p));
+
   # Core binds what -rpcbind lists, loopback only if listed, and starts if any bind succeeds.
   binds =
     rpc:
@@ -201,7 +259,7 @@ let
 in
 {
   options.services.lsp.bitcoind = mapAttrs (name: network: {
-    enable = mkEnableOption "bitcoind following ${name}, outbound peers only, RPC on loopback (Core's default)";
+    enable = mkEnableOption "bitcoind following ${name}, outbound peers only by default (opt-in inbound P2P via `p2p.listen`), RPC on loopback (Core's default)";
 
     package = mkOption {
       type = types.package;
@@ -243,6 +301,65 @@ in
     };
 
     rest.enable = mkEnableOption "Core's REST interface on the RPC port; it takes no credentials, so whoever reaches the port reads it";
+
+    p2p = {
+      listen = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Accept inbound P2P connections (`-listen=1 -listenonion=0 -natpmp=0`); off by default (`-listen=0`).";
+      };
+
+      port = mkOption {
+        type = types.port;
+        default = network.p2pPort;
+        description = "P2P listen port passed as `-port` when `p2p.listen` is on.";
+      };
+
+      bind = mkOption {
+        type = types.listOf address.ipType;
+        default = [ ];
+        example = [ "192.0.2.1" ];
+        description = "IPv4 or non-link-local IPv6 addresses P2P listens on (`-bind`) when `p2p.listen` is on. Empty lets Core bind every interface. Explicit non-loopback non-wildcard addresses are awaited up to 60 s (clearing IPv6 DAD) before starting.";
+      };
+
+      firewall = {
+        managed = mkOption {
+          type = types.bool;
+          default = true;
+          description = "Require `networking.firewall.enable` when `p2p.listen` binds beyond loopback, and manage rules for `p2p.firewall.interfaces`. Set false to opt out for external firewalls.";
+        };
+
+        interfaces = mkOption {
+          type = types.listOf types.str;
+          default = [ ];
+          example = [ "eth0" ];
+          description = "Interfaces whose firewall admits `p2p.port` when `p2p.listen` is on.";
+        };
+      };
+    };
+
+    dbCache = mkOption {
+      type = types.nullOr (types.ints.between 4 16384);
+      default = null;
+      example = 4096;
+      description = "Maximum database cache size in MiB (`-dbcache`). Null leaves Core's default.";
+    };
+
+    prune = mkOption {
+      type = types.nullOr (
+        types.addCheck types.int (n: n >= 550) // { description = "integer of at least 550"; }
+      );
+      default = null;
+      example = 10000;
+      description = "Automatic block-pruning target in MiB (`-prune`), at least 550. Incompatible with `txindex`, `esplora`, `rgs`, and `ldk-server` without `rgsServerUrl`.";
+    };
+
+    proxy = mkOption {
+      type = types.nullOr proxyType;
+      default = null;
+      example = "127.0.0.1:9050";
+      description = "SOCKS5 proxy (`-proxy`, `ipv4:port` or `[ipv6]:port`) for outbound connections, also setting `-listenonion=0`.";
+    };
 
     rpc = {
       port = mkOption {
@@ -317,7 +434,8 @@ in
   config = {
     services.bitcoind = mapAttrs (name: network: {
       enable = true;
-      inherit (cfg.${name}) package;
+      inherit (cfg.${name}) package dbCache prune;
+      port = if cfg.${name}.p2p.listen then cfg.${name}.p2p.port else null;
       rpc = {
         port = network.rpcPort;
         users = mapAttrs (_: u: { inherit (u) passwordHMAC; }) (hmacUsers cfg.${name}.rpc.users);
@@ -329,7 +447,7 @@ in
       extraCmdlineOptions =
         network.args
         ++ [
-          "-listen=0"
+          (if cfg.${name}.p2p.listen then "-listen=1" else "-listen=0")
           "-txindex=${if cfg.${name}.txindex then "1" else "0"}"
           "-rpccookiefile=${cfg.${name}.rpc.cookieFile}"
           # The directory gates the cookie: only rpc.group can enter it.
@@ -337,6 +455,10 @@ in
           "-startupnotify='${notify} --ready'"
           "-shutdownnotify='${notify} --stopping'"
         ]
+        ++ optional (cfg.${name}.p2p.listen || cfg.${name}.proxy != null) "-listenonion=0"
+        ++ optional cfg.${name}.p2p.listen "-natpmp=0"
+        ++ p2pBinds cfg.${name}.p2p
+        ++ optional (cfg.${name}.proxy != null) "-proxy=${cfg.${name}.proxy}"
         ++ map (dir: "-blocksdir=${dir}") (blocksDirs name)
         ++ optional cfg.${name}.rest.enable "-rest"
         ++ whitelists cfg.${name}.rpc.users
@@ -346,10 +468,22 @@ in
         ) "-disablewallet";
     }) enabled;
 
+    networking.firewall.interfaces = mkMerge (
+      mapAttrsToList (
+        name: _:
+        let
+          inherit (cfg.${name}) p2p;
+        in
+        mkIf p2p.listen (listener.rules p2p)
+      ) enabled
+    );
+
     assertions = concatMap (
       name:
       let
-        inherit (cfg.${name}) rpc package;
+        c = cfg.${name};
+        inherit (c) rpc package p2p;
+        bindsBeyondLoopback = p2p.bind == [ ] || any (a: !address.isLoopback a) p2p.bind;
       in
       mapAttrsToList (capability: why: {
         assertion = package.lsp.${capability} or false == true;
@@ -367,13 +501,38 @@ in
       ]) (attrNames rpc.users)
       ++ [
         {
-          assertion = !(cfg.${name}.wallet && package.lsp.noWallet or false == true);
+          assertion = !(c.wallet && package.lsp.noWallet or false == true);
           message = "services.lsp.bitcoind.${name}.wallet is on, but package declares passthru.lsp.noWallet, a build without the wallet: set package to a build with it that ${name} accepts, such as packages.${networks.${name}.package} rebuilt with the wallet, or turn wallet off.";
         }
         {
           # Core ignores -rpcbind without -rpcallowip, and admits sources it cannot be reached from otherwise.
           assertion = (rpc.bind == [ ]) == (rpc.allowFrom == [ ]);
           message = "services.lsp.bitcoind.${name}.rpc.bind and services.lsp.bitcoind.${name}.rpc.allowFrom go together: set both, or neither.";
+        }
+        {
+          assertion = p2p.listen || p2p.firewall.interfaces == [ ];
+          message = "services.lsp.bitcoind.${name}.p2p.firewall.interfaces names interfaces, but p2p.listen is off: enable p2p.listen or clear p2p.firewall.interfaces.";
+        }
+        {
+          assertion = p2p.listen || p2p.bind == [ ];
+          message = "services.lsp.bitcoind.${name}.p2p.bind sets addresses, but p2p.listen is off (Core refuses -bind with -listen=0): enable p2p.listen or clear p2p.bind.";
+        }
+        {
+          assertion =
+            !p2p.listen || !p2p.firewall.managed || !bindsBeyondLoopback || config.networking.firewall.enable;
+          message = "services.lsp.bitcoind.${name}.p2p.listen binds beyond loopback while networking.firewall.enable is off: enable the NixOS firewall, bind loopback only, or set p2p.firewall.managed = false.";
+        }
+        {
+          assertion = p2p.firewall.managed || p2p.firewall.interfaces == [ ];
+          message = "services.lsp.bitcoind.${name}.p2p.firewall.interfaces cannot be set while p2p.firewall.managed is false: clear p2p.firewall.interfaces or set p2p.firewall.managed = true.";
+        }
+        {
+          assertion = p2p.firewall.interfaces == [ ] || bindsBeyondLoopback;
+          message = "services.lsp.bitcoind.${name}.p2p.firewall.interfaces names interfaces, but p2p.bind is loopback only: bind a non-loopback address (or leave p2p.bind empty) or clear p2p.firewall.interfaces.";
+        }
+        {
+          assertion = !(c.prune != null && c.txindex);
+          message = "services.lsp.bitcoind.${name}.prune cannot be enabled with txindex (Bitcoin Core rejects -prune with -txindex): unset prune, or disable txindex (and services.lsp.fulcrum.${name}, which enables txindex).";
         }
       ]
     ) (attrNames enabled);
@@ -411,7 +570,7 @@ in
             RestartSec = "30s";
             # Outside the sandbox: ip needs netlink, which RestrictAddressFamilies denies.
             ExecStartPre =
-              optional (awaited cfg.${name}.rpc != [ ]) "+${awaitBinds name (awaited cfg.${name}.rpc)}"
+              optional (allAwaited cfg.${name} != [ ]) "+${awaitBinds name (allAwaited cfg.${name})}"
               ++ optional (fileUsers cfg.${name}.rpc.users != { }) "+${writeAuth name}";
 
             PrivateUsers = true;

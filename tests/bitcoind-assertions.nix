@@ -435,6 +435,170 @@ let
         signetPort = 58332;
       };
     };
+    testP2pAssertions = {
+      expr = {
+        ifWithoutListen = failingWith (network "regtest" { p2p.firewall.interfaces = [ "eth1" ]; });
+        bindWithoutListen = failingWith (network "regtest" { p2p.bind = [ "192.0.2.1" ]; });
+        beyondLoopbackNoFirewall = failingWith (
+          network "regtest" { p2p.listen = true; } // { networking.firewall.enable = false; }
+        );
+        unmanagedNoFirewall = failingWith (
+          network "regtest" {
+            p2p = {
+              listen = true;
+              firewall.managed = false;
+            };
+          }
+          // {
+            networking.firewall.enable = false;
+          }
+        );
+        unmanagedWithInterfaces = failingWith (
+          network "regtest" {
+            p2p = {
+              listen = true;
+              firewall = {
+                managed = false;
+                interfaces = [ "eth1" ];
+              };
+            };
+          }
+        );
+        loopbackNoFirewall = failingWith (
+          network "regtest" {
+            p2p = {
+              listen = true;
+              bind = [ "127.0.0.1" ];
+            };
+          }
+          // {
+            networking.firewall.enable = false;
+          }
+        );
+        ifOnLoopback = failingWith (
+          network "regtest" {
+            p2p = {
+              listen = true;
+              bind = [ "127.0.0.1" ];
+              firewall.interfaces = [ "eth1" ];
+            };
+          }
+        );
+        openedPort =
+          (configWith (
+            network "regtest" {
+              p2p = {
+                listen = true;
+                firewall.interfaces = [ "eth1" ];
+              };
+            }
+          )).networking.firewall.interfaces.eth1.allowedTCPPorts;
+        customOpenedPort =
+          (configWith (
+            network "regtest" {
+              p2p = {
+                listen = true;
+                port = 28444;
+                firewall.interfaces = [ "eth1" ];
+              };
+            }
+          )).networking.firewall.interfaces.eth1.allowedTCPPorts;
+      };
+      expected = {
+        ifWithoutListen = [ "services.lsp.bitcoind.regtest.p2p.firewall.interfaces" ];
+        bindWithoutListen = [ "services.lsp.bitcoind.regtest.p2p.bind" ];
+        beyondLoopbackNoFirewall = [ "services.lsp.bitcoind.regtest.p2p.listen" ];
+        unmanagedNoFirewall = [ ];
+        unmanagedWithInterfaces = [ "services.lsp.bitcoind.regtest.p2p.firewall.interfaces" ];
+        loopbackNoFirewall = [ ];
+        ifOnLoopback = [ "services.lsp.bitcoind.regtest.p2p.firewall.interfaces" ];
+        openedPort = [ 18444 ];
+        customOpenedPort = [ 28444 ];
+      };
+    };
+    testPruneAndDbCache = {
+      expr =
+        let
+          admits =
+            attr: v:
+            (builtins.tryEval (
+              let
+                x = (configWith (network "regtest" { ${attr} = v; })).services.lsp.bitcoind.regtest.${attr};
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        {
+          pruneWithTxindex = failingWith (
+            network "regtest" {
+              prune = 550;
+              txindex = true;
+            }
+          );
+          pruneAlone = failingWith (network "regtest" { prune = 550; });
+          pruneValid = [
+            (admits "prune" 549)
+            (admits "prune" 550)
+          ];
+          dbCacheValid = [
+            (admits "dbCache" 3)
+            (admits "dbCache" 4)
+            (admits "dbCache" 64)
+            (admits "dbCache" 16384)
+            (admits "dbCache" 16385)
+          ];
+        };
+      expected = {
+        pruneWithTxindex = [ "services.lsp.bitcoind.regtest.prune" ];
+        pruneAlone = [ ];
+        pruneValid = [
+          false
+          true
+        ];
+        dbCacheValid = [
+          false
+          true
+          true
+          true
+          false
+        ];
+      };
+    };
+    testProxyTypes = {
+      expr =
+        let
+          admits =
+            v:
+            (builtins.tryEval (
+              let
+                x = (configWith (network "regtest" { proxy = v; })).services.lsp.bitcoind.regtest.proxy;
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        {
+          valid = map admits [
+            "127.0.0.1:9050"
+            "[::1]:9050"
+          ];
+          invalid = map admits [
+            "999.0.0.1:9050"
+            "127.0.0.1:0"
+            "127.0.0.1:65536"
+            "[fe80::1]:9050"
+            "[::ffff:127.0.0.1]:9050"
+            "[::ffff:7f00:1]:9050"
+            "localhost:9050"
+          ];
+        };
+      expected = {
+        valid = [
+          true
+          true
+        ];
+        invalid = lib.replicate 7 false;
+      };
+    };
     testExecStart = {
       expr =
         lib.hasPrefix "${stock}/bin/bitcoind "
@@ -539,6 +703,101 @@ let
     (configWith (network "testnet4" { })).systemd.services.bitcoind-testnet4.serviceConfig.ExecStart;
   signetExec =
     (configWith (network "signet" { })).systemd.services.bitcoind-signet.serviceConfig.ExecStart;
+  fullP2pUnit =
+    (configWith (
+      network "regtest" {
+        dbCache = 64;
+        prune = 550;
+        proxy = "127.0.0.1:9050";
+        p2p = {
+          listen = true;
+          bind = [
+            "192.0.2.1"
+            "fd00::1"
+          ];
+          firewall.interfaces = [ "eth1" ];
+        };
+      }
+    )).systemd.services.bitcoind-regtest.serviceConfig;
+  fullP2pAwait = lib.removePrefix "+" (
+    lib.findFirst (lib.hasInfix "await-binds") "" (lib.toList fullP2pUnit.ExecStartPre)
+  );
+  customP2pPortExec =
+    (configWith (
+      network "regtest" {
+        p2p = {
+          listen = true;
+          port = 28444;
+        };
+      }
+    )).systemd.services.bitcoind-regtest.serviceConfig.ExecStart;
+  proxyOnlyExec =
+    (configWith (network "regtest" { proxy = "127.0.0.1:9050"; }))
+    .systemd.services.bitcoind-regtest.serviceConfig.ExecStart;
+  p2pWildcardUnit =
+    (configWith (
+      network "regtest" {
+        p2p = {
+          listen = true;
+          bind = [
+            "0.0.0.0"
+            "192.0.2.1"
+            "127.0.0.1"
+            "::"
+            "fd00::1"
+          ];
+        };
+      }
+    )).systemd.services.bitcoind-regtest.serviceConfig;
+  p2pWildcardHasAwait = lib.any (lib.hasInfix "await-binds") (
+    lib.toList (p2pWildcardUnit.ExecStartPre or [ ])
+  );
+  p2pMixedAndDedupeUnit =
+    (configWith (
+      network "regtest" {
+        rpc = {
+          bind = [
+            "192.0.2.1"
+            "2001:0db8::0001"
+          ];
+          allowFrom = [
+            "192.0.2.0/24"
+            "2001:db8::/32"
+          ];
+        };
+        p2p = {
+          listen = true;
+          bind = [
+            "127.0.0.1"
+            "::1"
+            "0::1"
+            "192.0.2.1"
+            "2001:db8::1"
+            "2001:0db8::1"
+            "fd00::1"
+          ];
+        };
+      }
+    )).systemd.services.bitcoind-regtest.serviceConfig;
+  p2pMixedAwait = lib.removePrefix "+" (
+    lib.findFirst (lib.hasInfix "await-binds") "" (lib.toList p2pMixedAndDedupeUnit.ExecStartPre)
+  );
+  p2pV4WildV6ExplicitUnit =
+    (configWith (
+      network "regtest" {
+        p2p = {
+          listen = true;
+          bind = [
+            "0.0.0.0"
+            "192.0.2.1"
+            "fd00::2"
+          ];
+        };
+      }
+    )).systemd.services.bitcoind-regtest.serviceConfig;
+  p2pV4WildV6ExplicitAwait = lib.removePrefix "+" (
+    lib.findFirst (lib.hasInfix "await-binds") "" (lib.toList p2pV4WildV6ExplicitUnit.ExecStartPre)
+  );
 in
 pkgs.runCommand "bitcoind-assertions" { } (
   if wrong == [ ] then
@@ -552,6 +811,46 @@ pkgs.runCommand "bitcoind-assertions" { } (
       printf '%s\n' ${lib.escapeShellArg testnet4Exec} | grep -qE -- '(^|[[:space:]])-rpcport=48332([[:space:]\\]|$)'
       printf '%s\n' ${lib.escapeShellArg signetExec} | grep -qE -- '(^|[[:space:]])-signet([[:space:]]|$)'
       printf '%s\n' ${lib.escapeShellArg signetExec} | grep -qE -- '(^|[[:space:]])-rpcport=58332([[:space:]\\]|$)'
+      printf '%s\n' ${lib.escapeShellArg fullP2pUnit.ExecStart} | grep -qE -- '(^|[[:space:]])-port=18444([[:space:]\\]|$)'
+      printf '%s\n' ${lib.escapeShellArg fullP2pUnit.ExecStart} | grep -qE -- '(^|[[:space:]])-dbcache=64([[:space:]\\]|$)'
+      printf '%s\n' ${lib.escapeShellArg fullP2pUnit.ExecStart} | grep -qE -- '(^|[[:space:]])-prune=550([[:space:]\\]|$)'
+      printf '%s\n' ${lib.escapeShellArg fullP2pUnit.ExecStart} | grep -qE -- '(^|[[:space:]])-listen=1([[:space:]\\]|$)'
+      printf '%s\n' ${lib.escapeShellArg fullP2pUnit.ExecStart} | grep -qE -- '(^|[[:space:]])-natpmp=0([[:space:]\\]|$)'
+      printf '%s\n' ${lib.escapeShellArg fullP2pUnit.ExecStart} | grep -qF -- '-bind=192.0.2.1'
+      printf '%s\n' ${lib.escapeShellArg fullP2pUnit.ExecStart} | grep -qF -- '-bind=[fd00::1]'
+      printf '%s\n' ${lib.escapeShellArg fullP2pUnit.ExecStart} | grep -qF -- '-proxy=127.0.0.1:9050'
+      onion_count=$(printf '%s\n' ${lib.escapeShellArg fullP2pUnit.ExecStart} | grep -oE -- '-listenonion=0' | wc -l)
+      [ "$onion_count" -eq 1 ]
+      grep -qF 'addresses=(192.0.2.1 fd00::1)' ${fullP2pAwait}
+
+      printf '%s\n' ${lib.escapeShellArg customP2pPortExec} | grep -qE -- '(^|[[:space:]])-port=28444([[:space:]\\]|$)'
+
+      printf '%s\n' ${lib.escapeShellArg proxyOnlyExec} | grep -qE -- '(^|[[:space:]])-listen=0([[:space:]\\]|$)'
+      printf '%s\n' ${lib.escapeShellArg proxyOnlyExec} | grep -qF -- '-proxy=127.0.0.1:9050'
+      proxy_onion_count=$(printf '%s\n' ${lib.escapeShellArg proxyOnlyExec} | grep -oE -- '-listenonion=0' | wc -l)
+      [ "$proxy_onion_count" -eq 1 ]
+      if printf '%s\n' ${lib.escapeShellArg proxyOnlyExec} | grep -qF -- '-natpmp=0'; then exit 1; fi
+
+      printf '%s\n' ${lib.escapeShellArg p2pWildcardUnit.ExecStart} | grep -qF -- '-bind=0.0.0.0'
+      printf '%s\n' ${lib.escapeShellArg p2pWildcardUnit.ExecStart} | grep -qF -- '-bind=[::]'
+      if printf '%s\n' ${lib.escapeShellArg p2pWildcardUnit.ExecStart} | grep -qF -- '-bind=192.0.2.1'; then exit 1; fi
+      if printf '%s\n' ${lib.escapeShellArg p2pWildcardUnit.ExecStart} | grep -qF -- '-bind=127.0.0.1'; then exit 1; fi
+      if printf '%s\n' ${lib.escapeShellArg p2pWildcardUnit.ExecStart} | grep -qF -- '-bind=[fd00::1]'; then exit 1; fi
+      [ "${lib.boolToString p2pWildcardHasAwait}" = "false" ]
+
+      printf '%s\n' ${lib.escapeShellArg p2pMixedAndDedupeUnit.ExecStart} | grep -qF -- '-bind=127.0.0.1'
+      printf '%s\n' ${lib.escapeShellArg p2pMixedAndDedupeUnit.ExecStart} | grep -qF -- '-bind=192.0.2.1'
+      printf '%s\n' ${lib.escapeShellArg p2pMixedAndDedupeUnit.ExecStart} | grep -qF -- '-bind=[fd00::1]'
+      lo6_count=$(printf '%s\n' ${lib.escapeShellArg p2pMixedAndDedupeUnit.ExecStart} | grep -oF -- '-bind=[::1]' | wc -l)
+      [ "$lo6_count" -eq 1 ]
+      v6_dup_count=$(printf '%s\n' ${lib.escapeShellArg p2pMixedAndDedupeUnit.ExecStart} | grep -oF -- '-bind=[2001:db8::1]' | wc -l)
+      [ "$v6_dup_count" -eq 1 ]
+      grep -qF 'addresses=(192.0.2.1 2001:db8::1 fd00::1)' ${p2pMixedAwait}
+
+      printf '%s\n' ${lib.escapeShellArg p2pV4WildV6ExplicitUnit.ExecStart} | grep -qF -- '-bind=0.0.0.0'
+      printf '%s\n' ${lib.escapeShellArg p2pV4WildV6ExplicitUnit.ExecStart} | grep -qF -- '-bind=[fd00::2]'
+      if printf '%s\n' ${lib.escapeShellArg p2pV4WildV6ExplicitUnit.ExecStart} | grep -qF -- '-bind=192.0.2.1'; then exit 1; fi
+      grep -qF 'addresses=(fd00::2)' ${p2pV4WildV6ExplicitAwait}
       touch $out
     ''
   else

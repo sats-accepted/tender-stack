@@ -573,6 +573,10 @@ in
       }
       ++ [
         {
+          assertion = c.rgsServerUrl != null || config.services.lsp.bitcoind.${name}.prune == null;
+          message = "services.lsp.ldk-server.${name} requires an unpruned bitcoind when rgsServerUrl is unset (P2P gossip verification reads historical funding blocks): set rgsServerUrl or unset services.lsp.bitcoind.${name}.prune.";
+        }
+        {
           assertion = c.announcementAddresses == [ ] || c.alias != null;
           message = "services.lsp.ldk-server.${name}.announcementAddresses requires alias to be set: ldk-node refuses announcement_addresses without an alias.";
         }
