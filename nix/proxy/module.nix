@@ -187,17 +187,6 @@ let
       done
     '';
 
-  localTarget =
-    c:
-    let
-      host =
-        if address.isWildcard c.bindAddress then
-          if address.isIPv6 c.bindAddress then "::1" else "127.0.0.1"
-        else
-          c.bindAddress;
-    in
-    address.formatHostPort host c.port;
-
   collectVhosts =
     kind: nets:
     concatMap (
@@ -255,7 +244,7 @@ let
     if entry.kind == "vss" then
       {
         "~ ^/vss/(getObject|putObjects|deleteObject|listKeyVersions)$" = {
-          proxyPass = "http://${localTarget backend}";
+          proxyPass = "http://${address.localTarget backend}";
           recommendedProxySettings = false;
           extraConfig = ''
             proxy_http_version 1.1;
@@ -271,7 +260,7 @@ let
     else if entry.kind == "esplora" then
       {
         "/" = {
-          proxyPass = "http://${localTarget backend}";
+          proxyPass = "http://${address.localTarget backend}";
           recommendedProxySettings = false;
           extraConfig = ''
             proxy_http_version 1.1;
@@ -296,7 +285,7 @@ let
     else
       {
         "~ ^/snapshot/v2/(?<ts>[0-9]+)$" = {
-          proxyPass = "http://${localTarget backend}";
+          proxyPass = "http://${address.localTarget backend}";
           recommendedProxySettings = false;
           extraConfig = ''
             proxy_http_version 1.1;

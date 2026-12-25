@@ -293,10 +293,14 @@ let
           (isIPv4 addr && p <= 32) || (isIPv6 addr && p <= 128)
       else
         false;
+
+  formatHostPort =
+    addr: port: if isIPv6 addr then "[${addr}]:${toString port}" else "${addr}:${toString port}";
 in
 {
   inherit
     expandIPv6
+    formatHostPort
     isDnsHostname
     isIPv4
     isIPv6
@@ -317,8 +321,17 @@ in
     description = "IPv4 or IPv6 address or CIDR prefix (excluding IPv4-mapped IPv6)";
   };
 
-  formatHostPort =
-    addr: port: if isIPv6 addr then "[${addr}]:${toString port}" else "${addr}:${toString port}";
+  # Where a process on this host reaches a listener on `bindAddress` and `port`.
+  localTarget =
+    c:
+    let
+      host =
+        if isWildcard c.bindAddress then
+          if isIPv6 c.bindAddress then "::1" else "127.0.0.1"
+        else
+          c.bindAddress;
+    in
+    formatHostPort host c.port;
 
   # Fulcrum takes unbracketed IPv6 host:port (Fulcrum 2.1.4 --help).
   formatUnbracketedHostPort = addr: port: "${addr}:${toString port}";

@@ -17,10 +17,28 @@ configuration.
 | Regtest network | the modules above, on regtest | `nixosModules.regtest` | [07](specs/07-regtest.md) | a client's end-to-end tests |
 | Proxy | `nginx` + `security.acme` (nixpkgs) | `nixosModules.proxy` | [08](specs/08-proxy.md) | TLS clients reaching VSS, Esplora, or RGS |
 | Host hardening | `dbus-broker` policy (nixpkgs) | `nixosModules.security` | [09](specs/09-profiles.md) | hosts running the services |
+| Profiles | the modules above | `nixosModules.profiles` | [09](specs/09-profiles.md) | hosts running the services |
+
+## Profiles
+
+A profile turns on the services one kind of host needs, all on loopback
+([spec 09](specs/09-profiles.md)):
+
+```nix
+services.lsp.profiles = {
+  hardenedHost.enable = true;
+  # Or fullLsp, which adds the LSP's node and takes its LSPS2 fee terms.
+  walletBackend = {
+    enable = true;
+    network = "mutinynet";
+    backupDir = "/mnt/backup";
+  };
+};
+```
 
 ## Flake outputs
 
-- `nixosModules.default` imports all nine modules without enabling any
+- `nixosModules.default` imports all ten modules without enabling any
   service. Every exported module carries a deduplicating `key`, so
   `nixosModules.default` may be imported alongside individual
   `nixosModules.*`.

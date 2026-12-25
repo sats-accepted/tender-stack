@@ -455,6 +455,16 @@
             module = self.nixosModules.security;
           };
 
+          profiles-assertions = import ./tests/profiles-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.default;
+            profiles = self.nixosModules.profiles;
+          };
+
+          profiles = pkgs.testers.runNixOSTest (
+            import ./tests/profiles.nix { module = self.nixosModules.profiles; }
+          );
+
           security = pkgs.testers.runNixOSTest (
             import ./tests/security.nix { module = self.nixosModules.security; }
           );
@@ -575,6 +585,7 @@
             self.nixosModules.esplora
             self.nixosModules.fulcrum
             self.nixosModules.ldk-server
+            self.nixosModules.profiles
             self.nixosModules.proxy
             self.nixosModules.rgs
             self.nixosModules.regtest
@@ -619,6 +630,21 @@
             packagesOption
             self.nixosModules.bitcoind
             ./nix/ldk-server/module.nix
+          ];
+        };
+
+        profiles = {
+          _file = ./nix/profiles/module.nix;
+          key = "lsp#profiles";
+          imports = [
+            self.nixosModules.bitcoind
+            self.nixosModules.esplora
+            self.nixosModules.fulcrum
+            self.nixosModules.ldk-server
+            self.nixosModules.rgs
+            self.nixosModules.security
+            self.nixosModules.vss-server
+            ./nix/profiles/module.nix
           ];
         };
 

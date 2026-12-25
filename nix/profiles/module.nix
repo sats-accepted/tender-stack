@@ -1,0 +1,230 @@
+# Spec 09: operator profiles, defaults for a hardened host and for the services a wallet backend or an LSP runs.
+{
+  config,
+  lib,
+  options,
+  ...
+}:
+let
+  inherit (lib)
+    literalExpression
+    mkDefault
+    mkEnableOption
+    mkIf
+    mkMerge
+    mkOption
+    mkOverride
+    optionalAttrs
+    types
+    ;
+
+  address = import ../address.nix lib;
+
+  cfg = config.services.lsp.profiles;
+  hardened = cfg.hardenedHost;
+  wallet = cfg.walletBackend;
+  full = cfg.fullLsp;
+
+  # null on testnet4, which services.lsp.rgs does not declare.
+  rgsOf = net: config.services.lsp.rgs.${net} or null;
+
+  lspNetworks = [
+    "mutinynet"
+    "testnet4"
+    "signet"
+    "regtest"
+  ];
+
+  networkOption =
+    networks:
+    mkOption {
+      type = types.enum networks;
+      description = "The network the profile's services follow.";
+    };
+
+  rgsOptions = profile: enabledOn: text: {
+    enable = mkOption {
+      type = types.bool;
+      default = enabledOn profile.network;
+      defaultText = literalExpression text;
+      description = "Run `services.lsp.rgs` for the profile's network. testnet4 has none.";
+    };
+
+    peers = mkOption {
+      type = types.nullOr options.services.lsp.rgs.regtest.peers.type;
+      default = null;
+      description = "`services.lsp.rgs.<network>.peers`. Null keeps that option's default; regtest and signet have none.";
+    };
+  };
+
+  backupDirOption = mkOption {
+    inherit (options.services.lsp.vss-server.regtest.backup.directory) type;
+    default = null;
+    example = "/mnt/backup";
+    description = "Directory on another disk under which each PostgreSQL cluster gets a POSIX backup repository. Setting it enables their backups.";
+  };
+
+  # A cluster's backup under `dir`; an S3 backup keeps its own repository.
+  backup = dir: unit: type: {
+    enable = mkDefault true;
+    directory = mkIf (type == "posix") (mkDefault "${dir}/${unit}");
+  };
+in
+{
+  options.services.lsp.profiles = {
+    hardenedHost.enable = mkEnableOption "host hardening defaults: the firewall, spec 09's D-Bus restriction and kernel sysctls";
+
+    walletBackend = {
+      enable = mkEnableOption "what an ldk-node wallet reaches: bitcoind, Esplora, VSS and, where it has public peers, RGS";
+      network = networkOption ([ "mainnet" ] ++ lspNetworks);
+      rgs =
+        rgsOptions wallet (net: net == "mainnet" || net == "mutinynet")
+          ''config.services.lsp.profiles.walletBackend.network == "mainnet" || config.services.lsp.profiles.walletBackend.network == "mutinynet"'';
+      fulcrum.enable = mkEnableOption "Fulcrum for the profile's network";
+      backupDir = backupDirOption;
+    };
+
+    fullLsp = {
+      enable = mkEnableOption "the wallet backend and the LSP's node serving LSPS2";
+      # mainnet waits for services.lsp.ldk-server.mainnet.
+      network = networkOption lspNetworks;
+      alias = mkOption {
+        type = types.nullOr (types.strMatching ".{1,32}");
+        default = null;
+        description = "`services.lsp.ldk-server.<network>.alias`.";
+      };
+      rgs = rgsOptions full (
+        net: net == "mutinynet"
+      ) ''config.services.lsp.profiles.fullLsp.network == "mutinynet"'';
+      backupDir = backupDirOption;
+      lsps2 = {
+        advertiseService = mkOption {
+          type = types.bool;
+          default = false;
+          description = "`services.lsp.ldk-server.<network>.lsps2.advertiseService`.";
+        };
+      }
+      //
+        lib.genAttrs
+          [
+            "openingFeePpm"
+            "minOpeningFeeMsat"
+            "minPaymentSizeMsat"
+            "maxPaymentSizeMsat"
+            "overProvisioningPpm"
+          ]
+          (
+            name:
+            mkOption {
+              inherit (options.services.lsp.ldk-server.regtest.lsps2.${name}) type;
+              description = "`services.lsp.ldk-server.<network>.lsps2.${name}`.";
+            }
+          );
+    };
+  };
+
+  # Keys named by a profile's network sit under optionalAttrs: mkIf would still read `network` when the profile is off.
+  config = mkMerge [
+    (mkIf hardened.enable {
+      networking.firewall.enable = mkDefault true;
+      services.lsp.security.dbusHideProcessInformation = mkDefault true;
+      # 900: above nixpkgs' mkDefault on some of these, below a host's own setting.
+      boot.kernel.sysctl = lib.mapAttrs (_: mkOverride 900) {
+        "net.mptcp.enabled" = 0;
+        "kernel.yama.ptrace_scope" = 2;
+        "fs.protected_fifos" = 2;
+        "fs.protected_regular" = 2;
+        "fs.suid_dumpable" = 0;
+        "kernel.core_pattern" = "|/bin/false";
+        "net.ipv4.tcp_rfc1337" = 1;
+        "dev.tty.ldisc_autoload" = 0;
+        "kernel.kptr_restrict" = 2;
+        "kernel.dmesg_restrict" = 1;
+      };
+    })
+
+    {
+      services.lsp = {
+        bitcoind = optionalAttrs wallet.enable { ${wallet.network}.enable = mkDefault true; };
+
+        esplora = optionalAttrs wallet.enable { ${wallet.network}.enable = mkDefault true; };
+
+        fulcrum = optionalAttrs wallet.enable {
+          ${wallet.network}.enable = mkIf wallet.fulcrum.enable (mkDefault true);
+        };
+
+        vss-server = optionalAttrs wallet.enable {
+          ${wallet.network} = {
+            enable = mkDefault true;
+            backup = mkIf (wallet.backupDir != null) (
+              backup wallet.backupDir "vss-${wallet.network}-postgresql"
+                config.services.lsp.vss-server.${wallet.network}.backup.type
+            );
+          };
+        };
+
+        rgs = optionalAttrs (wallet.enable && wallet.network != "testnet4") {
+          ${wallet.network} = {
+            enable = mkIf wallet.rgs.enable (mkDefault true);
+            peers = mkIf (wallet.rgs.peers != null) (mkDefault wallet.rgs.peers);
+            backup = mkIf (wallet.backupDir != null && (rgsOf wallet.network).enable) (
+              backup wallet.backupDir "rgs-${wallet.network}-postgresql" (rgsOf wallet.network).backup.type
+            );
+          };
+        };
+
+        profiles.walletBackend = mkIf full.enable {
+          enable = mkDefault true;
+          network = mkDefault full.network;
+          rgs = {
+            enable = mkDefault full.rgs.enable;
+            peers = mkDefault full.rgs.peers;
+          };
+          backupDir = mkDefault full.backupDir;
+        };
+
+        ldk-server = optionalAttrs full.enable {
+          ${full.network} =
+            let
+              node = config.services.lsp.ldk-server.${full.network};
+              rgs = rgsOf full.network;
+            in
+            {
+              enable = mkDefault true;
+              alias = mkDefault full.alias;
+              rgsServerUrl = mkIf (rgs != null && rgs.enable && rgs.http.enable) (
+                mkDefault "http://${address.localTarget rgs}/snapshot/v2"
+              );
+              lsps2 = {
+                enable = mkDefault true;
+              }
+              # A definition left behind with lsps2 off would trip ldk-server's downgrade guard.
+              // lib.mapAttrs (_: value: mkIf node.lsps2.enable (mkDefault value)) full.lsps2;
+            };
+        };
+      };
+
+      assertions = [
+        {
+          assertion = !(wallet.enable && full.enable) || wallet.network == full.network;
+          message = "services.lsp.profiles.walletBackend.network and fullLsp.network differ: fullLsp runs the wallet backend on its own network, so set both to one or leave walletBackend.network unset.";
+        }
+        {
+          assertion = !(wallet.enable && wallet.rgs.enable) || wallet.network != "testnet4";
+          message = "services.lsp.profiles.walletBackend.rgs.enable is on for testnet4, which services.lsp.rgs does not serve: turn it off.";
+        }
+        {
+          assertion =
+            !(
+              wallet.enable
+              && (wallet.network == "regtest" || wallet.network == "signet")
+              && (rgsOf wallet.network).enable
+            )
+            || wallet.rgs.peers != null
+            || options.services.lsp.rgs.${wallet.network}.peers.isDefined;
+          message = "services.lsp.profiles.walletBackend runs RGS on a network without public peers: set services.lsp.profiles.walletBackend.rgs.peers (fullLsp.rgs.peers under fullLsp).";
+        }
+      ];
+    }
+  ];
+}

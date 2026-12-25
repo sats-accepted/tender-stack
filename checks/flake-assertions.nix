@@ -20,6 +20,7 @@ let
     self.nixosModules.esplora
     self.nixosModules.fulcrum
     self.nixosModules.ldk-server
+    self.nixosModules.profiles
     self.nixosModules.proxy
     self.nixosModules.rgs
     self.nixosModules.regtest
@@ -314,6 +315,9 @@ let
     [
       lsp.regtest.enable
       lsp.security.dbusHideProcessInformation
+      lsp.profiles.hardenedHost.enable
+      lsp.profiles.walletBackend.enable
+      lsp.profiles.fullLsp.enable
     ]
     ++ perNetwork "bitcoind"
     ++ perNetwork "esplora"
@@ -329,6 +333,7 @@ let
         "esplora"
         "fulcrum"
         "ldk-server"
+        "profiles"
         "rgs"
         "regtest"
         "security"
