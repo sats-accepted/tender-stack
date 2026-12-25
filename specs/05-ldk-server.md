@@ -264,6 +264,13 @@ Rejected:
   regtest 13536). `ldk-server-cli-<network>`, run as
   root, runs the CLI as the node's user with the node's configuration,
   so it finds the certificate and the admin macaroon.
+- `ldk-server-export-seed-<network>` takes no arguments (exit `2`
+  otherwise), requires root (exit `1`), refuses a terminal stdout
+  (exit `1`), scrubs the environment with `env -i HOME=/var/empty`, and
+  drops privileges with `runuser -u ldk-server-<network>` to stream
+  `/var/lib/ldk-server-<network>/keys_mnemonic`. Pipe it to `age`/`gpg`
+  with `set -o pipefail` (or redirect under `umask 077`) and verify the
+  backup decrypts to 24 words. No channel-state copy helper is shipped.
 
 ## Boundaries
 
@@ -278,7 +285,10 @@ does not own:
   both `bitcoind-<network>` and `ldk-server-<network>` so neither keeps
   a stale password or HMAC;
 - the seed's backup: the host copies `keys_mnemonic` once, off the
-  machine. Nothing else in the state directory is backed up. Any copy of
+  machine, using `ldk-server-export-seed-<network>` piped to encryption
+  with `set -o pipefail` (or redirected under `umask 077`), and verifies
+  the backup decrypts to 24 words. Nothing else in the state directory
+  is backed up. Any copy of
   `ldk_node_data.sqlite` (for example, before an upgrade) stops
   `ldk-server` cleanly first so SQLite checkpoints and unlinks `-wal`
   once the last store reference drops (Evidence), and verifies
@@ -1263,6 +1273,15 @@ below at their new lines.
   over IPv4 remote RPC with no local bitcoind, no secret leaks in unit
   scripts, configs, unit files, or `argv`, and empty-credential
   rejection.
+- Checked 2026-12-25: `tests/ldk-server-assertions.nix` pins
+  `ldk-server-export-seed-regtest` in `environment.systemPackages`
+  (absent when disabled) reading `/var/lib/ldk-server-regtest/keys_mnemonic`
+  via `runuser -u ldk-server-regtest`; `checks/shellcheck-services.nix`
+  scans `ldk-server-export-seed-mutinynet`; `tests/ldk-server.nix`
+  verifies exit `2` on unexpected arguments, exit `1` for non-root,
+  exit `1` with zero seed output on a PTY stdout, a piped export
+  returning all 24 words matching `keys_mnemonic`, and privilege drop
+  refusing a symlink to a `0600 root:root` file with `Permission denied`.
 
 ## Open questions
 

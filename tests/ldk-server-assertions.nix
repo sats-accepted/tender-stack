@@ -588,8 +588,17 @@ let
           (lib.any (
             p: p.name == "ldk-server-cli-regtest" && has "${upstream}/bin/ldk-server-cli --config" p.text
           ) config.environment.systemPackages)
+          (lib.any (
+            p:
+            p.name == "ldk-server-export-seed-regtest"
+            && has "runuser -u ldk-server-regtest --" p.text
+            && has "/var/lib/ldk-server-regtest/keys_mnemonic" p.text
+          ) config.environment.systemPackages)
+          (!(lib.any (p: p.name == "ldk-server-export-seed-mutinynet") config.environment.systemPackages))
         ];
       expected = [
+        true
+        true
         true
         true
       ];

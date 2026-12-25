@@ -336,6 +336,27 @@ let
         ${getExe' cfg.${name}.package "ldk-server-cli"} --config ${configFile name network} "$@"
     '';
 
+  exportSeed =
+    name:
+    pkgs.writeShellScriptBin "ldk-server-export-seed-${name}" ''
+      set -euo pipefail
+      if [ "$#" -ne 0 ]; then
+        echo "ldk-server-export-seed-${name}: takes no arguments" >&2
+        exit 2
+      fi
+      if [ "$(${getExe' pkgs.coreutils "id"} -u)" -ne 0 ]; then
+        echo "ldk-server-export-seed-${name}: run as root" >&2
+        exit 1
+      fi
+      if [ -t 1 ]; then
+        echo "ldk-server-export-seed-${name}: refusing to write seed to a terminal; pipe to age/gpg or redirect with umask 077" >&2
+        exit 1
+      fi
+      exec ${getExe' pkgs.coreutils "env"} -i HOME=/var/empty \
+        ${getExe' pkgs.util-linux "runuser"} -u ${user name} -- \
+        ${getExe' pkgs.coreutils "cat"} ${stateDir name}/keys_mnemonic
+    '';
+
   u32 = types.ints.u32;
   msat = types.ints.unsigned;
 
@@ -584,7 +605,8 @@ in
       ) autoPassword)
     ];
 
-    environment.systemPackages = mapAttrsToList cli enabled;
+    environment.systemPackages =
+      mapAttrsToList cli enabled ++ mapAttrsToList (name: _: exportSeed name) enabled;
 
     assertions = concatMap (
       name:

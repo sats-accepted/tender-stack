@@ -31,6 +31,34 @@ in
           (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
             exec ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
           '')
+          (pkgs.writers.writePython3Bin "run-in-pty" { } ''
+            import os
+            import pty
+            import subprocess
+            import sys
+
+            master, slave = pty.openpty()
+            proc = subprocess.Popen(
+                sys.argv[1:],
+                stdin=subprocess.DEVNULL,
+                stdout=slave,
+                stderr=slave,
+                close_fds=True,
+            )
+            os.close(slave)
+            buf = bytearray()
+            while True:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                buf.extend(chunk)
+            os.close(master)
+            sys.stdout.buffer.write(buf)
+            sys.exit(proc.wait(timeout=5))
+          '')
         ];
       };
 
@@ -166,6 +194,25 @@ in
           assert status != 0 and "Permission denied" in out, out
           server.succeed(f"systemd-analyze security --no-pager --threshold=2 {pw_unit}.service")
           assert server.succeed(f"systemctl show -P LimitCORE {unit}").strip() == "0"
+
+      with subtest("ldk-server-export-seed-regtest enforces root, non-TTY, and streams the seed"):
+          status, out = server.execute("ldk-server-export-seed-regtest --help 2>&1")
+          assert status == 2 and out.strip() == "ldk-server-export-seed-regtest: takes no arguments", (status, out)
+          status, out = server.execute("runuser -u nobody -- ldk-server-export-seed-regtest 2>&1")
+          assert status == 1 and out.strip() == "ldk-server-export-seed-regtest: run as root", (status, out)
+          status, out = server.execute("timeout 10 run-in-pty ldk-server-export-seed-regtest 2>&1")
+          assert status == 1 and out.replace("\r\n", "\n").strip() == "ldk-server-export-seed-regtest: refusing to write seed to a terminal; pipe to age/gpg or redirect with umask 077", (status, out)
+          exported = server.succeed("ldk-server-export-seed-regtest | cat")
+          assert len(exported.split()) == 24, len(exported.split())
+          assert exported == server.succeed(f"cat {state}/keys_mnemonic")
+          server.succeed("install -m 0600 -o root -g root /dev/null /tmp/root-only-canary && printf '%s\\n' 'root-secret-canary' > /tmp/root-only-canary")
+          server.succeed(f"mv {state}/keys_mnemonic {state}/keys_mnemonic.orig")
+          try:
+              server.succeed(f"ln -s /tmp/root-only-canary {state}/keys_mnemonic")
+              status, out = server.execute("set -o pipefail; ldk-server-export-seed-regtest 2>&1 | cat")
+              assert status != 0 and "Permission denied" in out and "root-secret-canary" not in out, (status, out)
+          finally:
+              server.succeed(f"mv -f {state}/keys_mnemonic.orig {state}/keys_mnemonic && rm -f /tmp/root-only-canary")
 
       with subtest("P2P and gRPC on loopback alone"):
           pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()
