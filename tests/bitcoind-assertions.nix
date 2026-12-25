@@ -408,6 +408,33 @@ let
       expr = failingWith (network "regtest" { package = stock; });
       expected = [ ];
     };
+    testTestnet4Stock = {
+      expr = failingWith (network "testnet4" { package = stock; });
+      expected = [ ];
+    };
+    testSignetStock = {
+      expr = failingWith (network "signet" { package = stock; });
+      expected = [ ];
+    };
+    testTestnet4AndSignetDefaults = {
+      expr =
+        let
+          cfg = configWith {
+            services.lsp.bitcoind = {
+              testnet4.enable = true;
+              signet.enable = true;
+            };
+          };
+        in
+        {
+          testnet4Port = cfg.services.lsp.bitcoind.testnet4.rpc.port;
+          signetPort = cfg.services.lsp.bitcoind.signet.rpc.port;
+        };
+      expected = {
+        testnet4Port = 48332;
+        signetPort = 58332;
+      };
+    };
     testExecStart = {
       expr =
         lib.hasPrefix "${stock}/bin/bitcoind "
@@ -420,8 +447,12 @@ let
         "mainnet"
         "regtest"
         "mutinynet"
+        "testnet4"
+        "signet"
       ];
       expected = [
+        false
+        false
         false
         false
         false
@@ -504,6 +535,10 @@ let
         "192.0.2.0/24"
         "fd00::/64"
       ];
+  testnet4Exec =
+    (configWith (network "testnet4" { })).systemd.services.bitcoind-testnet4.serviceConfig.ExecStart;
+  signetExec =
+    (configWith (network "signet" { })).systemd.services.bitcoind-signet.serviceConfig.ExecStart;
 in
 pkgs.runCommand "bitcoind-assertions" { } (
   if wrong == [ ] then
@@ -513,6 +548,10 @@ pkgs.runCommand "bitcoind-assertions" { } (
       if grep -qF '0.0.0.0' ${awaitV4WildV6Explicit}; then exit 1; fi
       grep -qF 'addresses=(192.0.2.1)' ${awaitV6WildV4Explicit}
       if grep -qF '::' ${awaitV6WildV4Explicit}; then exit 1; fi
+      printf '%s\n' ${lib.escapeShellArg testnet4Exec} | grep -qE -- '(^|[[:space:]])-testnet4([[:space:]]|$)'
+      printf '%s\n' ${lib.escapeShellArg testnet4Exec} | grep -qE -- '(^|[[:space:]])-rpcport=48332([[:space:]\\]|$)'
+      printf '%s\n' ${lib.escapeShellArg signetExec} | grep -qE -- '(^|[[:space:]])-signet([[:space:]]|$)'
+      printf '%s\n' ${lib.escapeShellArg signetExec} | grep -qE -- '(^|[[:space:]])-rpcport=58332([[:space:]\\]|$)'
       touch $out
     ''
   else

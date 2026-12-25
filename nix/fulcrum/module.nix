@@ -28,11 +28,13 @@ let
   cfg = config.services.lsp.fulcrum;
   hardening = import ../hardening.nix;
 
-  # Fulcrum's mainnet and testnet TCP ports (it treats signet as testnet), and electrs' regtest port.
+  # Fulcrum's mainnet (50001) and testnet (60001, reused for mutinynet) TCP ports, and electrs' regtest, testnet4 and signet ports (a5e1bd6 src/config.rs:525-531).
   networks = {
     mainnet.port = 50001;
     mutinynet.port = 60001;
     regtest.port = 60401;
+    testnet4.port = 40001;
+    signet.port = 60601;
   };
 
   # The state directory, its /var/lib symlink, and where DynamicUser keeps it.

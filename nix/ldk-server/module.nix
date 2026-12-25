@@ -56,7 +56,7 @@ let
   ];
   toml = pkgs.formats.toml { };
 
-  # The mainnet defaults (9735, 3536) plus 30000 or 10000, as RGS's ports.
+  # Mainnet's 9735/3536 plus 10000 (regtest), 30000 (mutinynet), 40000 (testnet4), 50000 (signet).
   networks = {
     # A custom signet: LDK knows it as signet.
     mutinynet = {
@@ -68,6 +68,16 @@ let
       lsNetwork = "regtest";
       p2pPort = 19735;
       grpcPort = 13536;
+    };
+    testnet4 = {
+      lsNetwork = "testnet4";
+      p2pPort = 49735;
+      grpcPort = 43536;
+    };
+    signet = {
+      lsNetwork = "signet";
+      p2pPort = 59735;
+      grpcPort = 53536;
     };
   };
 

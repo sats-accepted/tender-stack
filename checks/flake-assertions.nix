@@ -89,6 +89,204 @@ let
       }
     ]).config;
 
+  lsps2Terms = {
+    openingFeePpm = 10000;
+    minOpeningFeeMsat = 0;
+    minPaymentSizeMsat = 1010102;
+    maxPaymentSizeMsat = 250000000;
+    overProvisioningPpm = 1000000;
+  };
+
+  allNetworks = pkgs.nixos [
+    self.nixosModules.default
+    {
+      services.lsp = {
+        bitcoind = {
+          mainnet.enable = true;
+          regtest.enable = true;
+          mutinynet.enable = true;
+          testnet4.enable = true;
+          signet.enable = true;
+        };
+        esplora = {
+          mainnet.enable = true;
+          regtest.enable = true;
+          mutinynet.enable = true;
+          testnet4.enable = true;
+          signet.enable = true;
+        };
+        fulcrum = {
+          mainnet.enable = true;
+          regtest.enable = true;
+          mutinynet.enable = true;
+          testnet4.enable = true;
+          signet.enable = true;
+        };
+        rgs = {
+          mainnet.enable = true;
+          regtest.enable = true;
+          mutinynet.enable = true;
+          signet = {
+            enable = true;
+            peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
+          };
+        };
+        ldk-server = {
+          regtest.enable = true;
+          mutinynet = {
+            enable = true;
+            lsps2 = lsps2Terms;
+          };
+          testnet4 = {
+            enable = true;
+            lsps2 = lsps2Terms;
+          };
+          signet = {
+            enable = true;
+            lsps2 = lsps2Terms;
+          };
+        };
+        vss-server = {
+          mainnet.enable = true;
+          regtest.enable = true;
+          mutinynet.enable = true;
+          testnet4.enable = true;
+          signet.enable = true;
+        };
+        regtest.enable = true;
+      };
+      boot.loader.grub.enable = false;
+      fileSystems."/" = {
+        device = "/dev/null";
+        fsType = "ext4";
+      };
+      system.stateVersion = lib.trivial.release;
+    }
+  ];
+
+  allSvcs = allNetworks.config.systemd.services;
+  nixPrefix = "${toString ../nix}/";
+  allOwnedUnits = lib.unique (
+    lib.concatMap (def: builtins.attrNames def.value) (
+      builtins.filter (
+        def: lib.hasPrefix nixPrefix def.file
+      ) allNetworks.options.systemd.services.definitionsWithLocations
+    )
+  );
+  allStateDirs =
+    map (d: "/var/lib/${d}") (
+      lib.concatMap (u: lib.toList (allSvcs.${u}.serviceConfig.StateDirectory or [ ])) allOwnedUnits
+    )
+    ++ lib.mapAttrsToList (_: b: b.dataDir) allNetworks.config.services.bitcoind;
+  primaryStaticUnits =
+    map (n: "bitcoind-${n}") [
+      "mainnet"
+      "regtest"
+      "mutinynet"
+      "testnet4"
+      "signet"
+    ]
+    ++ map (n: "rgs-${n}") [
+      "mainnet"
+      "regtest"
+      "mutinynet"
+      "signet"
+    ]
+    ++ map (n: "rgs-${n}-postgresql") [
+      "mainnet"
+      "regtest"
+      "mutinynet"
+      "signet"
+    ]
+    ++ map (n: "ldk-server-${n}") [
+      "regtest"
+      "mutinynet"
+      "testnet4"
+      "signet"
+    ]
+    ++ map (n: "vss-server-${n}") [
+      "mainnet"
+      "regtest"
+      "mutinynet"
+      "testnet4"
+      "signet"
+    ]
+    ++ map (n: "vss-${n}-postgresql") [
+      "mainnet"
+      "regtest"
+      "mutinynet"
+      "testnet4"
+      "signet"
+    ];
+  actualStaticUsers = map (u: allSvcs.${u}.serviceConfig.User) primaryStaticUnits;
+
+  expectedUnits =
+    map (n: "bitcoind-${n}") [
+      "mainnet"
+      "regtest"
+      "mutinynet"
+      "testnet4"
+      "signet"
+    ]
+    ++ map (n: "esplora-${n}") [
+      "mainnet"
+      "regtest"
+      "mutinynet"
+      "testnet4"
+      "signet"
+    ]
+    ++ map (n: "fulcrum-${n}") [
+      "mainnet"
+      "regtest"
+      "mutinynet"
+      "testnet4"
+      "signet"
+    ]
+    ++
+      lib.concatMap
+        (n: [
+          "rgs-${n}"
+          "rgs-${n}-postgresql"
+          "rgs-${n}-http"
+          "rgs-${n}-freshness-check"
+        ])
+        [
+          "mainnet"
+          "regtest"
+          "mutinynet"
+          "signet"
+        ]
+    ++ map (n: "ldk-server-${n}") [
+      "regtest"
+      "mutinynet"
+      "testnet4"
+      "signet"
+    ]
+    ++ map (n: "ldk-server-${n}-rpc-password") [
+      "mutinynet"
+      "testnet4"
+      "signet"
+    ]
+    ++
+      lib.concatMap
+        (n: [
+          "vss-server-${n}"
+          "vss-${n}-postgresql"
+        ])
+        [
+          "mainnet"
+          "regtest"
+          "mutinynet"
+          "testnet4"
+          "signet"
+        ]
+    ++ [
+      "regtest-payer"
+      "regtest-lsp-grpc"
+      "regtest-payer-grpc"
+      "regtest-export"
+    ];
+
   enabledFlags =
     cfg:
     let
@@ -274,11 +472,256 @@ let
         ];
       };
     };
+    testAllNetworksNoFailingAssertions = {
+      expr = lib.filter (a: !a.assertion) allNetworks.config.assertions;
+      expected = [ ];
+    };
+    testAllNetworksNetworkSets = {
+      expr = lib.mapAttrs (name: _: lib.attrNames allNetworks.options.services.lsp.${name}) {
+        bitcoind = null;
+        esplora = null;
+        fulcrum = null;
+        rgs = null;
+        ldk-server = null;
+        vss-server = null;
+      };
+      expected = {
+        bitcoind = [
+          "mainnet"
+          "mutinynet"
+          "regtest"
+          "signet"
+          "testnet4"
+        ];
+        esplora = [
+          "mainnet"
+          "mutinynet"
+          "regtest"
+          "signet"
+          "testnet4"
+        ];
+        fulcrum = [
+          "mainnet"
+          "mutinynet"
+          "regtest"
+          "signet"
+          "testnet4"
+        ];
+        rgs = [
+          "mainnet"
+          "mutinynet"
+          "regtest"
+          "signet"
+        ];
+        ldk-server = [
+          "mutinynet"
+          "regtest"
+          "signet"
+          "testnet4"
+        ];
+        vss-server = [
+          "mainnet"
+          "mutinynet"
+          "regtest"
+          "signet"
+          "testnet4"
+        ];
+      };
+    };
+    testAllNetworksUnitsAndUsers = {
+      expr = {
+        missingUnits = lib.filter (u: !(allSvcs ? ${u})) expectedUnits;
+        duplicateStateDirs = builtins.length allStateDirs != builtins.length (lib.unique allStateDirs);
+        duplicateUsers =
+          builtins.length actualStaticUsers != builtins.length (lib.unique actualStaticUsers);
+        missingUsers = lib.filter (u: !(allNetworks.config.users.users ? ${u})) actualStaticUsers;
+        userCount = builtins.length actualStaticUsers;
+        allUsersNonEmpty = lib.all (u: builtins.isString u && u != "") actualStaticUsers;
+      };
+      expected = {
+        missingUnits = [ ];
+        duplicateStateDirs = false;
+        duplicateUsers = false;
+        missingUsers = [ ];
+        userCount = 27;
+        allUsersNonEmpty = true;
+      };
+    };
+    testAllNetworksRgsSignetEnv = {
+      expr = {
+        network = allSvcs.rgs-signet.environment.RAPID_GOSSIP_SYNC_SERVER_NETWORK;
+        restPort = allSvcs.rgs-signet.environment.BITCOIN_REST_PORT;
+      };
+      expected = {
+        network = "signet";
+        restPort = "58332";
+      };
+    };
   };
+
+  allPortSpecs =
+    let
+      bitcoindExecs = lib.mapAttrs (n: _: allSvcs."bitcoind-${n}".serviceConfig.ExecStart) {
+        mainnet = null;
+        regtest = null;
+        mutinynet = null;
+        testnet4 = null;
+        signet = null;
+      };
+      esploraExecs = lib.mapAttrs (n: _: allSvcs."esplora-${n}".serviceConfig.ExecStart) {
+        mainnet = null;
+        regtest = null;
+        mutinynet = null;
+        testnet4 = null;
+        signet = null;
+      };
+      fulcrumConfs =
+        lib.mapAttrs
+          (n: _: builtins.elemAt (lib.splitString " " allSvcs."fulcrum-${n}".serviceConfig.ExecStart) 1)
+          {
+            mainnet = null;
+            regtest = null;
+            mutinynet = null;
+            testnet4 = null;
+            signet = null;
+          };
+      rgsConfs =
+        lib.mapAttrs (n: _: lib.last (lib.splitString " " allSvcs."rgs-${n}-http".serviceConfig.ExecStart))
+          {
+            mainnet = null;
+            regtest = null;
+            mutinynet = null;
+            signet = null;
+          };
+      ldkStarts = lib.mapAttrs (n: _: allSvcs."ldk-server-${n}".serviceConfig.ExecStart) {
+        regtest = null;
+        mutinynet = null;
+        testnet4 = null;
+        signet = null;
+      };
+      vssBinds = lib.mapAttrs (n: _: allSvcs."vss-server-${n}".environment.VSS_BIND_ADDRESS) {
+        mainnet = null;
+        regtest = null;
+        mutinynet = null;
+        testnet4 = null;
+        signet = null;
+      };
+      payerConf = lib.last (lib.splitString " " allSvcs.regtest-payer.serviceConfig.ExecStart);
+    in
+    ''
+      set -euo pipefail
+      ports_file=$(mktemp)
+
+      add_port() {
+        local label=$1 port=$2
+        [[ $port =~ ^[0-9]+$ ]] || { echo "invalid port for $label: $port" >&2; exit 1; }
+        echo "$port $label" >> "$ports_file"
+      }
+
+      ${lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (n: exec: ''
+          line=${lib.escapeShellArg exec}
+          port=$(printf '%s\n' "$line" | grep -oE -- '-rpcport=[0-9]+' | cut -d= -f2)
+          add_port "bitcoind-${n}-rpc" "$port"
+        '') bitcoindExecs
+      )}
+
+      printf '%s\n' ${lib.escapeShellArg bitcoindExecs.testnet4} | grep -qE -- '(^|[[:space:]])-testnet4([[:space:]]|$)'
+      printf '%s\n' ${lib.escapeShellArg bitcoindExecs.testnet4} | grep -qE -- '(^|[[:space:]])-rpcport=48332([[:space:]\\]|$)'
+      printf '%s\n' ${lib.escapeShellArg bitcoindExecs.signet} | grep -qE -- '(^|[[:space:]])-signet([[:space:]]|$)'
+      printf '%s\n' ${lib.escapeShellArg bitcoindExecs.signet} | grep -qE -- '(^|[[:space:]])-rpcport=58332([[:space:]\\]|$)'
+
+      ${lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (n: exec: ''
+          line=${lib.escapeShellArg exec}
+          port=$(printf '%s\n' "$line" | grep -oE -- '--http-addr=[^ ]+' | sed 's/.*://')
+          add_port "esplora-${n}-http" "$port"
+        '') esploraExecs
+      )}
+
+      printf '%s\n' ${lib.escapeShellArg esploraExecs.testnet4} | grep -qF -- '--network=testnet4'
+      printf '%s\n' ${lib.escapeShellArg esploraExecs.testnet4} | grep -qF -- '--daemon-rpc-addr=127.0.0.1:48332'
+      printf '%s\n' ${lib.escapeShellArg esploraExecs.testnet4} | grep -qF -- '--http-addr=127.0.0.1:3004'
+      printf '%s\n' ${lib.escapeShellArg esploraExecs.signet} | grep -qF -- '--network=signet'
+      printf '%s\n' ${lib.escapeShellArg esploraExecs.signet} | grep -qF -- '--daemon-rpc-addr=127.0.0.1:58332'
+      printf '%s\n' ${lib.escapeShellArg esploraExecs.signet} | grep -qF -- '--http-addr=127.0.0.1:3005'
+
+      ${lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (n: conf: ''
+          port=$(sed -n 's/^tcp = .*:\([0-9][0-9]*\)$/\1/p' ${conf})
+          add_port "fulcrum-${n}-tcp" "$port"
+        '') fulcrumConfs
+      )}
+
+      grep -qx 'bitcoind = 127.0.0.1:48332' ${fulcrumConfs.testnet4}
+      grep -qx 'tcp = 127.0.0.1:40001' ${fulcrumConfs.testnet4}
+      grep -qx 'bitcoind = 127.0.0.1:58332' ${fulcrumConfs.signet}
+      grep -qx 'tcp = 127.0.0.1:60601' ${fulcrumConfs.signet}
+
+      ${lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (n: conf: ''
+          port=$(sed -n 's/^[[:space:]]*listen .*:\([0-9][0-9]*\);$/\1/p' ${conf})
+          add_port "rgs-${n}-http" "$port"
+        '') rgsConfs
+      )}
+
+      grep -qF 'listen 127.0.0.1:58011;' ${rgsConfs.signet}
+
+      ${lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (n: start: ''
+          conf=$(awk '/^exec / { print $NF }' ${start})
+          p2p=$(sed -n 's/^listening_addresses = \[".*:\([0-9][0-9]*\)"\]$/\1/p' "$conf")
+          grpc=$(sed -n 's/^grpc_service_address = ".*:\([0-9][0-9]*\)"$/\1/p' "$conf")
+          add_port "ldk-server-${n}-p2p" "$p2p"
+          add_port "ldk-server-${n}-grpc" "$grpc"
+        '') ldkStarts
+      )}
+
+      t4conf=$(awk '/^exec / { print $NF }' ${ldkStarts.testnet4})
+      grep -qx 'network = "testnet4"' "$t4conf"
+      grep -qx 'listening_addresses = \["127.0.0.1:49735"\]' "$t4conf"
+      grep -qx 'grpc_service_address = "127.0.0.1:43536"' "$t4conf"
+      grep -qx 'rpc_address = "127.0.0.1:48332"' "$t4conf"
+
+      sgconf=$(awk '/^exec / { print $NF }' ${ldkStarts.signet})
+      grep -qx 'network = "signet"' "$sgconf"
+      grep -qx 'listening_addresses = \["127.0.0.1:59735"\]' "$sgconf"
+      grep -qx 'grpc_service_address = "127.0.0.1:53536"' "$sgconf"
+      grep -qx 'rpc_address = "127.0.0.1:58332"' "$sgconf"
+
+      ${lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (n: bind: ''
+          port=$(printf '%s\n' ${lib.escapeShellArg bind} | sed 's/.*://')
+          add_port "vss-server-${n}-http" "$port"
+        '') vssBinds
+      )}
+
+      lsp_fwd=$(printf '%s\n' ${lib.escapeShellArg allSvcs.regtest-lsp-grpc.serviceConfig.ExecStart} | grep -oE 'TCP-LISTEN:[0-9]+' | cut -d: -f2)
+      payer_fwd=$(printf '%s\n' ${lib.escapeShellArg allSvcs.regtest-payer-grpc.serviceConfig.ExecStart} | grep -oE 'TCP-LISTEN:[0-9]+' | cut -d: -f2)
+      payer_p2p=$(sed -n 's/^listening_addresses = \[".*:\([0-9][0-9]*\)"\]$/\1/p' ${payerConf})
+      payer_grpc=$(sed -n 's/^grpc_service_address = ".*:\([0-9][0-9]*\)"$/\1/p' ${payerConf})
+      add_port "regtest-lsp-grpc" "$lsp_fwd"
+      add_port "regtest-payer-grpc-fwd" "$payer_fwd"
+      add_port "regtest-payer-p2p" "$payer_p2p"
+      add_port "regtest-payer-grpc" "$payer_grpc"
+
+      grep -qx 'listening_addresses = \["127.0.0.1:29735"\]' ${payerConf}
+      grep -qx 'grpc_service_address = "127.0.0.1:23536"' ${payerConf}
+      [ "$lsp_fwd" = "13537" ]
+      [ "$payer_fwd" = "23537" ]
+
+      total=$(wc -l < "$ports_file")
+      unique=$(awk '{ print $1 }' "$ports_file" | sort -u | wc -l)
+      if [ "$total" -ne 36 ] || [ "$unique" -ne 36 ]; then
+        echo "expected 36 unique TCP ports, got total=$total unique=$unique" >&2
+        sort -n "$ports_file" >&2
+        exit 1
+      fi
+    '';
 in
 pkgs.runCommand "flake-assertions" { } (
   if wrong == [ ] then
-    "touch $out"
+    allPortSpecs + "\ntouch $out\n"
   else
     "echo ${lib.escapeShellArg (builtins.toJSON wrong)} >&2; exit 1"
 )

@@ -392,7 +392,55 @@ let
           })).services.lsp.bitcoind.regtest.rpc.users.ldk-server-regtest.calls;
       expected = 11;
     };
+    testNoMainnet = {
+      expr =
+        (pkgs.nixos [
+          module
+          base
+        ]).options.services.lsp.ldk-server
+          ? mainnet;
+      expected = false;
+    };
+    testTestnet4AndSignetPorts = {
+      expr =
+        let
+          cfg = configWith {
+            services.lsp.ldk-server = {
+              testnet4 = {
+                enable = true;
+                package = upstream;
+              };
+              signet = {
+                enable = true;
+                package = upstream;
+              };
+            };
+          };
+        in
+        {
+          testnet4 = cfg.services.lsp.ldk-server.testnet4.port;
+          signet = cfg.services.lsp.ldk-server.signet.port;
+        };
+      expected = {
+        testnet4 = 49735;
+        signet = 59735;
+      };
+    };
   };
+  extraNetCfg = configWith {
+    services.lsp.ldk-server = {
+      testnet4 = {
+        enable = true;
+        package = upstream;
+      };
+      signet = {
+        enable = true;
+        package = upstream;
+      };
+    };
+  };
+  testnet4Start = extraNetCfg.systemd.services.ldk-server-testnet4.serviceConfig.ExecStart;
+  signetStart = extraNetCfg.systemd.services.ldk-server-signet.serviceConfig.ExecStart;
   ipv6Start =
     (configWith (regtest {
       bindAddress = "::1";
@@ -403,6 +451,14 @@ pkgs.runCommand "ldk-server-assertions" { } (
     ''
       conf=$(awk '/^exec / { print $NF }' ${ipv6Start})
       grep -qx 'listening_addresses = \["\[::1\]:19735"\]' "$conf"
+      t4conf=$(awk '/^exec / { print $NF }' ${testnet4Start})
+      grep -qx 'network = "testnet4"' "$t4conf"
+      grep -qx 'listening_addresses = \["127.0.0.1:49735"\]' "$t4conf"
+      grep -qx 'grpc_service_address = "127.0.0.1:43536"' "$t4conf"
+      sgconf=$(awk '/^exec / { print $NF }' ${signetStart})
+      grep -qx 'network = "signet"' "$sgconf"
+      grep -qx 'listening_addresses = \["127.0.0.1:59735"\]' "$sgconf"
+      grep -qx 'grpc_service_address = "127.0.0.1:53536"' "$sgconf"
       touch $out
     ''
   else

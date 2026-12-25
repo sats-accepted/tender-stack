@@ -8,7 +8,8 @@ whose later receives grow it. `nixosModules.ldk-server` runs the LSP's
 own Lightning node for it: LDK Server built from our fork, which serves
 LSPS2 (bLIP-52) JIT channels and, once a client has a channel, splices
 the LSP's funds into it instead of opening a second one. One instance
-runs per network: mutinynet (a custom signet) and regtest.
+runs per network: mutinynet (a custom signet), signet, testnet4 and
+regtest.
 
 The package is the fork's tag `tender-lsp-5` (7da514d, branch
 `wallet-0.3`, LDK 0.3), built with `experimental-lsps2-support`. Of the
@@ -198,14 +199,16 @@ Rejected:
 - P2P listens on `bindAddress` (default 127.0.0.1, IPv4 or
   non-link-local IPv6 excluding IPv4-mapped IPv6 `::ffff:0:0/96` and
   unscoped link-local `fe80::/10`, spec 02 Evidence) and `port`
-  (mutinynet 39735, regtest 19735). The module opens `port` on
+  (mutinynet 39735, testnet4 49735, signet 59735, regtest 19735). The
+  module opens `port` on
   `firewall.interfaces` alone (default none). Evaluation fails if
   interfaces are named while `bindAddress` is on loopback, if
   `bindAddress` is beyond loopback with `firewall.managed` on (default
   `true`) and `networking.firewall.enable` off, or if
   `firewall.interfaces` is set with `firewall.managed = false`.
 - The admin API (gRPC, TLS, macaroons) listens on 127.0.0.1 alone:
-  mutinynet 33536, regtest 13536. `ldk-server-cli-<network>`, run as
+  mutinynet 33536, testnet4 43536, signet 53536, regtest 13536.
+  `ldk-server-cli-<network>`, run as
   root, runs the CLI as the node's user with the node's configuration,
   so it finds the certificate and the admin macaroon.
 
@@ -351,8 +354,16 @@ does not own:
 
 ## Constraints
 
-- Mutinynet and regtest only. Mainnet needs its own milestone: ports,
-  the schedule's capital, the seed's custody and announced reachability.
+- Mutinynet, signet, testnet4 and regtest only. Mainnet needs its own
+  milestone: ports, the schedule's capital, the seed's custody and
+  announced reachability.
+- Default P2P ports 39735 (mutinynet), 49735 (testnet4) and 59735
+  (signet), and gRPC ports 33536 (mutinynet), 43536 (testnet4) and
+  53536 (signet), fall inside Linux's default ephemeral port range
+  (32768-60999, `net.ipv4.ip_local_port_range`). P2P ports can be
+  reserved in `net.ipv4.ip_local_reserved_ports` or overridden via
+  `port`; gRPC ports are fixed and use
+  `net.ipv4.ip_local_reserved_ports`.
 - LSPS2 support is an experimental feature, upstream's, and the splice
   keys are the fork's; the fork's maintainer cuts the tags
   `packages.ldk-server` packages.
@@ -1121,6 +1132,19 @@ below at their new lines.
   (2026-12-25) verifies `ldk-server-regtest` on `[::1]:19735`, and on
   `bindAddress = "::"` observes a dual-stack socket (`*:19735`,
   accepting both `[::1]` and `127.0.0.1`).
+- Checked 2026-12-25: `ldk-server` (`7da514d`) parses
+  `network: ldk_node::bitcoin::Network`
+  (`ldk-server/src/util/config.rs:63,151,780`), maps `Network::Testnet4`
+  and `Network::Signet` to storage subdirectories
+  (`ldk-server/src/main.rs:109-113`) and protobuf networks
+  (`ldk-server/src/util/proto_adapter.rs:732-736`). Vendored `bitcoin`
+  `0.32.10` defines `Network::Testnet4` and `Network::Signet` with
+  `#[serde(rename_all = "lowercase")]` and `FromStr` accepting
+  `"testnet4"` and `"signet"` (`src/network.rs:71-88,272-286`).
+  `tests/ldk-server-assertions.nix` pins `testnet4` and `signet`
+  default ports, rendered TOML `network` fields, and `mainnet`
+  omission; `checks/flake-assertions.nix` verifies zero TCP port
+  collisions across all enabled modules.
 
 ## Open questions
 

@@ -69,6 +69,22 @@ let
         "-dnsseed=0"
       ];
     };
+
+    testnet4 = {
+      package = "bitcoind";
+      carries = "stock Core built without its wallet";
+      requires = { };
+      rpcPort = 48332;
+      args = [ "-testnet4" ];
+    };
+
+    signet = {
+      package = "bitcoind";
+      carries = "stock Core built without its wallet";
+      requires = { };
+      rpcPort = 58332;
+      args = [ "-signet" ];
+    };
   };
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;

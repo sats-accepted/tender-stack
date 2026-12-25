@@ -31,6 +31,7 @@ let
   hardening = import ../hardening.nix;
   restartSec = 30;
 
+  # testnet4 is omitted: pinned rgs (7958856 src/config.rs:55-65) panics on "testnet4".
   networks = {
     mainnet = {
       rgsNetwork = "bitcoin";
@@ -68,6 +69,11 @@ let
     regtest = {
       rgsNetwork = "regtest";
       httpPort = 18011;
+    };
+
+    signet = {
+      rgsNetwork = "signet";
+      httpPort = 58011;
     };
   };
 

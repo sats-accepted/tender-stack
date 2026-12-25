@@ -7,8 +7,9 @@ Electrum server first, for a wallet that spoke Electrum then, and later
 an LDK Server node that reads bitcoind's RPC directly.
 `nixosModules.bitcoind` runs one bitcoind per network under
 `services.lsp.bitcoind.<network>`, on nixpkgs' `services.bitcoind`, whose
-instance name sets the unit, user and data directory. It runs mainnet
-and mutinynet, and regtest for a client's own VM tests.
+instance name sets the unit, user and data directory. It runs mainnet,
+mutinynet, testnet4, default signet, and regtest for a client's own VM
+tests.
 
 Rejected:
 - Stock Bitcoin Core for mutinynet: mutinynet's 30 s blocks change the
@@ -33,9 +34,9 @@ Rejected:
 ## Behaviour
 
 - `services.lsp.bitcoind.<network>.package` is the build each network
-  runs: by default `packages.bitcoind`, stock Core, for mainnet and
-  regtest, and `packages.bitcoind-mutinynet`, Core with
-  `-signetblocktime`, for mutinynet. When
+  runs: by default `packages.bitcoind`, stock Core, for mainnet,
+  testnet4, signet and regtest, and `packages.bitcoind-mutinynet`, Core
+  with `-signetblocktime`, for mutinynet. When
   `services.lsp.useVersionLockedPkgs` is `false`, both defaults build
   from the host's `pkgs`; mutinynet's Core 32.1 assertion is evaluated
   lazily, only when mutinynet's package is forced. Runtime helpers
@@ -43,22 +44,29 @@ Rejected:
 - While mutinynet is enabled, its package must declare
   `passthru.lsp.signetBlockTime`: evaluation fails for one that does
   not, naming the option, since Core without the patch refuses the flag
-  and every start would fail. A
-  package without `passthru.lsp` declares no capability. Mainnet and
-  regtest take any build.
+  and every start would fail. A package without `passthru.lsp` declares
+  no capability. Mainnet, testnet4, signet and regtest take any build.
 - `services.lsp.bitcoind.mainnet.enable` runs `bitcoind-mainnet` with
   Core's mainnet defaults: DNS seeds, and its data at the top of the
   data directory.
 - `services.lsp.bitcoind.mutinynet.enable` runs `bitcoind-mutinynet` on
   mutinynet's signet: its challenge, a 30 s block time, its seed peer
   as `-addnode`, and no DNS seeds.
+- `services.lsp.bitcoind.testnet4.enable` runs `bitcoind-testnet4` with
+  `-testnet4`: Bitcoin Core's public testnet4 network.
+- `services.lsp.bitcoind.signet.enable` runs `bitcoind-signet` with
+  `-signet`: Bitcoin Core's default signet network.
 - `services.lsp.bitcoind.regtest.enable` runs `bitcoind-regtest` with
   `-regtest`: a private chain with no peers, starting at its genesis
   block, that the client mines through RPC.
 - It accepts no inbound peers (`-listen=0`) and makes outbound ones only.
 - RPC listens on loopback, 127.0.0.1 and ::1, Core's default, at
   `rpc.port`, the network's RPC port: 8332 for mainnet, 38332 for
-  mutinynet, 18443 for regtest.
+  mutinynet, 48332 for testnet4, 58332 for signet, 18443 for regtest.
+  Core's own default signet RPC port is 38332, which mutinynet holds
+  here, so signet uses 58332 so both can run side by side; because
+  `rpc.port` is read-only, a local signet client passes
+  `-rpcport=58332`.
 - `rpc.bind` (default none) adds IPv4 or non-link-local IPv6 addresses
   (excluding IPv4-mapped IPv6 `::ffff:0:0/96` and unscoped link-local
   `fe80::/10`) RPC and REST listen on, and `rpc.allowFrom` the IPv4 or
@@ -224,6 +232,11 @@ and that mutinynet's seed peer answers on first start.
   then takes a height modulo zero. The module fixes the value at 30.
 - Mutinynet's data directory, txindex included, takes about 14 GiB, of
   which 10.9 GiB is block and undo files.
+- RPC ports 38332 (mutinynet), 48332 (testnet4) and 58332 (signet)
+  fall inside Linux's default ephemeral port range (32768-60999,
+  `net.ipv4.ip_local_port_range`). Because `rpc.port` is read-only,
+  hosts running those networks reserve them in
+  `net.ipv4.ip_local_reserved_ports` rather than overriding the port.
 
 ## Evidence
 
@@ -446,6 +459,19 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   reported `size_on_disk` 11,722,524,429 bytes (block and undo files) at
   height 3,622,486 on 2026-11-26, and `du -sh` of the data directory,
   txindex and chain state included, was 14G on 2026-11-29.
+- Checked 2026-12-25: in Bitcoin Core v32.1, `src/chainparamsbase.cpp:21`
+  and `:23` declare `-testnet4` and `-signet`, `:47-50` set
+  `ChainType::TESTNET4` (`testnet4`, default RPC port `48332`) and
+  `ChainType::SIGNET` (`signet`, default RPC port `38332`, which
+  mutinynet holds here so signet deviates to `58332`), and
+  `src/common/args.cpp:936-942` handles network flag selection.
+  `tests/bitcoind-assertions.nix` pins `testnet4`/`signet` RPC ports
+  (`48332`/`58332`), `-testnet4`/`-signet` flags, default no-wallet
+  builds, and stock package acceptance. `checks/flake-assertions.nix`
+  enables all supported networks across every module simultaneously and
+  verifies `-testnet4`, `-signet`, `-rpcport=48332`, `-rpcport=58332`,
+  unique state directories (including `services.bitcoind.<n>.dataDir`)
+  and users, and zero TCP port collisions.
 
 ## Open questions
 

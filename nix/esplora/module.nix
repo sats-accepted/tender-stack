@@ -30,7 +30,7 @@ let
   cfg = config.services.lsp.esplora;
   hardening = import ../hardening.nix;
 
-  # electrs' --network and its default HTTP port (a5e1bd6 src/config.rs:505-575).
+  # electrs' --network and HTTP port (a5e1bd6 src/config.rs:542-552); signet moves from 3003 to 3005 because mutinynet holds 3003.
   networks = {
     mainnet = {
       electrsNetwork = "mainnet";
@@ -43,6 +43,14 @@ let
     regtest = {
       electrsNetwork = "regtest";
       port = 3002;
+    };
+    testnet4 = {
+      electrsNetwork = "testnet4";
+      port = 3004;
+    };
+    signet = {
+      electrsNetwork = "signet";
+      port = 3005;
     };
   };
 

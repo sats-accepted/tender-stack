@@ -7,8 +7,9 @@ they stop speaking Electrum, which upstream ldk-node dropped (Evidence).
 `nixosModules.esplora` runs Blockstream's electrs over this
 repository's bitcoind (spec 02), one instance per network under
 `services.lsp.esplora.<network>`, for clients on the LAN or the host.
-It serves mainnet and mutinynet, and regtest for a client's own VM
-tests. Fulcrum (spec 03) keeps serving Electrum clients alongside it.
+It serves mainnet, mutinynet, testnet4, signet, and regtest for a
+client's own VM tests. Fulcrum (spec 03) keeps serving Electrum clients
+alongside it.
 
 Such a client calls three groups of paths on one base URL: its wallet
 sync pages a script's history; its channel sync asks by txid and
@@ -42,7 +43,8 @@ Rejected:
   stay matched; the unit runs the package's `bin/electrs`.
 - electrs serves the Esplora REST API over plain HTTP on
   `bindAddress:port`, loopback by default, port 3000 for mainnet, 3003
-  for mutinynet and 3002 for regtest. It answers every path an
+  for mutinynet, 3004 for testnet4, 3005 for signet and 3002 for
+  regtest. It answers every path an
   ldk-node client calls: tip height and hash, recent blocks, block by
   height, header and status, a transaction, its raw bytes, status,
   merkle-block proof and output spends, a script's history and its
@@ -71,7 +73,8 @@ Rejected:
   transactions and block metadata out of its index and asks bitcoind for
   them on each request. Each mode's index lives in its own directory,
   `/var/lib/esplora-<network>/light` or `.../full`, below which electrs
-  keeps a directory named for its network (`signet` for mutinynet). A
+  keeps a directory named for its network (`signet` for mutinynet and
+  signet, `testnet4` for testnet4). A
   switch starts a new index beside the old one, a full reindex from
   genesis, and serves once that index is caught up; the old directory
   stays until it is deleted by hand.
@@ -366,6 +369,19 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
   verifies `esplora-regtest` serving `/blocks/tip/height` on
   `[::1]:3002`, and on `bindAddress = "::"` observes a dual-stack
   socket (`*:3002`, accepting both `[::1]` and `127.0.0.1`).
+- Checked 2026-12-25: `electrs` `a5e1bd6` defines `--network`
+  (`src/config.rs:209-213`), lists `"testnet4"` and `"signet"` in
+  `Network::names()` and `From<&str>` (`src/chain.rs:98-106,166-190`),
+  sets cookie subdirectories `testnet4` and `signet`
+  (`src/config.rs:709-724,895-915`), and uses default HTTP ports `3004`
+  for testnet4 and `3003` for signet (`src/config.rs:542-552`). The
+  module assigns `3005` to signet so it does not collide with
+  mutinynet's `3003`. All five Esplora HTTP ports (`3000-3005`) sit
+  below Linux's default ephemeral range (`32768-60999`); bitcoind's RPC
+  ports are noted in spec 02. `tests/esplora-assertions.nix` pins
+  `--network`, HTTP/RPC ports, and cookie links for `testnet4` and
+  `signet`, and `checks/flake-assertions.nix` verifies zero TCP port
+  collisions across all enabled modules.
 
 ## Open questions
 

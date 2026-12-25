@@ -264,16 +264,44 @@ let
         let
           inherit ((nixos { services.lsp.rgs.regtest.enable = true; }).options.services.lsp.rgs)
             regtest
+            signet
             mainnet
             ;
         in
         {
           regtest = regtest.peers.isDefined;
+          signet = signet.peers.isDefined;
           mainnet = mainnet.peers.isDefined;
         };
       expected = {
         regtest = false;
+        signet = false;
         mainnet = true;
+      };
+    };
+    testNoTestnet4 = {
+      expr = (nixos { }).options.services.lsp.rgs ? testnet4;
+      expected = false;
+    };
+    testSignetDefaults = {
+      expr =
+        let
+          cfg = evaluate {
+            services.lsp.rgs.signet = {
+              enable = true;
+              peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
+            };
+          };
+        in
+        {
+          port = cfg.services.lsp.rgs.signet.port;
+          network = cfg.systemd.services.rgs-signet.environment.RAPID_GOSSIP_SYNC_SERVER_NETWORK;
+          restPort = cfg.systemd.services.rgs-signet.environment.BITCOIN_REST_PORT;
+        };
+      expected = {
+        port = 58011;
+        network = "signet";
+        restPort = "58332";
       };
     };
   };
@@ -286,11 +314,21 @@ let
         };
       }).systemd.services.rgs-mutinynet-http.serviceConfig.ExecStart
   );
+  signetConf = lib.last (
+    lib.splitString " "
+      (evaluate {
+        services.lsp.rgs.signet = {
+          enable = true;
+          peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
+        };
+      }).systemd.services.rgs-signet-http.serviceConfig.ExecStart
+  );
 in
 pkgs.runCommand "rgs-assertions" { } (
   if wrong == [ ] then
     ''
       grep -qF 'listen [::1]:38011;' ${ipv6Conf}
+      grep -qF 'listen 127.0.0.1:58011;' ${signetConf}
       touch $out
     ''
   else

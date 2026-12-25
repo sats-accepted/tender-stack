@@ -8,7 +8,8 @@ chain source, so on Esplora it takes the graph unverified, or from a
 rapid gossip sync (RGS) server, which verifies each channel against its
 own bitcoind. `nixosModules.rgs` runs
 lightningdevkit/rapid-gossip-sync-server for such a client, one
-instance per network: mainnet, mutinynet (a custom signet) and regtest.
+instance per network: mainnet, mutinynet (a custom signet), signet and
+regtest.
 RGS only writes snapshot files, so the module serves them over HTTP
 with nginx, at the URL shape the client asks for.
 
@@ -33,6 +34,9 @@ Rejected:
   test pins it.
 - The host's web server: the module would write another service's
   configuration, and every host would repeat the rewrite.
+- `testnet4`: pinned `rapid-gossip-sync-server` (`7958856`) accepts
+  only `mainnet`, `bitcoin`, `testnet`, `signet` and `regtest`, and
+  panics on `testnet4`.
 
 ## Behaviour
 
@@ -47,8 +51,8 @@ Rejected:
 - RGS reads blocks over bitcoind's REST on loopback, at the RPC port,
   to verify each channel announcement's funding output.
 - RGS takes gossip from `peers`, as `<node id>@<host>:<port>`. Mainnet
-  and mutinynet default to the seven nodes each in Evidence; regtest
-  has no default and fails evaluation without one.
+  and mutinynet default to the seven nodes each in Evidence; signet and
+  regtest have no default and fail evaluation without one.
 - RGS waits for five peers or for every attempt to finish. With none
   connected it exits, and systemd restarts it after 30 s.
 - Snapshots begin once RGS has taken gossip from a peer and a 5 s window
@@ -107,7 +111,8 @@ Rejected:
   exits 0.
 - `rgs-<network>-http.service` runs nginx as a dynamic user in group
   `rgs-<network>`, and serves plain HTTP on `bindAddress` (default
-  127.0.0.1) and `port` (mainnet 8011, mutinynet 38011, regtest 18011).
+  127.0.0.1) and `port` (mainnet 8011, mutinynet 38011, signet 58011,
+  regtest 18011).
   `GET /snapshot/v2/<timestamp>` answers `symlinks/v2/<timestamp>.bin`,
   so a client's server URL is `http://<address>:<port>/snapshot/v2`.
   Every other path, v1 included, gets 404. Requests are logged to the
@@ -215,6 +220,10 @@ first five connections alone, and an eclair node does not answer.
   4 KiB blocks each link takes a block: 112 MiB per network then (`du`
   114M with the directories), about 23 MiB more a year. Inferred: that
   much freed and allocated again each generation.
+- Default HTTP ports 38011 (mutinynet) and 58011 (signet) fall inside
+  Linux's default ephemeral port range (32768-60999,
+  `net.ipv4.ip_local_port_range`). Hosts either reserve them in
+  `net.ipv4.ip_local_reserved_ports` or override `port`.
 
 ## Evidence
 
@@ -473,6 +482,14 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   `tests/ipv6-listeners.nix` (2026-12-25) verifies `rgs-regtest-http`
   on `[::1]:18011`, and on `bindAddress = "::"` observes an IPv6-only
   socket (`[::]:18011`, accepting `[::1]` and refusing `127.0.0.1`).
+- Checked 2026-12-25: `rapid-gossip-sync-server` `7958856`
+  `src/config.rs:55-64` matches only `"mainnet"`, `"bitcoin"`,
+  `"testnet"`, `"signet"` and `"regtest"`, and panics with
+  `"Invalid network"` on `"testnet4"`. `tests/rgs-assertions.nix` pins
+  that `signet` requires `peers` and that `testnet4` is absent;
+  `checks/flake-assertions.nix` verifies `rgs-signet` environment and
+  nginx listener alongside every other module with zero TCP port
+  collisions.
 
 ## Open questions
 

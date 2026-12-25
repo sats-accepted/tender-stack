@@ -33,6 +33,8 @@ let
   };
   mainnet = only "mainnet";
   regtest = only "regtest";
+  testnet4 = only "testnet4";
+  signet = only "signet";
 
   stand-in = pkgs.runCommand "electrs" { } "mkdir -p $out/bin && touch $out/bin/electrs";
 
@@ -101,6 +103,36 @@ let
         "--daemon-rpc-conn-max-age=20"
         "--db-dir=/var/lib/esplora-regtest/light"
         "--http-addr=127.0.0.1:3002"
+        "--electrum-rpc-addr=127.0.0.1:0"
+        "--monitoring-addr=127.0.0.1:0"
+        "--lightmode"
+      ];
+    };
+    testTestnet4 = {
+      expr = args "testnet4" testnet4;
+      expected = [
+        "--network=testnet4"
+        "--jsonrpc-import"
+        "--daemon-dir=/run/esplora-testnet4"
+        "--daemon-rpc-addr=127.0.0.1:48332"
+        "--daemon-rpc-conn-max-age=20"
+        "--db-dir=/var/lib/esplora-testnet4/light"
+        "--http-addr=127.0.0.1:3004"
+        "--electrum-rpc-addr=127.0.0.1:0"
+        "--monitoring-addr=127.0.0.1:0"
+        "--lightmode"
+      ];
+    };
+    testSignet = {
+      expr = args "signet" signet;
+      expected = [
+        "--network=signet"
+        "--jsonrpc-import"
+        "--daemon-dir=/run/esplora-signet"
+        "--daemon-rpc-addr=127.0.0.1:58332"
+        "--daemon-rpc-conn-max-age=20"
+        "--db-dir=/var/lib/esplora-signet/light"
+        "--http-addr=127.0.0.1:3005"
         "--electrum-rpc-addr=127.0.0.1:0"
         "--monitoring-addr=127.0.0.1:0"
         "--lightmode"
@@ -223,6 +255,8 @@ pkgs.runCommand "esplora-assertions" { } (
       link mainnet "" ${(unit "mainnet" mainnet).ExecStartPre}
       link mutinynet /signet ${(unit "mutinynet" { }).ExecStartPre}
       link regtest /regtest ${(unit "regtest" regtest).ExecStartPre}
+      link testnet4 /testnet4 ${(unit "testnet4" testnet4).ExecStartPre}
+      link signet /signet ${(unit "signet" signet).ExecStartPre}
       touch $out
     ''
   else

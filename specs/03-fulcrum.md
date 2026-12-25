@@ -8,7 +8,8 @@ Electrum source (Evidence); an ldk-node client without one uses Esplora
 (spec 06). `nixosModules.fulcrum` runs Fulcrum over this repository's
 bitcoind (spec 02), one instance per network under
 `services.lsp.fulcrum.<network>`, for clients on the LAN or the host. It
-serves mainnet and mutinynet, and regtest for a client's own VM tests.
+serves mainnet, mutinynet, testnet4, signet, and regtest for a client's
+own VM tests.
 
 Rejected:
 - Fulcrum 1.12.0.1 and older: they speak Electrum protocol up to 1.5.3,
@@ -34,8 +35,8 @@ Rejected:
   own version's range; the module checks neither its version nor its
   range. The unit runs the package's `bin/Fulcrum`.
 - Fulcrum serves Electrum over plain TCP on `bindAddress:port`,
-  loopback by default, port 50001 for mainnet, 60001 for mutinynet and
-  60401 for regtest.
+  loopback by default, port 50001 for mainnet, 60001 for mutinynet,
+  40001 for testnet4, 60601 for signet and 60401 for regtest.
   It has no TLS, WebSocket, admin or stats listener, and peering is off.
 - It reaches bitcoind's RPC on 127.0.0.1 with the cookie at bitcoind's
   `rpc.cookieFile`, as a member of `rpc.group`. It reads the cookie
@@ -130,6 +131,11 @@ host owns all filtering unverified, as spec 01 does.
   floor does not slow the initial sync. `dbMem` sizes the cache without
   exposing `/proc`; a database on a hard drive is the case Fulcrum's
   example config gives for raising it.
+- Default Electrum ports 40001 (testnet4), 50001 (mainnet), 60001
+  (mutinynet), 60401 (regtest) and 60601 (signet) fall inside Linux's
+  default ephemeral port range (32768-60999,
+  `net.ipv4.ip_local_port_range`). Hosts either reserve them in
+  `net.ipv4.ip_local_reserved_ports` or override `port`.
 
 ## Evidence
 
@@ -268,6 +274,16 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   `fulcrum-regtest` answering `server.version` on `[::1]:60401`, and
   on `bindAddress = "::"` (`tcp = :::60401`) observes an IPv6-only
   socket (`[::]:60401`, accepting `[::1]` and refusing `127.0.0.1`).
+- Checked 2026-12-25: Fulcrum v2.1.4 maps `"testnet4"` to `TestNet4`
+  (`src/BTC.cpp:174`) and `"signet"` to `TestNet` (`src/BTC.cpp:176`),
+  loading `servers_testnet4.json` only when peering is enabled
+  (`src/PeerMgr.cpp:100-101`, unused with `peering = false`).
+  `electrs` `a5e1bd6` uses default Electrum ports `40001` for testnet4
+  and `60601` for signet (`src/config.rs:517-527`).
+  `tests/fulcrum-assertions.nix` pins default ports `40001` and `60601`,
+  and `checks/flake-assertions.nix` verifies `fulcrum-testnet4` and
+  `fulcrum-signet` configs alongside every other module with zero TCP
+  port collisions.
 
 ## Open questions
 

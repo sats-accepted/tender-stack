@@ -132,6 +132,20 @@ let
       };
       expected = [ ];
     };
+    testDefaultPorts = {
+      expr =
+        let
+          cfg = configWith { };
+        in
+        lib.mapAttrs (_: n: n.port) cfg.services.lsp.fulcrum;
+      expected = {
+        mainnet = 50001;
+        mutinynet = 60001;
+        regtest = 60401;
+        testnet4 = 40001;
+        signet = 60601;
+      };
+    };
   };
   ipv6Conf = builtins.elemAt (lib.splitString " "
     (configWith { services.lsp.fulcrum.mutinynet.bindAddress = "::1"; })
