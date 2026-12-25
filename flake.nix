@@ -458,6 +458,10 @@
             import ./tests/rgs-lan.nix { module = self.nixosModules.rgs; }
           );
 
+          remote-bitcoind = pkgs.testers.runNixOSTest (
+            import ./tests/remote-bitcoind.nix { module = self.nixosModules.default; }
+          );
+
           vss-server = pkgs.testers.runNixOSTest (
             import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
           );

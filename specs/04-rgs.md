@@ -41,16 +41,28 @@ Rejected:
 ## Behaviour
 
 - `services.lsp.rgs.<network>.enable` runs `rgs-<network>.service` and
-  its own `rgs-<network>-postgresql.service`, and enables
-  `services.lsp.bitcoind.<network>` with `rest.enable`. Evaluation
+  its own `rgs-<network>-postgresql.service`. By default
+  (`bitcoind.remote = null`), it turns on
+  `services.lsp.bitcoind.<network>` with `rest.enable`, and evaluation
   fails if `services.lsp.bitcoind.<network>.prune` is set.
+- With `bitcoind.remote` set (`address`, `port`; no `user` or
+  `passwordFile` because REST is unauthenticated), the module does not
+  enable local `services.lsp.bitcoind.<network>`, drops the
+  `bitcoind-<network>` unit ordering, skips the local `prune`
+  assertion, and sets `BITCOIN_REST_DOMAIN` and `BITCOIN_REST_PORT`.
+  Evaluation fails if `address` is IPv6 (inferred from
+  `lightning-block-sync 0.1.0` omitting brackets in its HTTP `Host`
+  header, untested against bitcoind at runtime) or a wildcard
+  (`0.0.0.0`, `::`). The remote bitcoind must run unpruned with REST
+  enabled (cleartext HTTP; use only over a trusted private link).
 - `package` (default `packages.rapid-gossip-sync-server`, or built from
   the host's `pkgs` when `services.lsp.useVersionLockedPkgs` is `false`)
   is the build the unit runs, as its `bin/rapid-gossip-sync-server`.
   Runtime helpers (`postgresql_18`, `nginx`, `pgbackrest`, `coreutils`,
   `util-linux`, and `jq`) always follow the host's `pkgs`.
-- RGS reads blocks over bitcoind's REST on loopback, at the RPC port,
-  to verify each channel announcement's funding output.
+- When `bitcoind.remote` is unset (the default), RGS reads blocks over
+  bitcoind's REST on loopback, at the RPC port, to verify each channel
+  announcement's funding output.
 - RGS takes gossip from `peers`, as `<node id>@<host>:<port>`. Mainnet
   and mutinynet default to the seven nodes each in Evidence; signet and
   regtest have no default and fail evaluation without one.
@@ -152,14 +164,16 @@ Rejected:
 
 The module owns RGS, its PostgreSQL instance and their state. It does
 not own:
-- bitcoind beyond enabling it with REST; its blocks may sit on a slow
-  disk, which slows only RGS's first sync;
+- bitcoind beyond enabling it with REST when `bitcoind.remote` is
+  unset; its blocks may sit on a slow disk, which slows only RGS's
+  first sync;
 - the build a deployment sets as `package`: the module writes the same
   environment for any build and checks nothing of it;
 - the gossip peers: public nodes that may go away or stop answering;
 - pruning: RGS keeps every update it has seen;
-- who reads bitcoind's REST, which it enables: spec 02 lets every local
-  user and every `rpc.allowFrom` source read it without credentials;
+- who reads bitcoind's REST (enabled when `bitcoind.remote` is unset):
+  spec 02 lets every local user and every `rpc.allowFrom` source read
+  it without credentials;
 - backups beyond spec 01's: the graph comes back from peers, so the
   module needs none and leaves `backup.enable` off; a host turns it on
   to restart from a backup rather than resync, at the cost of
@@ -205,6 +219,11 @@ first five connections alone, and an eclair node does not answer.
   tests after moving to `79588567ef50`).
 - The state is lost: RGS resyncs from peers. Clients see the full graph
   again only once RGS's first snapshot is written.
+- Remote bitcoind REST is unreachable (including at boot before the
+  network is up, since remote units drop local `bitcoind-<network>`
+  ordering without adding `network-online.target`) or returns HTTP
+  404/403 because REST is off: channel verification fails or RGS exits
+  and systemd restarts it every 30 s (inferred).
 - RGS stops publishing new snapshots while remaining active:
   `rgs-<network>-freshness-check.service` fails once
   `symlinks/update_time.txt` ages past `freshnessCheck.maxAge`.
@@ -518,6 +537,15 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   `rgs-regtest` reads `symlinks/v2/0.bin`, `nogroup` fails with
   `Permission denied`, and `rgs-regtest-freshness-check.service`
   succeeds.
+- Verified 2026-12-25: `lightning-block-sync 0.1.0`
+  (`src/http.rs:87-93,134-140`, `src/rest.rs:35`) formats
+  `Host: {host}:{port}` without IPv6 brackets while `ToSocketAddrs`
+  rejects brackets, so `bitcoind.remote.address` rejects IPv6.
+  `tests/rgs-assertions.nix` pins IPv4 decoupling, local `prune`
+  bypass, omitted `user`, IPv6 and wildcard rejection, and option type
+  checks;
+  `tests/remote-bitcoind.nix` verifies RGS syncing and verifying a
+  channel over IPv4 remote REST with no local bitcoind.
 
 ## Open questions
 

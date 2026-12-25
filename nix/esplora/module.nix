@@ -12,6 +12,7 @@ let
     attrValues
     concatMap
     concatStringsSep
+    escapeShellArg
     filter
     filterAttrs
     hasPrefix
@@ -25,6 +26,8 @@ let
     mkOption
     nameValuePair
     optional
+    optionalAttrs
+    optionals
     optionalString
     types
     ;
@@ -61,7 +64,10 @@ let
   mode = name: if cfg.${name}.lightMode then "light" else "full";
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
+  localEnabled = filterAttrs (name: _: cfg.${name}.bitcoind.remote == null) enabled;
+  address = import ../address.nix lib;
   listener = import ../listener.nix lib;
+  remoteBitcoind = import ../remote-bitcoind.nix lib;
 
   # electrs reads the cookie only at <daemon-dir>/.cookie, below a subdirectory named for any network but mainnet (a5e1bd6 src/config.rs:709-724, 894-939).
   cookieLink =
@@ -74,17 +80,44 @@ let
       ln -sfn ${config.services.lsp.bitcoind.${name}.rpc.cookieFile} "$dir/.cookie"
     '';
 
+  # electrs reads .cookie verbatim via fs::read (a5e1bd6 src/config.rs:931-938); omit trailing newline.
+  remoteCookie =
+    name: network:
+    let
+      remote = cfg.${name}.bitcoind.remote;
+    in
+    pkgs.writeShellScript "esplora-${name}-remote-cookie" ''
+      set -euo pipefail
+      umask 077
+      password=$(< "$CREDENTIALS_DIRECTORY/rpc-password")
+      if [ -z "$password" ]; then
+        echo "esplora-${name}: rpc-password credential is empty" >&2
+        exit 1
+      fi
+      dir="$RUNTIME_DIRECTORY"${
+        optionalString (network.electrsNetwork != "mainnet") "/${network.electrsNetwork}"
+      }
+      mkdir -p "$dir"
+      printf '%s:%s' ${escapeShellArg remote.user} "$password" > "$dir/.cookie.new"
+      mv -fT "$dir/.cookie.new" "$dir/.cookie"
+    '';
+
   args =
     name: network:
     let
       c = cfg.${name};
+      rpcAddr =
+        if c.bitcoind.remote != null then
+          address.formatHostPort c.bitcoind.remote.address c.bitcoind.remote.port
+        else
+          "127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}";
     in
     [
       "--network=${network.electrsNetwork}"
       # electrs reads blk*.dat with default signet's magic alone (a5e1bd6 src/chain.rs:49-51), and mutinynet's differs.
       "--jsonrpc-import"
       "--daemon-dir=/run/${stateDir name}"
-      "--daemon-rpc-addr=127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}"
+      "--daemon-rpc-addr=${rpcAddr}"
       # Below Core's 30 s -rpcservertimeout (v32.1 src/httpserver.h:42): a socket bitcoind closed costs a request 3 s (a5e1bd6 src/daemon.rs:1415-1419).
       "--daemon-rpc-conn-max-age=20"
       "--db-dir=/var/lib/${stateDir name}/${mode name}"
@@ -122,7 +155,7 @@ in
   ];
 
   options.services.lsp.esplora = mapAttrs (name: _: {
-    enable = mkEnableOption "Blockstream's electrs, an Esplora server over services.lsp.bitcoind.${name}, which it enables";
+    enable = mkEnableOption "Blockstream's electrs, an Esplora server over services.lsp.bitcoind.${name} (enabled automatically when `bitcoind.remote` is unset)";
 
     package = mkOption {
       type = types.package;
@@ -174,41 +207,58 @@ in
       default = null;
       description = "Blocks indexed per batch during initial sync (`--initial-sync-batch-size`). When `null`, leaves electrs' default (250).";
     };
+
+    bitcoind.remote = remoteBitcoind.option {
+      withUser = true;
+      withPasswordFile = true;
+      description = "Connect to a remote unpruned bitcoind over HTTP Basic Auth JSON-RPC instead of enabling local `services.lsp.bitcoind.${name}`.";
+    };
   }) networks;
 
   config = {
-    services.lsp.bitcoind = mapAttrs (_: _: { enable = true; }) enabled;
+    services.lsp.bitcoind = mapAttrs (_: _: { enable = true; }) localEnabled;
 
     systemd.services = mapAttrs' (
       name: network:
+      let
+        c = cfg.${name};
+        isRemote = c.bitcoind.remote != null;
+      in
       nameValuePair "esplora-${name}" {
-        description = "Esplora (Blockstream electrs) over bitcoind-${name}";
+        description = "Esplora (Blockstream electrs) over ${
+          if isRemote then "remote bitcoind (${name})" else "bitcoind-${name}"
+        }";
         wantedBy = [ "multi-user.target" ];
-        wants = [ "bitcoind-${name}.service" ];
-        after = [ "bitcoind-${name}.service" ];
+        wants = optionals (!isRemote) [ "bitcoind-${name}.service" ];
+        after = optionals (!isRemote) [ "bitcoind-${name}.service" ];
         # StateDirectory's own mount dependency covers the /var/lib symlink, not the directory behind it.
         unitConfig.RequiresMountsFor = [ (privateDir name) ];
-        serviceConfig = hardening // {
-          ExecStartPre = cookieLink name network;
-          ExecStart = "${cfg.${name}.package}/bin/electrs ${concatStringsSep " " (args name network)}";
-          DynamicUser = true;
-          SupplementaryGroups = [ config.services.lsp.bitcoind.${name}.rpc.group ];
-          RuntimeDirectory = stateDir name;
-          RuntimeDirectoryMode = "0700";
-          StateDirectory = stateDir name;
-          StateDirectoryMode = "0700";
-          # RocksDB keeps up to 100000 table files open (a5e1bd6 src/new_index/db.rs:102).
-          LimitNOFILE = 131072;
-          Restart = "on-failure";
-          RestartSec = "30s";
+        serviceConfig =
+          hardening
+          // {
+            ExecStartPre = if isRemote then remoteCookie name network else cookieLink name network;
+            ExecStart = "${c.package}/bin/electrs ${concatStringsSep " " (args name network)}";
+            DynamicUser = true;
+            SupplementaryGroups = optionals (!isRemote) [ config.services.lsp.bitcoind.${name}.rpc.group ];
+            RuntimeDirectory = stateDir name;
+            RuntimeDirectoryMode = "0700";
+            StateDirectory = stateDir name;
+            StateDirectoryMode = "0700";
+            # RocksDB keeps up to 100000 table files open (a5e1bd6 src/new_index/db.rs:102).
+            LimitNOFILE = 131072;
+            Restart = "on-failure";
+            RestartSec = "30s";
 
-          PrivateUsers = true;
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-          ];
-          SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
-        };
+            PrivateUsers = true;
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+            ];
+            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+          }
+          // optionalAttrs isRemote {
+            LoadCredential = "rpc-password:${c.bitcoind.remote.passwordFile}";
+          };
       }
     ) enabled;
 
@@ -232,7 +282,8 @@ in
       }
       ++ [
         {
-          assertion = config.services.lsp.bitcoind.${name}.prune == null;
+          assertion =
+            cfg.${name}.bitcoind.remote != null || config.services.lsp.bitcoind.${name}.prune == null;
           message = "services.lsp.esplora.${name} requires an unpruned bitcoind (electrs refuses pruned nodes): unset services.lsp.bitcoind.${name}.prune.";
         }
         {

@@ -53,10 +53,24 @@ Rejected:
 ## Behaviour
 
 - `services.lsp.ldk-server.<network>.enable` runs
-  `ldk-server-<network>.service` as user `ldk-server-<network>`, and
-  enables `services.lsp.bitcoind.<network>`. Evaluation fails if
+  `ldk-server-<network>.service` as user `ldk-server-<network>`. By
+  default (`bitcoind.remote = null`), it enables
+  `services.lsp.bitcoind.<network>`, and evaluation fails if
   `services.lsp.bitcoind.<network>.prune` is set while `rgsServerUrl`
   is unset.
+- With `bitcoind.remote` set (`address`, `port`, `user`), the module
+  does not enable local `services.lsp.bitcoind.<network>`, omits the
+  local auto-password generator unit and `bitcoind-<network>` unit
+  ordering, skips the local `prune` assertion, sets
+  `[bitcoind].rpc_user = user`, and sets
+  `[bitcoind].rpc_address = "<addr>:<port>"`. Evaluation fails if
+  `address` is IPv6 (vendored `bitreq 0.3.7` breaks on IPv6 literals) or
+  a wildcard (`0.0.0.0`, `::`), or if `rpc.passwordFile` is unset (an
+  auto-generated password cannot reach a remote bitcoind). The password
+  arrives via `LoadCredential=` as before. The remote bitcoind must
+  whitelist the calls listed below, and must be unpruned when
+  `rgsServerUrl` is unset (HTTP Basic Auth is cleartext; use only over
+  a trusted private link).
 - `package` defaults to `packages.ldk-server` when `lsps2.enable` is on
   and to `packages.ldk-server-upstream` when it is off (or built from
   the host's `pkgs` when `services.lsp.useVersionLockedPkgs` is `false`).
@@ -88,15 +102,18 @@ Rejected:
   is `"splice_or_fail"` with `clientTrustsLsp` on, which the build
   refuses: no buy can be spliced then, so every buy from a client with a
   channel would fail.
-- The node reads the chain over bitcoind's RPC on loopback as RPC user
-  `ldk-server-<network>`. The user may call `estimatesmartfee`,
-  `getblock`, `getblockchaininfo`,
+- When `bitcoind.remote` is unset (the default), the node reads the
+  chain over bitcoind's RPC on loopback as RPC user
+  `ldk-server-<network>`; with `bitcoind.remote` set, it connects to
+  that IPv4 endpoint as `bitcoind.remote.user`. The user may call
+  `estimatesmartfee`, `getblock`, `getblockchaininfo`,
   `getblockheader`, `getmempoolentry`, `getmempoolinfo`,
   `getnetworkinfo`, `getrawmempool`, `getrawtransaction`,
   `sendrawtransaction` and `submitpackage`; without `rgsServerUrl`, also
   `getblockhash` and `gettxout`, which verify gossip taken from peers.
 - The password is `rpc.passwordFile` (default `null`), a path outside
-  the Nix store. When `null`, the module creates
+  the Nix store. When `bitcoind.remote` is `null` and `rpc.passwordFile`
+  is `null`, the module creates
   `ldk-server-<network>-rpc-password.service`, a `DynamicUser` oneshot
   (`RemainAfterExit=true`, `restartIfChanged=false`, `PrivateUsers`,
   `PrivateNetwork`, `IPAddressDeny=any`, `RestrictAddressFamilies=none`,
@@ -114,10 +131,13 @@ Rejected:
   restarts a running `ldk-server-<network>`, not `bitcoind-<network>`,
   inferred from `systemd.unit(5)`).
   When `rpc.passwordFile` is set explicitly (for example, to a sops
-  file), no generator unit is created. Either way, `ldk-server` loads
-  the file as a systemd credential and passes it in its environment
-  (never in the configuration file or journal), and `bitcoind` derives
-  the user's HMAC from the same file at each of its starts (spec 02).
+  file), or when `bitcoind.remote` is set (which requires a non-null
+  `rpc.passwordFile`), no generator unit is created. In both local and
+  remote modes, `ldk-server` loads the file as a systemd credential,
+  refuses to start if the credential is empty, and passes it in its
+  environment (never in the configuration file or journal). When
+  `bitcoind.remote` is `null`, local `bitcoind` derives the user's HMAC
+  from the same file at each of its starts (spec 02).
 - The unit is `Type=notify`: it is active once the node has started and
   bound its admin API. It restarts 30 s after any exit. It does not
   restart with bitcoind: the node rides out a bitcoind restart and
@@ -382,8 +402,12 @@ does not own:
   LND node on mutinynet, locked as the splice was signed, before it
   confirmed, and took the HTLC; no block reached the LSP's bitcoind
   while it was held (Evidence).
-- bitcoind is down when the node starts: the node fails to build and
-  systemd retries every 30 s (inferred).
+- bitcoind is down when the node starts (including a remote bitcoind
+  that is unreachable at boot because remote units drop local
+  `bitcoind-<network>` ordering without adding `network-online.target`,
+  or one returning HTTP 401/403 on wrong credentials or missing RPC
+  whitelist entries): the node fails to build and systemd retries every
+  30 s (inferred).
 - With `rgsServerUrl` set and `services.lsp.bitcoind.<network>.prune`
   enabled, a node offline longer than `bitcoind`'s prune window cannot
   catch up from pruned blocks (inferred).
@@ -1225,6 +1249,20 @@ below at their new lines.
   (`source.get_block(&block_hash)`, vendored rust-lightning
   `8653ce2e17a32b679326e2e181c2318968190385`), which fails once a pruned
   bitcoind drops that block.
+- Verified 2026-12-25: vendored `bitreq 0.3.7`
+  (`src/url.rs:171-181,306`, `src/request.rs:429-437,548`,
+  `src/connection.rs:321`) includes `[` and `]` in `url.base_url()` and
+  passes it verbatim to `tokio::net::lookup_host((host, port))` (a
+  one-off VM run with the IPv4 assertion absent observed
+  `Name or service not known` for `[fd00:1::1]:18443`), while
+  unbracketed IPv6 emits a malformed `Host:` header.
+  `tests/ldk-server-assertions.nix` pins decoupling, omitted
+  auto-password unit, required `rpc.passwordFile`, IPv6 and wildcard
+  rejection, IPv4 `rpc_address`, `rpc_user`, and option type checks;
+  `tests/remote-bitcoind.nix` verifies `ldk-server-regtest` syncing
+  over IPv4 remote RPC with no local bitcoind, no secret leaks in unit
+  scripts, configs, unit files, or `argv`, and empty-credential
+  rejection.
 
 ## Open questions
 

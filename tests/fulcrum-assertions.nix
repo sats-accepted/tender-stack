@@ -146,16 +146,101 @@ let
         signet = 60601;
       };
     };
+    testRemoteBitcoind = {
+      expr =
+        let
+          cfg = configWith {
+            services.lsp.fulcrum.mutinynet.bitcoind.remote = {
+              address = "fd00::1";
+              port = 38332;
+              user = "fulcrum-remote";
+              passwordFile = "/run/secrets/fulcrum-rpc-password";
+            };
+          };
+          svc = cfg.systemd.services.fulcrum-mutinynet;
+        in
+        {
+          localBitcoindEnabled = cfg.services.lsp.bitcoind.mutinynet.enable;
+          inherit (svc) wants after;
+          groups = svc.serviceConfig.SupplementaryGroups;
+          credential = svc.serviceConfig.LoadCredential;
+          wrapped = lib.hasSuffix "-fulcrum-mutinynet-start" (toString svc.serviceConfig.ExecStart);
+        };
+      expected = {
+        localBitcoindEnabled = false;
+        wants = [ ];
+        after = [ ];
+        groups = [ ];
+        credential = "rpc-password:/run/secrets/fulcrum-rpc-password";
+        wrapped = true;
+      };
+    };
+    testRemoteBitcoindTypes = {
+      expr =
+        let
+          admits =
+            overrides:
+            (builtins.tryEval (
+              let
+                x =
+                  (configWith {
+                    services.lsp.fulcrum.mutinynet.bitcoind.remote = {
+                      address = "fd00::1";
+                      port = 38332;
+                      user = "fulcrum-remote";
+                      passwordFile = "/run/secrets/fulcrum-rpc-password";
+                    }
+                    // overrides;
+                  }).services.lsp.fulcrum.mutinynet.bitcoind.remote;
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        map admits [
+          { }
+          { user = "a:b"; }
+          { user = "__cookie__"; }
+          { passwordFile = pkgs.writeText "secret" "nope"; }
+          { port = 0; }
+          { address = "fe80::1"; }
+          { address = "::ffff:127.0.0.1"; }
+          { address = "0.0.0.0"; }
+          { address = "::"; }
+        ];
+      expected = [
+        true
+        false
+        false
+        false
+        false
+        false
+        false
+        false
+        false
+      ];
+    };
   };
   ipv6Conf = builtins.elemAt (lib.splitString " "
     (configWith { services.lsp.fulcrum.mutinynet.bindAddress = "::1"; })
     .systemd.services.fulcrum-mutinynet.serviceConfig.ExecStart
   ) 1;
+  remoteStart =
+    (configWith {
+      services.lsp.fulcrum.mutinynet.bitcoind.remote = {
+        address = "fd00::1";
+        port = 38332;
+        user = "fulcrum-remote";
+        passwordFile = "/run/secrets/fulcrum-rpc-password";
+      };
+    }).systemd.services.fulcrum-mutinynet.serviceConfig.ExecStart;
 in
 pkgs.runCommand "fulcrum-assertions" { } (
   if wrong == [ ] then
     ''
       grep -qx 'tcp = ::1:60001' ${ipv6Conf}
+      rconf=$(awk '/^exec / { print $NF }' ${remoteStart})
+      grep -qx 'bitcoind = fd00::1:38332' "$rconf"
+      if grep -q '^rpccookie ' "$rconf"; then exit 1; fi
       touch $out
     ''
   else

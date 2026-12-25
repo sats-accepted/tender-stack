@@ -16,9 +16,10 @@ Rejected:
   and ldk-node at fb63dfe, which still has an Electrum source, refuses to
   start against a server below 1.6 once it uses zero-fee-commitment
   channels. See `git log --grep 'Electrum 1.6'`.
-- An RPC user for Fulcrum: it needs a secret in sops and a whitelist of
-  every call Fulcrum makes. The cookie needs neither, and only Fulcrum
-  is in its group.
+- An RPC user for local bitcoind: it needs a secret in sops and a
+  whitelist of every call Fulcrum makes. The cookie needs neither, and
+  only Fulcrum is in its group. Remote bitcoind (`bitcoind.remote`) uses
+  an RPC user instead because the cookie cannot cross hosts.
 - Peering: Fulcrum treats signet as testnet, so it would dial testnet3's
   Electrum servers, which serve another chain. On mainnet it would
   query public servers and reach out to new ones to build a peer list
@@ -27,8 +28,9 @@ Rejected:
 ## Behaviour
 
 - `services.lsp.fulcrum.<network>.enable` runs `fulcrum-<network>` from
-  `package` and turns on `services.lsp.bitcoind.<network>` with
-  `txindex`. `package` defaults to `packages.fulcrum`, 2.1.4, which
+  `package`, and when `bitcoind.remote` is unset (the default), turns on
+  `services.lsp.bitcoind.<network>` with `txindex`. `package` defaults
+  to `packages.fulcrum`, 2.1.4, which
   speaks protocol 1.4 to 1.6 (or the host's `pkgs.fulcrum` when
   `services.lsp.useVersionLockedPkgs` is `false`). A package a deployment
   sets serves its
@@ -38,10 +40,25 @@ Rejected:
   loopback by default, port 50001 for mainnet, 60001 for mutinynet,
   40001 for testnet4, 60601 for signet and 60401 for regtest.
   It has no TLS, WebSocket, admin or stats listener, and peering is off.
-- It reaches bitcoind's RPC on 127.0.0.1 with the cookie at bitcoind's
+- By default (`bitcoind.remote = null`), Fulcrum reaches local
+  bitcoind's RPC on 127.0.0.1 with the cookie at bitcoind's
   `rpc.cookieFile`, as a member of `rpc.group`. It reads the cookie
   again at each reconnect, so a restarted bitcoind, with a new cookie,
   serves it again within seconds.
+- With `bitcoind.remote` set (`address`, `port`, `user`,
+  `passwordFile`), the module does not enable local
+  `services.lsp.bitcoind.<network>`, drops the `bitcoind-<network>`
+  unit ordering and `rpc.group` membership, omits `rpccookie` from
+  `fulcrum.conf`, writes `bitcoind = <addr>:<port>` (unbracketed for
+  IPv6, `::1:port`), loads `passwordFile` (outside the Nix store) via
+  systemd `LoadCredential=`, and passes `RPCUSER` and `RPCPASSWORD` in
+  the environment through a thin `ExecStart` wrapper that refuses to
+  start if the credential is empty (no secret in unit scripts, configs,
+  unit files, or `argv`). `user` allows letters,
+  digits, `_`, and `-`, excluding `__cookie__`; `address` rejects
+  wildcards (`0.0.0.0`, `::`). The remote bitcoind must run unpruned
+  with `txindex = true` and whitelist the 14 RPC calls in Evidence
+  (HTTP Basic Auth is cleartext; use only over a trusted private link).
 - Its database lives in `/var/lib/fulcrum-<network>`, under a dynamic
   user, which systemd keeps in `/var/lib/private/fulcrum-<network>`.
   The unit requires the mount that holds that directory, so a host can
@@ -74,8 +91,8 @@ Rejected:
 
 The module owns the Fulcrum unit, its configuration and the firewall
 rule for its port. It does not own:
-- bitcoind, which spec 02 owns; the module only turns it and its
-  txindex on;
+- bitcoind, which spec 02 owns; when `bitcoind.remote` is unset, the
+  module only turns it and its txindex on;
 - admission: Electrum has no authentication, so the interfaces named
   are the gatekeeper and the host decides what reaches them;
 - TLS;
@@ -104,6 +121,11 @@ host owns all filtering unverified, as spec 01 does.
   older confirmed transaction fails. Fulcrum checks for the index once
   and only logs when it is missing.
 - The database is lost: Fulcrum indexes the chain again from bitcoind.
+- Remote bitcoind is unreachable (including at boot before the network
+  is up, since remote units drop local `bitcoind-<network>` ordering
+  without adding `network-online.target`) or rejects credentials or
+  whitelist calls with HTTP 401/403: Fulcrum fails to sync and retries
+  or exits for `Restart=on-failure` every 30 s (inferred).
 - The mount that holds the database fails: the unit does not start
   ("Dependency failed"), so Fulcrum writes nothing to the disk beneath
   the mount point. `Restart=` does not cover a failed dependency: the
@@ -284,6 +306,25 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   and `checks/flake-assertions.nix` verifies `fulcrum-testnet4` and
   `fulcrum-signet` configs alongside every other module with zero TCP
   port collisions.
+- Verified 2026-12-25: Fulcrum v2.1.4 reads `RPCUSER` and `RPCPASSWORD`
+  from the environment when `rpccookie`, `rpcuser`, and `rpcpassword`
+  are omitted (`src/App.cpp:910-918`), and `Util::ParseHostPortPair`
+  (`src/Util.cpp:607-632`) accepts unbracketed IPv6 `<addr>:<port>`.
+  Minimal remote RPC whitelist (14 calls, source-audited minimal and
+  verified sufficient for the exercised RPCs via per-user
+  `-rpcwhitelist`; `src/BitcoinD.cpp:44-45,1030-1032` uses `help` for
+  its slow ping before probing `uptime`): `estimatesmartfee`,
+  `getblock`, `getblockchaininfo`, `getblockhash`, `getblockheader`,
+  `getmempoolinfo`, `getnetworkinfo`, `getrawmempool`,
+  `getrawtransaction`, `getzmqnotifications`, `help`,
+  `sendrawtransaction`, `submitpackage`, `uptime`.
+  `tests/fulcrum-assertions.nix` pins decoupling, `LoadCredential`,
+  unbracketed IPv6 `bitcoind =`, omitted `rpccookie`, wildcard
+  rejection, and option type checks; `checks/shellcheck-services.nix`
+  scans `fulcrum-testnet4-start`; `tests/remote-bitcoind.nix` verifies
+  Fulcrum syncing over IPv6 remote RPC with no local bitcoind, no
+  secret leaks in unit scripts, configs, unit files, or `argv`, and
+  empty-credential rejection.
 
 ## Open questions
 

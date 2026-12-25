@@ -39,6 +39,7 @@ let
   hardening = import ../hardening.nix;
   address = import ../address.nix lib;
   listener = import ../listener.nix lib;
+  remoteBitcoind = import ../remote-bitcoind.nix lib;
   # A capability the package declares in passthru.lsp; one without it counts as upstream's.
   has = name: capability: cfg.${name}.package.lsp.${capability} or false == true;
   # The splice keys live in the LSPS2 section, so they need its service too.
@@ -92,10 +93,13 @@ let
   };
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
+  localEnabled = filterAttrs (name: _: cfg.${name}.bitcoind.remote == null) enabled;
 
   user = name: "ldk-server-${name}";
   stateDir = name: "/var/lib/${user name}";
-  autoPassword = filterAttrs (name: _: cfg.${name}.rpc.passwordFile == null) enabled;
+  autoPassword = filterAttrs (
+    name: _: cfg.${name}.rpc.passwordFile == null && cfg.${name}.bitcoind.remote == null
+  ) enabled;
   passwordUnit = name: "${user name}-rpc-password";
   passwordFile =
     name:
@@ -277,10 +281,17 @@ let
           level = c.logLevel;
           log_to_file = false;
         };
-        bitcoind = {
-          rpc_address = "127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}";
-          rpc_user = user name;
-        };
+        bitcoind =
+          if c.bitcoind.remote != null then
+            {
+              rpc_address = address.formatHostPort c.bitcoind.remote.address c.bitcoind.remote.port;
+              rpc_user = c.bitcoind.remote.user;
+            }
+          else
+            {
+              rpc_address = "127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}";
+              rpc_user = user name;
+            };
       }
       // optionalAttrs (c.grpc.tlsHosts != [ ]) {
         tls.hosts = c.grpc.tlsHosts;
@@ -307,7 +318,12 @@ let
   start =
     name: network:
     pkgs.writeShellScript "${user name}-start" ''
+      set -euo pipefail
       LDK_SERVER_BITCOIND_RPC_PASSWORD=$(< "$CREDENTIALS_DIRECTORY/rpc-password")
+      if [ -z "$LDK_SERVER_BITCOIND_RPC_PASSWORD" ]; then
+        echo "${user name}: rpc-password credential is empty" >&2
+        exit 1
+      fi
       export LDK_SERVER_BITCOIND_RPC_PASSWORD
       exec ${cfg.${name}.package}/bin/ldk-server ${configFile name network}
     '';
@@ -356,7 +372,7 @@ in
   ];
 
   options.services.lsp.ldk-server = mapAttrs (name: network: {
-    enable = mkEnableOption "the LSP's Lightning node for ${name}, defaulting to upstream LDK Server without LSPS2 unless `lsps2.enable` is true, over services.lsp.bitcoind.${name}'s RPC, which it enables";
+    enable = mkEnableOption "the LSP's Lightning node for ${name}, defaulting to upstream LDK Server without LSPS2 unless `lsps2.enable` is true, over services.lsp.bitcoind.${name}'s RPC (enabled automatically when `bitcoind.remote` is unset)";
 
     package = mkOption {
       type = types.package;
@@ -432,8 +448,14 @@ in
         );
         default = null;
         example = "/run/secrets/ldk-server-${name}-rpc-password";
-        description = "File holding the password of the node's bitcoind RPC user `${user name}`, readable by root; the unit loads it as a credential, and bitcoind derives the user's HMAC from it (spec 02). When null, `${passwordUnit name}.service` generates a 32-byte random hex password once at `/var/lib/${passwordUnit name}/password` (mode 0600 inside a 0700 state directory).";
+        description = "File holding the password of the node's bitcoind RPC user (`${user name}` locally, or `bitcoind.remote.user` when `bitcoind.remote` is set), readable by root; the unit loads it as a credential. When `bitcoind.remote` is set, this option must be non-null and no generator unit is created. Otherwise, when null, `${passwordUnit name}.service` generates a 32-byte random hex password once at `/var/lib/${passwordUnit name}/password` (mode 0600 inside a 0700 state directory), and local bitcoind derives the user's HMAC from it (spec 02).";
       };
+    };
+
+    bitcoind.remote = remoteBitcoind.option {
+      withUser = true;
+      withPasswordFile = false;
+      description = "Connect to a remote bitcoind over IPv4 HTTP Basic Auth JSON-RPC instead of enabling local `services.lsp.bitcoind.${name}`. Uses `rpc.passwordFile`, which must be set.";
     };
 
     lsps2 = {
@@ -494,16 +516,19 @@ in
         passwordFile = passwordFile name;
         calls = calls name;
       };
-    }) enabled;
+    }) localEnabled;
 
     systemd.services = mkMerge [
       (mapAttrs' (
         name: network:
+        let
+          isRemote = cfg.${name}.bitcoind.remote != null;
+        in
         nameValuePair (user name) {
           description = "The LSP's Lightning node on ${name}";
           wantedBy = [ "multi-user.target" ];
-          wants = [ "bitcoind-${name}.service" ];
-          after = [ "bitcoind-${name}.service" ];
+          wants = optionals (!isRemote) [ "bitcoind-${name}.service" ];
+          after = optionals (!isRemote) [ "bitcoind-${name}.service" ];
           serviceConfig =
             hardening
             // {
@@ -573,7 +598,18 @@ in
       }
       ++ [
         {
-          assertion = c.rgsServerUrl != null || config.services.lsp.bitcoind.${name}.prune == null;
+          assertion = c.bitcoind.remote == null || c.rpc.passwordFile != null;
+          message = "services.lsp.ldk-server.${name}.bitcoind.remote requires services.lsp.ldk-server.${name}.rpc.passwordFile: an auto-generated password cannot reach a remote bitcoind.";
+        }
+        {
+          assertion = c.bitcoind.remote == null || !address.isIPv6 c.bitcoind.remote.address;
+          message = "services.lsp.ldk-server.${name}.bitcoind.remote.address does not support IPv6 (vendored bitreq 0.3.7 passes bracketed hosts to lookup_host and unbracketed hosts to Host): supply an IPv4 address.";
+        }
+        {
+          assertion =
+            c.bitcoind.remote != null
+            || c.rgsServerUrl != null
+            || config.services.lsp.bitcoind.${name}.prune == null;
           message = "services.lsp.ldk-server.${name} requires an unpruned bitcoind when rgsServerUrl is unset (P2P gossip verification reads historical funding blocks): set rgsServerUrl or unset services.lsp.bitcoind.${name}.prune.";
         }
         {

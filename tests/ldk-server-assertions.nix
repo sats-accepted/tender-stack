@@ -473,6 +473,103 @@ let
         "services.lsp.ldk-server.regtest.lsps2.existingClientBuys"
       ];
     };
+    testRemoteBitcoindWithoutPasswordFileFails = {
+      expr = failing (regtest {
+        rpc.passwordFile = null;
+        bitcoind.remote = {
+          address = "192.0.2.10";
+          port = 18443;
+          user = "ldk-remote";
+        };
+      });
+      expected = [ "services.lsp.ldk-server.regtest.bitcoind.remote" ];
+    };
+    testRemoteBitcoindIpv6Fails = {
+      expr = failing (regtest {
+        rpc.passwordFile = "/run/secrets/ldk-rpc-password";
+        bitcoind.remote = {
+          address = "fd00::1";
+          port = 18443;
+          user = "ldk-remote";
+        };
+      });
+      expected = [ "services.lsp.ldk-server.regtest.bitcoind.remote.address" ];
+    };
+    testRemoteBitcoind = {
+      expr =
+        let
+          settings = {
+            services.lsp.bitcoind.regtest.prune = 550;
+            services.lsp.ldk-server.regtest = {
+              rpc.passwordFile = "/run/secrets/ldk-rpc-password";
+              bitcoind.remote = {
+                address = "192.0.2.10";
+                port = 18443;
+                user = "ldk-remote";
+              };
+            };
+          };
+          cfg = bareConfigWith settings;
+          svc = cfg.systemd.services.ldk-server-regtest;
+        in
+        {
+          failing = bareFailingOpts settings;
+          localBitcoindEnabled = cfg.services.lsp.bitcoind.regtest.enable;
+          hasAutoPassword = cfg.systemd.services ? ldk-server-regtest-rpc-password;
+          inherit (svc) wants after;
+          credential = svc.serviceConfig.LoadCredential;
+        };
+      expected = {
+        failing = [ ];
+        localBitcoindEnabled = false;
+        hasAutoPassword = false;
+        wants = [ ];
+        after = [ ];
+        credential = "rpc-password:/run/secrets/ldk-rpc-password";
+      };
+    };
+    testRemoteBitcoindTypes = {
+      expr =
+        let
+          admits =
+            overrides:
+            (builtins.tryEval (
+              let
+                x =
+                  (bareConfigWith (regtest {
+                    rpc.passwordFile = "/run/secrets/ldk-rpc-password";
+                    bitcoind.remote = {
+                      address = "192.0.2.10";
+                      port = 18443;
+                      user = "ldk-remote";
+                    }
+                    // overrides;
+                  })).services.lsp.ldk-server.regtest.bitcoind.remote;
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        map admits [
+          { }
+          { user = "a:b"; }
+          { user = "__cookie__"; }
+          { port = 0; }
+          { address = "fe80::1"; }
+          { address = "::ffff:127.0.0.1"; }
+          { address = "0.0.0.0"; }
+          { address = "::"; }
+        ];
+      expected = [
+        true
+        false
+        false
+        false
+        false
+        false
+        false
+        false
+      ];
+    };
     testBinaries = {
       expr =
         let
@@ -701,6 +798,15 @@ let
   bareCfg = bareConfigWith { };
   bareStart = bareCfg.systemd.services.ldk-server-regtest.serviceConfig.ExecStart;
   bareHasPre = bareCfg.systemd.services.ldk-server-regtest.serviceConfig ? ExecStartPre;
+  remoteStart =
+    (bareConfigWith (regtest {
+      rpc.passwordFile = "/run/secrets/ldk-rpc-password";
+      bitcoind.remote = {
+        address = "192.0.2.10";
+        port = 18443;
+        user = "ldk-remote";
+      };
+    })).systemd.services.ldk-server-regtest.serviceConfig.ExecStart;
 in
 pkgs.runCommand "ldk-server-assertions" { } (
   if wrong == [ ] then
@@ -730,6 +836,9 @@ pkgs.runCommand "ldk-server-assertions" { } (
       if grep -q '^\[tls\]' "$bconf"; then exit 1; fi
       if grep -q '^\[liquidity' "$bconf"; then exit 1; fi
       [ "${lib.boolToString bareHasPre}" = "false" ]
+      rconf=$(awk '/^exec / { print $NF }' ${remoteStart})
+      grep -qx 'rpc_address = "192.0.2.10:18443"' "$rconf"
+      grep -qx 'rpc_user = "ldk-remote"' "$rconf"
       touch $out
     ''
   else

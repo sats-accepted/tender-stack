@@ -79,7 +79,10 @@ let
   };
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
+  localEnabled = filterAttrs (name: _: cfg.${name}.bitcoind.remote == null) enabled;
   httpEnabled = filterAttrs (name: _: cfg.${name}.http.enable) enabled;
+  address = import ../address.nix lib;
+  remoteBitcoind = import ../remote-bitcoind.nix lib;
 
   postgresql = import ../postgresql.nix {
     inherit lib pkgs hardening;
@@ -209,7 +212,7 @@ in
   ];
 
   options.services.lsp.rgs = mapAttrs (name: network: {
-    enable = mkEnableOption "a rapid gossip sync server for ${name}, over services.lsp.bitcoind.${name}'s REST, which it enables, with its own PostgreSQL";
+    enable = mkEnableOption "a rapid gossip sync server for ${name}, over services.lsp.bitcoind.${name}'s REST (enabled automatically when `bitcoind.remote` is unset), with its own PostgreSQL";
 
     package = mkOption {
       type = types.package;
@@ -238,6 +241,12 @@ in
       description = "Run `rgs-${name}-http.service` (nginx) to serve `/var/lib/rgs-${name}/symlinks` over plain HTTP. Disable when an external reverse proxy serves that directory directly via group `rgs-${name}` and maps `/snapshot/v2/<timestamp>` to `symlinks/v2/<timestamp>.bin`.";
     };
 
+    bitcoind.remote = remoteBitcoind.option {
+      withUser = false;
+      withPasswordFile = false;
+      description = "Connect to a remote unpruned bitcoind REST endpoint over IPv4 instead of enabling local `services.lsp.bitcoind.${name}`.";
+    };
+
     backup = postgresql.backupOptions "rgs-${name}-postgresql";
   }) networks;
 
@@ -245,7 +254,7 @@ in
     services.lsp.bitcoind = mapAttrs (_: _: {
       enable = true;
       rest.enable = true;
-    }) enabled;
+    }) localEnabled;
 
     systemd.services = mkMerge [
       (mkMerge (map (p: p.services) (attrValues postgres)))
@@ -254,19 +263,19 @@ in
         name: network:
         let
           user = "rgs-${name}";
-          inherit (config.services.lsp.bitcoind.${name}) rpc;
+          remote = cfg.${name}.bitcoind.remote;
         in
         nameValuePair user {
           description = "Rapid gossip sync server for ${name}";
           wantedBy = [ "multi-user.target" ];
           wants = [
             "${user}-postgresql.service"
-            "bitcoind-${name}.service"
-          ];
+          ]
+          ++ optionals (remote == null) [ "bitcoind-${name}.service" ];
           after = [
             "${user}-postgresql.service"
-            "bitcoind-${name}.service"
-          ];
+          ]
+          ++ optionals (remote == null) [ "bitcoind-${name}.service" ];
           environment = {
             RAPID_GOSSIP_SYNC_SERVER_NETWORK = network.rgsNetwork;
             RAPID_GOSSIP_SYNC_SERVER_DB_HOST = postgres.${name}.socketDir;
@@ -274,8 +283,10 @@ in
             RAPID_GOSSIP_SYNC_SERVER_DB_NAME = user;
             # RGS lowercases it, so it must be lowercase already.
             RAPID_GOSSIP_SYNC_SERVER_CACHES_PATH = "/var/lib/${user}";
-            BITCOIN_REST_DOMAIN = "127.0.0.1";
-            BITCOIN_REST_PORT = toString rpc.port;
+            BITCOIN_REST_DOMAIN = if remote != null then remote.address else "127.0.0.1";
+            BITCOIN_REST_PORT = toString (
+              if remote != null then remote.port else config.services.lsp.bitcoind.${name}.rpc.port
+            );
             LN_PEERS = concatStringsSep "," cfg.${name}.peers;
           };
           serviceConfig = hardening // {
@@ -402,7 +413,13 @@ in
           message = "services.lsp.rgs.${name}.firewall.interfaces names interfaces, but http.enable is off: enable http.enable or clear firewall.interfaces.";
         }
         {
-          assertion = config.services.lsp.bitcoind.${name}.prune == null;
+          assertion =
+            cfg.${name}.bitcoind.remote == null || !address.isIPv6 cfg.${name}.bitcoind.remote.address;
+          message = "services.lsp.rgs.${name}.bitcoind.remote.address does not support IPv6 (lightning-block-sync 0.1.0 omits brackets in its HTTP Host header): supply an IPv4 address.";
+        }
+        {
+          assertion =
+            cfg.${name}.bitcoind.remote != null || config.services.lsp.bitcoind.${name}.prune == null;
           message = "services.lsp.rgs.${name} requires an unpruned bitcoind to verify historical channel funding blocks: unset services.lsp.bitcoind.${name}.prune.";
         }
         {

@@ -11,6 +11,7 @@ let
     attrNames
     attrValues
     concatMap
+    escapeShellArg
     filterAttrs
     hasPrefix
     literalMD
@@ -21,6 +22,8 @@ let
     mkMerge
     mkOption
     nameValuePair
+    optionalAttrs
+    optionals
     optionalString
     types
     ;
@@ -42,25 +45,54 @@ let
   privateDir = name: "/var/lib/private/${stateDir name}";
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
+  localEnabled = filterAttrs (name: _: cfg.${name}.bitcoind.remote == null) enabled;
+  address = import ../address.nix lib;
   listener = import ../listener.nix lib;
+  remoteBitcoind = import ../remote-bitcoind.nix lib;
 
   configFile =
     name:
     let
-      inherit (config.services.lsp.bitcoind.${name}) rpc;
+      c = cfg.${name};
+      remote = c.bitcoind.remote;
+      bitcoindAddr =
+        if remote != null then
+          address.formatUnbracketedHostPort remote.address remote.port
+        else
+          "127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}";
     in
     pkgs.writeText "fulcrum-${name}.conf" (
       ''
         datadir = /var/lib/${stateDir name}
-        bitcoind = 127.0.0.1:${toString rpc.port}
-        rpccookie = ${rpc.cookieFile}
-        tcp = ${listener.unbracketedHostPort cfg.${name}}
+        bitcoind = ${bitcoindAddr}
+        tcp = ${listener.unbracketedHostPort c}
         peering = false
       ''
-      + optionalString (cfg.${name}.dbMem != null) ''
-        db_mem = ${toString cfg.${name}.dbMem}
+      + optionalString (remote == null) ''
+        rpccookie = ${config.services.lsp.bitcoind.${name}.rpc.cookieFile}
+      ''
+      + optionalString (c.dbMem != null) ''
+        db_mem = ${toString c.dbMem}
       ''
     );
+
+  # Fulcrum reads RPCUSER and RPCPASSWORD when rpccookie, rpcuser, and rpcpassword are omitted (v2.1.4 src/App.cpp:910-918).
+  remoteStart =
+    name:
+    let
+      c = cfg.${name};
+    in
+    pkgs.writeShellScript "fulcrum-${name}-start" ''
+      set -euo pipefail
+      RPCPASSWORD=$(< "$CREDENTIALS_DIRECTORY/rpc-password")
+      if [ -z "$RPCPASSWORD" ]; then
+        echo "fulcrum-${name}: rpc-password credential is empty" >&2
+        exit 1
+      fi
+      RPCUSER=${escapeShellArg c.bitcoind.remote.user}
+      export RPCUSER RPCPASSWORD
+      exec ${c.package}/bin/Fulcrum ${configFile name}
+    '';
 in
 {
   imports = [
@@ -80,7 +112,7 @@ in
   ];
 
   options.services.lsp.fulcrum = mapAttrs (name: _: {
-    enable = mkEnableOption "Fulcrum, an Electrum server over services.lsp.bitcoind.${name}, which it enables with txindex";
+    enable = mkEnableOption "Fulcrum, an Electrum server over services.lsp.bitcoind.${name} (enabled with txindex when `bitcoind.remote` is unset)";
 
     package = mkOption {
       type = types.package;
@@ -97,40 +129,57 @@ in
       example = 4096;
       description = "MiB of RocksDB cache, Fulcrum's `db_mem`. Unset, the sandbox hides the RAM size from Fulcrum and it takes its 512 MiB floor.";
     };
+
+    bitcoind.remote = remoteBitcoind.option {
+      withUser = true;
+      withPasswordFile = true;
+      description = "Connect to a remote unpruned txindex bitcoind over HTTP Basic Auth JSON-RPC instead of enabling local `services.lsp.bitcoind.${name}`.";
+    };
   }) networks;
 
   config = {
     services.lsp.bitcoind = mapAttrs (_: _: {
       enable = true;
       txindex = true;
-    }) enabled;
+    }) localEnabled;
 
     systemd.services = mapAttrs' (
       name: _:
+      let
+        c = cfg.${name};
+        isRemote = c.bitcoind.remote != null;
+      in
       nameValuePair "fulcrum-${name}" {
-        description = "Fulcrum, an Electrum server over bitcoind-${name}";
+        description = "Fulcrum, an Electrum server over ${
+          if isRemote then "remote bitcoind (${name})" else "bitcoind-${name}"
+        }";
         wantedBy = [ "multi-user.target" ];
-        wants = [ "bitcoind-${name}.service" ];
-        after = [ "bitcoind-${name}.service" ];
+        wants = optionals (!isRemote) [ "bitcoind-${name}.service" ];
+        after = optionals (!isRemote) [ "bitcoind-${name}.service" ];
         # StateDirectory's own mount dependency covers the /var/lib symlink, not the directory behind it.
         unitConfig.RequiresMountsFor = [ (privateDir name) ];
-        serviceConfig = hardening // {
-          # Not getExe: a custom package need not set meta.mainProgram, and its pname may be lowercase.
-          ExecStart = "${cfg.${name}.package}/bin/Fulcrum ${configFile name}";
-          DynamicUser = true;
-          SupplementaryGroups = [ config.services.lsp.bitcoind.${name}.rpc.group ];
-          StateDirectory = stateDir name;
-          StateDirectoryMode = "0700";
-          Restart = "on-failure";
-          RestartSec = "30s";
+        serviceConfig =
+          hardening
+          // {
+            # Not getExe: a custom package need not set meta.mainProgram, and its pname may be lowercase.
+            ExecStart = if isRemote then remoteStart name else "${c.package}/bin/Fulcrum ${configFile name}";
+            DynamicUser = true;
+            SupplementaryGroups = optionals (!isRemote) [ config.services.lsp.bitcoind.${name}.rpc.group ];
+            StateDirectory = stateDir name;
+            StateDirectoryMode = "0700";
+            Restart = "on-failure";
+            RestartSec = "30s";
 
-          PrivateUsers = true;
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-          ];
-          SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
-        };
+            PrivateUsers = true;
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+            ];
+            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+          }
+          // optionalAttrs isRemote {
+            LoadCredential = "rpc-password:${c.bitcoind.remote.passwordFile}";
+          };
       }
     ) enabled;
 

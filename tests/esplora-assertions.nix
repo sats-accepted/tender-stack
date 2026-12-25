@@ -415,6 +415,87 @@ let
         ];
       };
     };
+    testRemoteBitcoind = {
+      expr =
+        let
+          settings = {
+            services.lsp.bitcoind.mutinynet.prune = 550;
+            services.lsp.esplora.mutinynet.bitcoind.remote = {
+              address = "fd00::1";
+              port = 38332;
+              user = "esplora-remote";
+              passwordFile = "/run/secrets/esplora-rpc-password";
+            };
+          };
+          cfg = configWith settings;
+          svc = cfg.systemd.services.esplora-mutinynet;
+        in
+        {
+          failing = failing settings;
+          localBitcoindEnabled = cfg.services.lsp.bitcoind.mutinynet.enable;
+          inherit (svc) wants after;
+          groups = svc.serviceConfig.SupplementaryGroups;
+          credential = svc.serviceConfig.LoadCredential;
+          hasRemoteRpcAddr = lib.elem "--daemon-rpc-addr=[fd00::1]:38332" (args "mutinynet" settings);
+          hasRemoteCookie = lib.hasSuffix "-esplora-mutinynet-remote-cookie" (
+            toString svc.serviceConfig.ExecStartPre
+          );
+        };
+      expected = {
+        failing = [ ];
+        localBitcoindEnabled = false;
+        wants = [ ];
+        after = [ ];
+        groups = [ ];
+        credential = "rpc-password:/run/secrets/esplora-rpc-password";
+        hasRemoteRpcAddr = true;
+        hasRemoteCookie = true;
+      };
+    };
+    testRemoteBitcoindTypes = {
+      expr =
+        let
+          admits =
+            overrides:
+            (builtins.tryEval (
+              let
+                x =
+                  (configWith {
+                    services.lsp.esplora.mutinynet.bitcoind.remote = {
+                      address = "fd00::1";
+                      port = 38332;
+                      user = "esplora-remote";
+                      passwordFile = "/run/secrets/esplora-rpc-password";
+                    }
+                    // overrides;
+                  }).services.lsp.esplora.mutinynet.bitcoind.remote;
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        map admits [
+          { }
+          { user = "a:b"; }
+          { user = "__cookie__"; }
+          { passwordFile = pkgs.writeText "secret" "nope"; }
+          { port = 0; }
+          { address = "fe80::1"; }
+          { address = "::ffff:127.0.0.1"; }
+          { address = "0.0.0.0"; }
+          { address = "::"; }
+        ];
+      expected = [
+        true
+        false
+        false
+        false
+        false
+        false
+        false
+        false
+        false
+      ];
+    };
   };
 in
 # electrs reads the cookie below a subdirectory named for any network but mainnet; read at build, not evaluation.

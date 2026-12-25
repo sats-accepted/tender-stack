@@ -359,6 +359,94 @@ let
         "services.lsp.rgs.mutinynet.firewall.interfaces names interfaces, but http.enable is off: enable http.enable or clear firewall.interfaces."
       ];
     };
+    testRemoteBitcoindIpv4 = {
+      expr =
+        let
+          settings = {
+            services.lsp.bitcoind.mutinynet.prune = 550;
+            services.lsp.rgs.mutinynet.bitcoind.remote = {
+              address = "192.0.2.10";
+              port = 38332;
+            };
+          };
+          cfg = evaluate {
+            imports = [
+              { services.lsp.rgs.mutinynet.enable = true; }
+              settings
+            ];
+          };
+          svc = cfg.systemd.services.rgs-mutinynet;
+        in
+        {
+          failing = failing settings;
+          localBitcoindEnabled = cfg.services.lsp.bitcoind.mutinynet.enable;
+          inherit (svc) wants after;
+          domain = svc.environment.BITCOIN_REST_DOMAIN;
+          port = svc.environment.BITCOIN_REST_PORT;
+          hasUser =
+            (nixos { })
+            .options.services.lsp.rgs.mutinynet.bitcoind.remote.type.nestedTypes.elemType.getSubOptions
+              [ ]
+              ? user;
+        };
+      expected = {
+        failing = [ ];
+        localBitcoindEnabled = false;
+        wants = [ "rgs-mutinynet-postgresql.service" ];
+        after = [ "rgs-mutinynet-postgresql.service" ];
+        domain = "192.0.2.10";
+        port = "38332";
+        hasUser = false;
+      };
+    };
+    testRemoteBitcoindIpv6Fails = {
+      expr = failing {
+        services.lsp.rgs.mutinynet.bitcoind.remote = {
+          address = "fd00::1";
+          port = 38332;
+        };
+      };
+      expected = [ "services.lsp.rgs.mutinynet.bitcoind.remote.address" ];
+    };
+    testRemoteBitcoindTypes = {
+      expr =
+        let
+          admits =
+            overrides:
+            (builtins.tryEval (
+              let
+                x =
+                  (evaluate {
+                    services.lsp.rgs.mutinynet = {
+                      enable = true;
+                      bitcoind.remote = {
+                        address = "192.0.2.10";
+                        port = 38332;
+                      }
+                      // overrides;
+                    };
+                  }).services.lsp.rgs.mutinynet.bitcoind.remote;
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        map admits [
+          { }
+          { port = 0; }
+          { address = "fe80::1"; }
+          { address = "::ffff:127.0.0.1"; }
+          { address = "0.0.0.0"; }
+          { address = "::"; }
+        ];
+      expected = [
+        true
+        false
+        false
+        false
+        false
+        false
+      ];
+    };
   };
   ipv6Conf = lib.last (
     lib.splitString " "

@@ -26,8 +26,11 @@ Rejected:
 - nixpkgs 26.05's `blockstream-electrs`: it links nixpkgs' RocksDB
   10.10.1, while the crate was built for 10.4.2. See the package's
   commit message, `git log --grep "RocksDB 10.4.2"`.
-- An RPC user for electrs: its only alternative to a cookie file is
-  `--cookie USER:PASS`, a secret on its command line.
+- An RPC user for local bitcoind: electrs' only alternative to a cookie
+  file is `--cookie USER:PASS`, a secret on its command line. Remote
+  bitcoind (`bitcoind.remote`) writes `USER:PASS` to a `0600` runtime
+  cookie file from `LoadCredential=` instead, keeping secrets off the
+  command line.
 - Importing blocks from bitcoind's blk*.dat files: electrs reads them
   with default signet's network magic only, and mutinynet's differs, so
   the module imports over JSON-RPC on every network, which also keeps
@@ -36,9 +39,10 @@ Rejected:
 ## Behaviour
 
 - `services.lsp.esplora.<network>.enable` runs `esplora-<network>` from
-  `package` and turns on `services.lsp.bitcoind.<network>`. It needs no
-  txindex; evaluation fails if `services.lsp.bitcoind.<network>.prune`
-  is set. `package` defaults to `packages.blockstream-electrs` and
+  `package`, and when `bitcoind.remote` is unset (the default), turns on
+  `services.lsp.bitcoind.<network>` and fails evaluation if
+  `services.lsp.bitcoind.<network>.prune` is set. It needs no txindex.
+  `package` defaults to `packages.blockstream-electrs` and
   always comes from this flake's `electrs` input regardless of
   `services.lsp.useVersionLockedPkgs`, so its crate and linked RocksDB
   stay matched; the unit runs the package's `bin/electrs`.
@@ -72,11 +76,26 @@ Rejected:
   and filter blocks in the shared block cache, pinning L0, rather than
   keeping them unbounded on the heap), and `initialSyncBatchSize`
   (upstream 250 blocks).
-- It imports blocks from bitcoind over JSON-RPC on 127.0.0.1 with the
-  cookie at bitcoind's `rpc.cookieFile`, as a member of `rpc.group`,
-  through a link the unit makes at each start in its runtime
-  directory. It reads the cookie at each connection, so a restarted
-  bitcoind, with a new cookie, serves it again.
+- By default (`bitcoind.remote = null`), it imports blocks from local
+  bitcoind over JSON-RPC on 127.0.0.1 with the cookie at bitcoind's
+  `rpc.cookieFile`, as a member of `rpc.group`, through a link the unit
+  makes at each start in its runtime directory. It reads the cookie at
+  each connection, so a restarted bitcoind, with a new cookie, serves it
+  again.
+- With `bitcoind.remote` set (`address`, `port`, `user`,
+  `passwordFile`), the module does not enable local
+  `services.lsp.bitcoind.<network>`, drops the `bitcoind-<network>`
+  unit ordering and `rpc.group` membership, skips the local `prune`
+  assertion, passes `--daemon-rpc-addr` bracketed for IPv6
+  (`[addr]:port`), loads `passwordFile` (outside the Nix store) via
+  systemd `LoadCredential=`, and writes `<user>:<password>` (no
+  trailing newline, mode `0600`) to `$RUNTIME_DIRECTORY/<subdir>/.cookie`
+  in an unprivileged `ExecStartPre` that refuses to start if the
+  credential is empty. `user` allows letters, digits, `_`,
+  and `-`, excluding `__cookie__`; `address` rejects wildcards
+  (`0.0.0.0`, `::`). The remote bitcoind must run unpruned and whitelist
+  the 12 RPC calls in Evidence (HTTP Basic Auth is cleartext; use only
+  over a trusted private link).
 - electrs replaces each of its RPC connections to bitcoind once the
   connection is 20 s old, just before that connection's next request.
   The new connection costs one connect and one handshake on loopback.
@@ -121,7 +140,8 @@ Rejected:
 
 The module owns the electrs unit, its command line and the firewall
 rule for its port. It does not own:
-- bitcoind, which spec 02 owns; the module only turns it on;
+- bitcoind, which spec 02 owns; when `bitcoind.remote` is unset, the
+  module only turns it on;
 - admission: the API has no authentication, so the interfaces named are
   the gatekeeper and the host decides what reaches them;
 - TLS;
@@ -163,6 +183,11 @@ rule for its port. It does not own:
   header again and redid the compaction; after a kill during the block
   import it would resume from the blocks already written (inferred).
   Whether the new start then fits is the host's sizing.
+- Remote bitcoind is unreachable (including at boot before the network
+  is up, since remote units drop local `bitcoind-<network>` ordering
+  without adding `network-online.target`) or returns HTTP 401/403 on
+  wrong credentials or missing whitelist calls: electrs fails and
+  `Restart=on-failure` retries every 30 s (inferred).
 - The mount that holds the index fails: the unit does not start, as in
   spec 03.
 
@@ -420,6 +445,23 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
   `127.0.0.1:4224` serves `process_memory_rss` and `tip_height 111`,
   stays unreachable from `lan`, and serves `/blocks/tip/height` with
   all five tuning flags on `electrs`' command line.
+- Verified 2026-12-25: `electrs` `a5e1bd6` `str_to_socketaddr`
+  (`src/config.rs:137-144`) accepts bracketed IPv6, and
+  `CookieFile::get` (`src/config.rs:931-938`) reads `.cookie` verbatim
+  with `fs::read`. Minimal remote RPC whitelist (12 calls,
+  source-audited minimal and verified sufficient for the exercised RPCs
+  via per-user `-rpcwhitelist`): `estimatesmartfee`, `getbestblockhash`,
+  `getblock`, `getblockchaininfo`, `getblockhash`, `getblockheader`,
+  `getnetworkinfo`, `getrawmempool`, `getrawtransaction`,
+  `sendrawtransaction`, `submitpackage`, `uptime`.
+  `tests/esplora-assertions.nix` pins decoupling, local `prune`
+  bypass, `LoadCredential`, bracketed IPv6 `--daemon-rpc-addr`,
+  wildcard rejection, and option type checks;
+  `checks/shellcheck-services.nix` scans
+  `esplora-testnet4-remote-cookie`; `tests/remote-bitcoind.nix`
+  verifies Esplora syncing over IPv6 remote RPC with mode `0700`/`0600`
+  runtime cookie, no local bitcoind, no secret leaks in unit scripts,
+  configs, unit files, or `argv`, and empty-credential rejection.
 
 ## Open questions
 

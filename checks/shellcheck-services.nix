@@ -25,8 +25,30 @@ let
               };
             };
           };
-          esplora.mutinynet.enable = true;
-          fulcrum.mutinynet.enable = true;
+          esplora = {
+            mutinynet.enable = true;
+            testnet4 = {
+              enable = true;
+              bitcoind.remote = {
+                address = "192.0.2.10";
+                port = 48332;
+                user = "remote";
+                passwordFile = "/run/secrets/remote-rpc";
+              };
+            };
+          };
+          fulcrum = {
+            mutinynet.enable = true;
+            testnet4 = {
+              enable = true;
+              bitcoind.remote = {
+                address = "192.0.2.10";
+                port = 48332;
+                user = "remote";
+                passwordFile = "/run/secrets/remote-rpc";
+              };
+            };
+          };
           rgs.mutinynet = {
             enable = true;
             backup = {
@@ -148,6 +170,8 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-bitcoind-mutinynet-rpcauth'
     '*-bitcoind-mutinynet-await-binds'
     '*-esplora-mutinynet-cookie'
+    '*-esplora-testnet4-remote-cookie'
+    '*-fulcrum-testnet4-start'
     '*-rgs-mutinynet-freshness-check'
     '*-ldk-server-mutinynet-tls-check'
     '*-ldk-server-mutinynet-start'
