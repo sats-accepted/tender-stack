@@ -443,6 +443,13 @@
                 touch $out
               '';
 
+          proxy-assertions = import ./tests/proxy-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.proxy;
+          };
+
+          proxy = pkgs.testers.runNixOSTest (import ./tests/proxy.nix { module = self.nixosModules.proxy; });
+
           regtest-assertions = import ./tests/regtest-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.regtest;
@@ -559,6 +566,7 @@
             self.nixosModules.esplora
             self.nixosModules.fulcrum
             self.nixosModules.ldk-server
+            self.nixosModules.proxy
             self.nixosModules.rgs
             self.nixosModules.regtest
             self.nixosModules.vss-server
@@ -601,6 +609,18 @@
             packagesOption
             self.nixosModules.bitcoind
             ./nix/ldk-server/module.nix
+          ];
+        };
+
+        proxy = {
+          _file = ./nix/proxy/module.nix;
+          key = "lsp#proxy";
+          imports = [
+            packagesOption
+            self.nixosModules.esplora
+            self.nixosModules.rgs
+            self.nixosModules.vss-server
+            ./nix/proxy/module.nix
           ];
         };
 

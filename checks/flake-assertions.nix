@@ -20,6 +20,7 @@ let
     self.nixosModules.esplora
     self.nixosModules.fulcrum
     self.nixosModules.ldk-server
+    self.nixosModules.proxy
     self.nixosModules.rgs
     self.nixosModules.regtest
     self.nixosModules.vss-server

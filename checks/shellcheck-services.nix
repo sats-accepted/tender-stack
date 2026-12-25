@@ -10,6 +10,7 @@ let
           vss-server = {
             mutinynet = {
               enable = true;
+              maxRequestBodySize = 4 * 1024 * 1024;
               backup = {
                 enable = true;
                 directory = "/mnt/backup/vss-mutinynet";
@@ -105,6 +106,17 @@ let
             };
           };
           regtest.enable = true;
+          proxy = {
+            enable = true;
+            bindAddresses = [ "192.0.2.1" ];
+            acme.enable = false;
+            vss.mutinynet = {
+              enable = true;
+              domain = "vss.example.test";
+              sslCertificate = "/etc/ssl/certs/vss.crt";
+              sslCertificateKey = "/run/secrets/vss.key";
+            };
+          };
         };
         nscd = {
           enable = true;
@@ -233,6 +245,7 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-pgbackrest-rgs-mutinynet-postgresql-cmd'
     '*-unit-script-regtest-export-start/bin/regtest-export-start'
     '*-unit-script-regtest-payer-pre-start/bin/regtest-payer-pre-start'
+    '*-proxy-await-binds'
   )
 
   for pat in "''${expected_patterns[@]}"; do

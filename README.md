@@ -15,10 +15,11 @@ configuration.
 | LSP node | [lightningdevkit/ldk-server](https://github.com/lightningdevkit/ldk-server) (default); with `lsps2.enable = true`, [our fork's tag `tender-lsp-5`](https://github.com/amackillop/ldk-server/tree/tender-lsp-5) with LSPS2 splice-in | `nixosModules.ldk-server` | [05](specs/05-ldk-server.md) | ldk-node clients using LSPS2 |
 | Esplora | [Blockstream/electrs](https://github.com/Blockstream/electrs), new-index | `nixosModules.esplora` | [06](specs/06-esplora.md) | Esplora clients on the LAN (ldk-node) |
 | Regtest network | the modules above, on regtest | `nixosModules.regtest` | [07](specs/07-regtest.md) | a client's end-to-end tests |
+| Proxy | `nginx` + `security.acme` (nixpkgs) | `nixosModules.proxy` | [08](specs/08-proxy.md) | TLS clients reaching VSS, Esplora, or RGS |
 
 ## Flake outputs
 
-- `nixosModules.default` imports all seven modules without enabling any
+- `nixosModules.default` imports all eight modules without enabling any
   service. Every exported module carries a deduplicating `key`, so
   `nixosModules.default` may be imported alongside individual
   `nixosModules.*`.
