@@ -450,6 +450,15 @@
 
           proxy = pkgs.testers.runNixOSTest (import ./tests/proxy.nix { module = self.nixosModules.proxy; });
 
+          security-assertions = import ./tests/security-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.security;
+          };
+
+          security = pkgs.testers.runNixOSTest (
+            import ./tests/security.nix { module = self.nixosModules.security; }
+          );
+
           regtest-assertions = import ./tests/regtest-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.regtest;
@@ -569,6 +578,7 @@
             self.nixosModules.proxy
             self.nixosModules.rgs
             self.nixosModules.regtest
+            self.nixosModules.security
             self.nixosModules.vss-server
           ];
         };
@@ -645,6 +655,12 @@
             self.nixosModules.vss-server
             ./nix/regtest/module.nix
           ];
+        };
+
+        security = {
+          _file = ./nix/security/module.nix;
+          key = "lsp#security";
+          imports = [ ./nix/security/module.nix ];
         };
 
         vss-server = {

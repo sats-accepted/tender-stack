@@ -23,6 +23,7 @@ let
     self.nixosModules.proxy
     self.nixosModules.rgs
     self.nixosModules.regtest
+    self.nixosModules.security
     self.nixosModules.vss-server
     { system.stateVersion = lib.trivial.release; }
   ];
@@ -312,6 +313,7 @@ let
     in
     [
       lsp.regtest.enable
+      lsp.security.dbusHideProcessInformation
     ]
     ++ perNetwork "bitcoind"
     ++ perNetwork "esplora"
@@ -329,6 +331,7 @@ let
         "ldk-server"
         "rgs"
         "regtest"
+        "security"
         "vss-server"
         "useVersionLockedPkgs"
       ];
