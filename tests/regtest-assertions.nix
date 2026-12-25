@@ -129,6 +129,33 @@ let
         && lib.hasInfix "127.0.0.1:18080/metrics" export.script;
       expected = true;
     };
+    testExportMapsIpv6Wildcard = {
+      expr =
+        let
+          cfg = configWith {
+            networking.firewall.enable = false;
+            services.lsp = {
+              vss-server.regtest = {
+                bindAddress = lib.mkForce "::";
+                firewall.managed = lib.mkForce false;
+              };
+              esplora.regtest = {
+                bindAddress = lib.mkForce "::";
+                firewall.managed = lib.mkForce false;
+              };
+              rgs.regtest = {
+                bindAddress = lib.mkForce "::";
+                firewall.managed = lib.mkForce false;
+              };
+            };
+          };
+          inherit (cfg.systemd.services.regtest-export) script;
+        in
+        lib.hasInfix "http://[::1]:18080/metrics" script
+        && lib.hasInfix "http://[::1]:3002/blocks/tip/height" script
+        && lib.hasInfix "http://[::1]:18011/" script;
+      expected = true;
+    };
     testInterfacesAlone = {
       expr = failingWith { services.lsp.regtest.firewall.interfaces = [ "eth1" ]; };
       expected = [ "services.lsp.regtest.firewall.interfaces" ];

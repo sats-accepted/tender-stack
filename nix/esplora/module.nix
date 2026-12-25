@@ -75,7 +75,7 @@ let
       # Below Core's 30 s -rpcservertimeout (v32.1 src/httpserver.h:42): a socket bitcoind closed costs a request 3 s (a5e1bd6 src/daemon.rs:1415-1419).
       "--daemon-rpc-conn-max-age=20"
       "--db-dir=/var/lib/${stateDir name}/${mode name}"
-      "--http-addr=${cfg.${name}.bindAddress}:${toString cfg.${name}.port}"
+      "--http-addr=${listener.hostPort cfg.${name}}"
       # Both always start (a5e1bd6 src/bin/electrs.rs:67,181-188); port 0 keeps them off every port a client knows.
       "--electrum-rpc-addr=127.0.0.1:0"
       "--monitoring-addr=127.0.0.1:0"
@@ -88,7 +88,7 @@ in
       options.services.lsp.esplora = mapAttrs (
         _: network:
         listener.options {
-          bindAddress = "IPv4 address electrs' Esplora HTTP port listens on.";
+          bindAddress = "IPv4 or IPv6 address electrs' Esplora HTTP port listens on.";
           port = {
             default = network.port;
             description = "Port of electrs' Esplora REST API, plain HTTP without TLS.";

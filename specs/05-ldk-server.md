@@ -195,12 +195,15 @@ Rejected:
   (`LimitCORE=0`, inherited from `nix/hardening.nix`): one would hold
   the seed. Local resolver socket directories are not masked because the
   node resolves peer addresses.
-- P2P listens on `bindAddress` (default 127.0.0.1) and `port` (mutinynet
-  39735, regtest 19735). The module opens `port` on
+- P2P listens on `bindAddress` (default 127.0.0.1, IPv4 or
+  non-link-local IPv6 excluding IPv4-mapped IPv6 `::ffff:0:0/96` and
+  unscoped link-local `fe80::/10`, spec 02 Evidence) and `port`
+  (mutinynet 39735, regtest 19735). The module opens `port` on
   `firewall.interfaces` alone (default none). Evaluation fails if
-  interfaces are named while `bindAddress` is on loopback, or if
-  `bindAddress` is beyond loopback with `networking.firewall.enable`
-  off.
+  interfaces are named while `bindAddress` is on loopback, if
+  `bindAddress` is beyond loopback with `firewall.managed` on (default
+  `true`) and `networking.firewall.enable` off, or if
+  `firewall.interfaces` is set with `firewall.managed = false`.
 - The admin API (gRPC, TLS, macaroons) listens on 127.0.0.1 alone:
   mutinynet 33536, regtest 13536. `ldk-server-cli-<network>`, run as
   root, runs the CLI as the node's user with the node's configuration,
@@ -1113,6 +1116,11 @@ below at their new lines.
   17 rows, `101..=117`;
   `3ab80502e91ec449ae91ca70f519b4adbffe3a1478cd91358dc698d0bd86fb38_1`:
   15 rows, `101..=115`).
+- `tests/ldk-server-assertions.nix` (2026-12-25) pins
+  `listening_addresses = ["[::1]:19735"]`. `tests/ipv6-listeners.nix`
+  (2026-12-25) verifies `ldk-server-regtest` on `[::1]:19735`, and on
+  `bindAddress = "::"` observes a dual-stack socket (`*:19735`,
+  accepting both `[::1]` and `127.0.0.1`).
 
 ## Open questions
 

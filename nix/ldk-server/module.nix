@@ -138,7 +138,7 @@ let
       {
         node = {
           network = network.lsNetwork;
-          listening_addresses = [ "${c.bindAddress}:${toString c.port}" ];
+          listening_addresses = [ (listener.hostPort c) ];
           grpc_service_address = "127.0.0.1:${toString network.grpcPort}";
           enable_zero_fee_commitments = true;
         }
@@ -217,7 +217,7 @@ in
       options.services.lsp.ldk-server = mapAttrs (
         _: network:
         listener.options {
-          bindAddress = "IPv4 address the node takes Lightning peers on. It is never announced.";
+          bindAddress = "IPv4 or IPv6 address the node takes Lightning peers on. It is never announced.";
           port = {
             default = network.p2pPort;
             description = "Port the node takes Lightning peers on.";

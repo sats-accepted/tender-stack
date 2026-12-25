@@ -52,9 +52,15 @@ Rejected:
   `dbMem` (default unset) sets its cache in MiB, Fulcrum's `db_mem`,
   from 50 MiB.
 - The firewall admits `port` only on the interfaces in
-  `firewall.interfaces`. Naming an interface while `bindAddress` is on
-  loopback fails evaluation, and so does a `bindAddress` beyond loopback
-  while `networking.firewall.enable` is off, as in spec 01.
+  `firewall.interfaces`. `bindAddress` accepts IPv4 or non-link-local
+  IPv6 addresses (excluding IPv4-mapped IPv6 `::ffff:0:0/96` and
+  unscoped link-local `fe80::/10`, spec 02 Evidence), formatted
+  unbracketed for Fulcrum (`::1:60001`). Naming an interface while
+  `bindAddress` is on loopback fails evaluation. While
+  `firewall.managed` is on (default `true`), a `bindAddress` beyond
+  loopback while `networking.firewall.enable` is off fails evaluation;
+  setting `firewall.managed = false` opts out for external firewalls and
+  forbids `firewall.interfaces`, as in spec 01.
 - Neither `/run` nor `/dev` (including `/dev/shm`, `/dev/mqueue` and
   `/dev/hugepages`) is writable inside the unit, core dumps are off
   (`LimitCORE=0`), and its System V IPC and message queues live in a
@@ -77,8 +83,9 @@ rule for its port. It does not own:
   owns that mount and the one beneath it, and must declare both, since
   systemd binds a dependency only to a mount it knows.
 
-It checks `networking.firewall.enable`, not what else the host opens in
-it, as spec 01 does.
+While `firewall.managed` is on, it checks `networking.firewall.enable`,
+not what else the host opens in it; with `firewall.managed = false`, the
+host owns all filtering unverified, as spec 01 does.
 
 ## Failure modes
 
@@ -255,6 +262,12 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   database grew past the 512 MiB cache, and the first half left the CPU
   near idle, so a wait per block (fetching it over RPC or writing it,
   not measured) bounds the sync, not the cache.
+- Read 2026-12-25: Fulcrum 2.1.4 `--help` documents unbracketed
+  `::1:<port>` for IPv6. `tests/fulcrum-assertions.nix` pins
+  `tcp = ::1:60001`. `tests/ipv6-listeners.nix` verifies
+  `fulcrum-regtest` answering `server.version` on `[::1]:60401`, and
+  on `bindAddress = "::"` (`tcp = :::60401`) observes an IPv6-only
+  socket (`[::]:60401`, accepting `[::1]` and refusing `127.0.0.1`).
 
 ## Open questions
 

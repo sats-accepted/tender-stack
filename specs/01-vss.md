@@ -74,10 +74,15 @@ Rejected:
   file, the key's other source. A key set at runtime in the manager's
   environment (`systemctl set-environment`) is beyond evaluation.
 - The firewall admits `port` only on the interfaces in
-  `firewall.interfaces`. Naming an interface while `bindAddress` is on
-  loopback fails evaluation, and so does a `bindAddress` beyond loopback
-  while `networking.firewall.enable` is off, even on a host that runs
-  firewalld alone.
+  `firewall.interfaces`. `bindAddress` accepts IPv4 or non-link-local
+  IPv6 addresses (excluding IPv4-mapped IPv6 `::ffff:0:0/96` and
+  unscoped link-local `fe80::/10`, spec 02 Evidence), validated by
+  `nix/address.nix`. Naming an interface while `bindAddress` is on
+  loopback fails evaluation. While `firewall.managed` is on (default
+  `true`), a `bindAddress` beyond loopback while
+  `networking.firewall.enable` is off fails evaluation, even on a host
+  that runs firewalld alone; setting `firewall.managed = false` opts
+  out for external firewalls and forbids `firewall.interfaces`.
 - PostgreSQL runs as `vss-<network>-postgresql.service`: no TCP
   listener, a private network namespace, `pg_hba` with peer auth on the
   socket and TCP rejected. `vss-server-<network>` (user/group
@@ -186,11 +191,13 @@ for its port. It does not own:
   repository, since the old one's WAL has the old size and the change
   can reuse archived segments' names (Evidence).
 
-It checks `networking.firewall.enable`, not that a firewall started or
-what else the host opens in it: a port allowed on every interface, or a
-trusted interface, admits vss-server's port too. It assumes the client
-encrypts values and obfuscates keys, as ldk-node does, since the server
-stores what it is sent.
+While `firewall.managed` is on (default `true`), it checks
+`networking.firewall.enable`, not that a firewall started or what else
+the host opens in it: a port allowed on every interface, or a trusted
+interface, admits vss-server's port too. Setting `firewall.managed =
+false` skips that check and leaves all filtering to the host unverified.
+It assumes the client encrypts values and obfuscates keys, as ldk-node
+does, since the server stores what it is sent.
 
 ## Failure modes
 
@@ -388,10 +395,12 @@ Read 2026-11-23 unless stated; vss-server at 406370659b56.
   (firewalld/default.nix:42,57). The firewalld backend refuses
   `networking.firewall.interfaces` (firewall-firewalld.nix:8-15). Read
   2026-11-24, nixpkgs 3457b69a.
-- Inferred from those: a firewalld host with
-  `networking.firewall.enable` on can bind vss-server beyond loopback
-  but cannot name interfaces; with it off, `firewall.interfaces` would
-  reach no backend.
+- Inferred from those: while `firewall.managed` is on (default), a
+  firewalld host with `networking.firewall.enable` on can bind
+  vss-server beyond loopback but cannot name interfaces; with it off,
+  `firewall.interfaces` would reach no backend. Setting
+  `firewall.managed = false` opts out when an external firewall filters
+  the port.
 - Under `PrivateDevices=true` with `ProtectSystem=strict`, a unit still
   writes the host's world-writable `/dev/shm` and `/dev/mqueue`: a VM
   unit under `nix/hardening.nix` without its `ReadOnlyPaths` created
@@ -602,6 +611,13 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   port `8080`, pass `vss-regtest-postgresql-backup-check.service` with
   a valid full backup in `/var/backups/vss-regtest`, and leave the
   legacy backup directory owner and marker unchanged.
+- `checks/address-tests.nix` (2026-12-25) pins `nix/address.nix` IPv4,
+  IPv6, RFC 5952 canonicalization, loopback/wildcard detection, CIDR
+  validation, and rejection of IPv4-mapped IPv6 (`::ffff:0:0/96`).
+  `tests/ipv6-listeners.nix` (2026-12-25) verifies `vss-server-regtest`
+  on `[::1]:18080`, and on `bindAddress = "::"` observes a dual-stack
+  socket (`*:18080`, accepting both `[::1]` and `127.0.0.1` under
+  Linux's default `net.ipv6.bindv6only=0`).
 
 ## Open questions
 

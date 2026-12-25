@@ -21,9 +21,19 @@ let
 
   cfg = config.services.lsp.regtest;
   hardening = import ../hardening.nix;
+  address = import ../address.nix lib;
   lsp = config.services.lsp.ldk-server.regtest;
   vss = config.services.lsp.vss-server.regtest;
-  vssHost = if vss.bindAddress == "0.0.0.0" then "127.0.0.1" else vss.bindAddress;
+  localTarget =
+    c:
+    let
+      host =
+        if address.isWildcard c.bindAddress then
+          if address.isIPv6 c.bindAddress then "::1" else "127.0.0.1"
+        else
+          c.bindAddress;
+    in
+    address.formatHostPort host c.port;
   bitcoind = config.services.bitcoind.regtest;
   inherit (config.services.lsp.bitcoind.regtest) rpc;
 
@@ -338,9 +348,9 @@ in
             if [ "$(${bitcoinCli} getblockchaininfo | jq .initialblockdownload)" = true ]; then
               ${bitcoinCli} generatetodescriptor 1 'raw(51)' > /dev/null
             fi
-            until curl -sf http://127.0.0.1:${toString config.services.lsp.esplora.regtest.port}/blocks/tip/height > /dev/null; do sleep 0.2; done
-            until curl -sf -o /dev/null http://${vssHost}:${toString vss.port}/metrics; do sleep 0.2; done
-            until curl -s -o /dev/null http://127.0.0.1:${toString config.services.lsp.rgs.regtest.port}/; do sleep 0.2; done
+            until curl -gsf http://${localTarget config.services.lsp.esplora.regtest}/blocks/tip/height > /dev/null; do sleep 0.2; done
+            until curl -gsf -o /dev/null http://${localTarget vss}/metrics; do sleep 0.2; done
+            until curl -gs -o /dev/null http://${localTarget config.services.lsp.rgs.regtest}/; do sleep 0.2; done
             for node in lsp:/var/lib/ldk-server-regtest:${toString lspGrpc} payer:${payerDir}:${toString ports.payerGrpc}; do
               IFS=: read -r name dir port <<< "$node"
               until [ -s "$dir/tls.crt" ] && [ -s "$dir/regtest/macaroons/admin.macaroon" ]; do sleep 0.2; done

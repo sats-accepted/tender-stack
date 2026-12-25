@@ -78,12 +78,13 @@ Rejected:
   running as root with `CAP_DAC_OVERRIDE` that polls local services to
   write credentials and node info.
 - `regtest-export` waits until bitcoind, Esplora, RGS's HTTP server and
-  `vss-server-regtest` answer and both nodes report their node info,
-  first mining a block if bitcoind reports initial block download.
-  It writes to `exportDirectory` (default `/run/regtest`) a directory
-  per node, `lsp` and `payer`, each with `tls.crt`, `admin.macaroon`,
-  `node-info.json` and `node-id`, and then `ready`, holding the time in
-  seconds.
+  `vss-server-regtest` answer (polling each HTTP service's configured
+  `bindAddress`, with wildcards `0.0.0.0` and `::` mapped to same-family
+  loopback) and both nodes report their node info, first mining a block
+  if bitcoind reports initial block download. It writes to
+  `exportDirectory` (default `/run/regtest`) a directory per node, `lsp`
+  and `payer`, each with `tls.crt`, `admin.macaroon`, `node-info.json`
+  and `node-id`, and then `ready`, holding the time in seconds.
 
 `packages.regtest-vm` (`regtest-vm`, and `just regtest-up` and
 `regtest-down`):

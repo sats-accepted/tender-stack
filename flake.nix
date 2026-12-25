@@ -78,6 +78,12 @@
           };
         in
         {
+          address-tests = import ./checks/address-tests.nix { inherit pkgs; };
+
+          ipv6-listeners = pkgs.testers.runNixOSTest (
+            import ./tests/ipv6-listeners.nix { module = self.nixosModules.default; }
+          );
+
           # Builds the patched bitcoind, which flake check alone only evaluates; stock Core refuses its flag.
           bitcoind-mutinynet =
             pkgs.runCommand "bitcoind-mutinynet-patch"

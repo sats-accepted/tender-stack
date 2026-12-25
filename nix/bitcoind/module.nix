@@ -7,12 +7,13 @@
 }:
 let
   inherit (lib)
+    any
     attrNames
     concatMap
     concatStringsSep
-    elem
     escapeShellArg
     escapeShellArgs
+    filter
     filterAttrs
     getExe
     getExe'
@@ -28,10 +29,12 @@ let
     optionalString
     optionals
     types
+    unique
     ;
 
   cfg = config.services.lsp.bitcoind;
   hardening = import ../hardening.nix;
+  address = import ../address.nix lib;
   notify = getExe' config.systemd.package "systemd-notify";
 
   # `requires`: the capabilities a network's package must declare in passthru.lsp, and why.
@@ -113,32 +116,48 @@ let
       mv "$tmp" ${escapeShellArg (authFile name)}
     '';
 
-  octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
-  ipv4 = "${octet}(\\.${octet}){3}";
+  # Core sets IPV6_V6ONLY (v32.1 src/httpserver.cpp:750) and fails a wildcard beside a bound address (:771-776).
+  v4Binds =
+    rpc:
+    let
+      v4 = filter address.isIPv4 rpc.bind;
+    in
+    if any address.isWildcard v4 then
+      [ "0.0.0.0" ]
+    else
+      [ "127.0.0.1" ] ++ unique (filter (a: a != "127.0.0.1") v4);
 
-  # Core fails to bind 0.0.0.0 beside an IPv4 address already bound (v32.1 src/httpserver.cpp:771-776).
-  wildcard = rpc: elem "0.0.0.0" rpc.bind;
+  v6Binds =
+    rpc:
+    let
+      v6 = filter address.isIPv6 rpc.bind;
+    in
+    if any address.isWildcard v6 then
+      [ "[::]" ]
+    else
+      [ "[::1]" ]
+      ++ map (a: "[${a}]") (unique (map address.normalizeIPv6 (filter (a: !address.isLoopback a) v6)));
 
-  # No interface is ever assigned 0.0.0.0, so the start must not wait for it.
-  awaited = rpc: if wildcard rpc then [ ] else rpc.bind;
+  # Wildcards are never assigned to an interface, so wait only for explicit non-loopback addresses per family.
+  awaited =
+    rpc:
+    let
+      v4 = filter address.isIPv4 rpc.bind;
+      v6 = filter address.isIPv6 rpc.bind;
+      waitV4 = if any address.isWildcard v4 then [ ] else unique (filter (a: !address.isLoopback a) v4);
+      waitV6 =
+        if any address.isWildcard v6 then
+          [ ]
+        else
+          unique (map address.normalizeIPv6 (filter (a: !address.isLoopback a) v6));
+    in
+    waitV4 ++ waitV6;
 
   # Core binds what -rpcbind lists, loopback only if listed, and starts if any bind succeeds.
   binds =
     rpc:
     optionals (rpc.bind != [ ]) (
-      map (address: "-rpcbind=${address}") (
-        if wildcard rpc then
-          [
-            "[::1]"
-            "0.0.0.0"
-          ]
-        else
-          [
-            "127.0.0.1"
-            "[::1]"
-          ]
-          ++ rpc.bind
-      )
+      map (addr: "-rpcbind=${addr}") (v4Binds rpc ++ v6Binds rpc)
       ++ map (source: "-rpcallowip=${source}") rpc.allowFrom
     );
 
@@ -149,9 +168,14 @@ let
       deadline=$((SECONDS + 60))
       addresses=(${escapeShellArgs addresses})
       for address in "''${addresses[@]}"; do
-        until [ -n "$(${getExe' pkgs.iproute2 "ip"} -o addr show to "$address")" ]; do
+        # Skip tentative and dadfailed IPv6 addresses so Core does not race DAD with EADDRNOTAVAIL.
+        until [ -n "$(${getExe' pkgs.iproute2 "ip"} -o addr show to "$address" -tentative -dadfailed)" ]; do
           if ((SECONDS >= deadline)); then
-            echo "no interface has $address after 60 s; not starting without it" >&2
+            if [ -n "$(${getExe' pkgs.iproute2 "ip"} -o addr show to "$address")" ]; then
+              echo "$address is still tentative or dadfailed after 60 s; not starting without it" >&2
+            else
+              echo "no interface has $address after 60 s; not starting without it" >&2
+            fi
             exit 1
           fi
           sleep 1
@@ -259,17 +283,17 @@ in
       };
 
       bind = mkOption {
-        type = types.listOf (types.strMatching ipv4);
+        type = types.listOf address.ipType;
         default = [ ];
         example = [ "10.0.0.1" ];
-        description = "IPv4 addresses RPC and REST listen on besides loopback. The start waits up to 60 s for each to be assigned, then fails and is retried. `0.0.0.0` listens on every IPv4 address, loopback included, and is not waited for; beside it, the other addresses are covered and not bound on their own.";
+        description = "IPv4 or non-link-local IPv6 addresses (excluding ::ffff:0:0/96 and fe80::/10) RPC and REST listen on besides loopback. The start waits up to 60 s for each explicit non-loopback address to be assigned and, for IPv6, to pass DAD, then fails and is retried. `0.0.0.0` or `::` covers its own address family (including that family's loopback) without waiting, while leaving explicit addresses in the other family awaited.";
       };
 
       allowFrom = mkOption {
-        type = types.listOf (types.strMatching "${ipv4}(/([12]?[0-9]|3[0-2]))?");
+        type = types.listOf address.cidrType;
         default = [ ];
         example = [ "10.0.0.2" ];
-        description = "IPv4 addresses or subnets RPC and REST accept connections from besides loopback. Set with `rpc.bind`.";
+        description = "IPv4 or IPv6 addresses or CIDR subnets (excluding IPv4-mapped IPv6) RPC and REST accept connections from besides loopback. Set with `rpc.bind`.";
       };
     };
   }) networks;

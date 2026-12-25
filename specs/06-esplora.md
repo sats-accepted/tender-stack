@@ -84,9 +84,14 @@ Rejected:
   directory: the unit would not wait for it, and a mode switch would
   build the new index beside it, on the disk beneath.
 - The firewall admits `port` only on the interfaces in
-  `firewall.interfaces`. Naming an interface while `bindAddress` is on
-  loopback fails evaluation, and so does a `bindAddress` beyond loopback
-  while `networking.firewall.enable` is off, as in spec 01.
+  `firewall.interfaces`. `bindAddress` accepts IPv4 or non-link-local
+  IPv6 addresses (excluding IPv4-mapped IPv6 `::ffff:0:0/96` and
+  unscoped link-local `fe80::/10`, spec 02 Evidence). Naming an
+  interface while `bindAddress` is on loopback fails evaluation. While
+  `firewall.managed` is on (default `true`), a `bindAddress` beyond
+  loopback while `networking.firewall.enable` is off fails evaluation;
+  setting `firewall.managed = false` opts out for external firewalls
+  and forbids `firewall.interfaces`, as in spec 01.
 - `/run` (outside the unit's own `RuntimeDirectory`) and `/dev`
   (including `/dev/shm`, `/dev/mqueue` and `/dev/hugepages`) are
   read-only inside the unit, and core dumps are off (`LimitCORE=0`).
@@ -356,6 +361,11 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
   and `/dev/hugepages` (when present) inside `esplora-regtest`'s mount
   namespace via `nsenter`. Hardening pattern adapted from
   `bitcoinix/bitcoinix` `85ad9aa4` (`pkgs/lib.nix:27-32`, MIT).
+- `tests/esplora-assertions.nix` (2026-12-25) pins
+  `--http-addr=[::1]:3003`. `tests/ipv6-listeners.nix` (2026-12-25)
+  verifies `esplora-regtest` serving `/blocks/tip/height` on
+  `[::1]:3002`, and on `bindAddress = "::"` observes a dual-stack
+  socket (`*:3002`, accepting both `[::1]` and `127.0.0.1`).
 
 ## Open questions
 

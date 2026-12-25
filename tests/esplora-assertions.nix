@@ -143,6 +143,22 @@ let
         ports = [ 3003 ];
       };
     };
+    testUnmanagedFirewall = {
+      expr = failing {
+        services.lsp.esplora.mutinynet = {
+          bindAddress = "::";
+          firewall.managed = false;
+        };
+        networking.firewall.enable = false;
+      };
+      expected = [ ];
+    };
+    testIpv6HttpAddr = {
+      expr = lib.elem "--http-addr=[::1]:3003" (
+        args "mutinynet" { services.lsp.esplora.mutinynet.bindAddress = "::1"; }
+      );
+      expected = true;
+    };
     testMountOverSymlink = {
       expr = failing {
         fileSystems."/var/lib/esplora-mutinynet" = {

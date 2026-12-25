@@ -88,6 +88,16 @@ let
       };
       expected = [ ];
     };
+    testUnmanagedFirewall = {
+      expr = failing {
+        services.lsp.rgs.mutinynet = {
+          bindAddress = "::";
+          firewall.managed = false;
+        };
+        networking.firewall.enable = false;
+      };
+      expected = [ ];
+    };
     testEachNetworkItsOwn = {
       expr = failing {
         services.lsp.rgs.regtest = {
@@ -267,10 +277,22 @@ let
       };
     };
   };
+  ipv6Conf = lib.last (
+    lib.splitString " "
+      (evaluate {
+        services.lsp.rgs.mutinynet = {
+          enable = true;
+          bindAddress = "::1";
+        };
+      }).systemd.services.rgs-mutinynet-http.serviceConfig.ExecStart
+  );
 in
 pkgs.runCommand "rgs-assertions" { } (
   if wrong == [ ] then
-    "touch $out"
+    ''
+      grep -qF 'listen [::1]:38011;' ${ipv6Conf}
+      touch $out
+    ''
   else
     "echo ${lib.escapeShellArg (builtins.toJSON wrong)} >&2; exit 1"
 )

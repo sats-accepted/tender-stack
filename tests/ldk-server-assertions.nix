@@ -82,6 +82,18 @@ let
       expr = failing (regtest { bindAddress = "192.0.2.1"; } // { networking.firewall.enable = false; });
       expected = [ "services.lsp.ldk-server.regtest.bindAddress" ];
     };
+    testUnmanagedFirewall = {
+      expr = failing (
+        regtest {
+          bindAddress = "::";
+          firewall.managed = false;
+        }
+        // {
+          networking.firewall.enable = false;
+        }
+      );
+      expected = [ ];
+    };
     testMinAboveMax = {
       expr = failing (regtest {
         lsps2.minPaymentSizeMsat = 250000001;
@@ -381,10 +393,18 @@ let
       expected = 11;
     };
   };
+  ipv6Start =
+    (configWith (regtest {
+      bindAddress = "::1";
+    })).systemd.services.ldk-server-regtest.serviceConfig.ExecStart;
 in
 pkgs.runCommand "ldk-server-assertions" { } (
   if wrong == [ ] then
-    "touch $out"
+    ''
+      conf=$(awk '/^exec / { print $NF }' ${ipv6Start})
+      grep -qx 'listening_addresses = \["\[::1\]:19735"\]' "$conf"
+      touch $out
+    ''
   else
     "echo ${lib.escapeShellArg (builtins.toJSON wrong)} >&2; exit 1"
 )

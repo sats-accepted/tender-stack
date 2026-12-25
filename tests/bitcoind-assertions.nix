@@ -130,8 +130,8 @@ let
       expected = {
         binds = [
           "-rpcbind=127.0.0.1"
-          "-rpcbind=[::1]"
           "-rpcbind=192.0.2.1"
+          "-rpcbind=[::1]"
         ];
         waits = true;
       };
@@ -146,11 +146,180 @@ let
       };
       expected = {
         binds = [
-          "-rpcbind=[::1]"
           "-rpcbind=0.0.0.0"
+          "-rpcbind=[::1]"
         ];
         waits = false;
       };
+    };
+    testBindLoopbackDedup = {
+      expr = [
+        (bindsWith {
+          bind = [
+            "127.0.0.1"
+            "::1"
+          ];
+          allowFrom = [ "::1" ];
+        })
+        (bindsWith {
+          bind = [
+            "127.0.0.1"
+            "0::1"
+          ];
+          allowFrom = [ "::1" ];
+        })
+      ];
+      expected = lib.replicate 2 {
+        binds = [
+          "-rpcbind=127.0.0.1"
+          "-rpcbind=[::1]"
+        ];
+        waits = false;
+      };
+    };
+    testBindIpv6Address = {
+      expr = bindsWith {
+        bind = [ "2001:0db8::1" ];
+        allowFrom = [ "2001:db8::/32" ];
+      };
+      expected = {
+        binds = [
+          "-rpcbind=127.0.0.1"
+          "-rpcbind=[::1]"
+          "-rpcbind=[2001:db8::1]"
+        ];
+        waits = true;
+      };
+    };
+    testBindIpv6Wildcard = {
+      expr = bindsWith {
+        bind = [
+          "::"
+          "fd00::1"
+        ];
+        allowFrom = [ "::/0" ];
+      };
+      expected = {
+        binds = [
+          "-rpcbind=127.0.0.1"
+          "-rpcbind=[::]"
+        ];
+        waits = false;
+      };
+    };
+    testBindMixedWildcardAndExplicit = {
+      expr = {
+        v4WildV6Explicit = bindsWith {
+          bind = [
+            "0.0.0.0"
+            "fd00::1"
+          ];
+          allowFrom = [
+            "192.0.2.0/24"
+            "fd00::/64"
+          ];
+        };
+        v6WildV4Explicit = bindsWith {
+          bind = [
+            "::"
+            "192.0.2.1"
+          ];
+          allowFrom = [
+            "192.0.2.0/24"
+            "fd00::/64"
+          ];
+        };
+      };
+      expected = {
+        v4WildV6Explicit = {
+          binds = [
+            "-rpcbind=0.0.0.0"
+            "-rpcbind=[::1]"
+            "-rpcbind=[fd00::1]"
+          ];
+          waits = true;
+        };
+        v6WildV4Explicit = {
+          binds = [
+            "-rpcbind=127.0.0.1"
+            "-rpcbind=192.0.2.1"
+            "-rpcbind=[::]"
+          ];
+          waits = true;
+        };
+      };
+    };
+    testLinkLocalBindRejected = {
+      expr = [
+        (builtins.tryEval (
+          let
+            v =
+              (configWith (
+                network "regtest" {
+                  rpc = {
+                    bind = [ "fe80::1" ];
+                    allowFrom = [ "fe80::/10" ];
+                  };
+                }
+              )).services.lsp.bitcoind.regtest.rpc.bind;
+          in
+          builtins.deepSeq v v
+        )).success
+        (builtins.tryEval (
+          let
+            v =
+              (configWith (
+                network "regtest" {
+                  rpc = {
+                    bind = [ "::1" ];
+                    allowFrom = [ "fe80::/10" ];
+                  };
+                }
+              )).services.lsp.bitcoind.regtest.rpc.allowFrom;
+          in
+          builtins.deepSeq v v
+        )).success
+      ];
+      expected = [
+        false
+        true
+      ];
+    };
+    testIpv4MappedRejected = {
+      expr = [
+        (builtins.tryEval (
+          let
+            v =
+              (configWith (
+                network "regtest" {
+                  rpc = {
+                    bind = [ "::ffff:127.0.0.1" ];
+                    allowFrom = [ "127.0.0.1" ];
+                  };
+                }
+              )).services.lsp.bitcoind.regtest.rpc.bind;
+          in
+          builtins.deepSeq v v
+        )).success
+        (builtins.tryEval (
+          let
+            v =
+              (configWith (
+                network "regtest" {
+                  rpc = {
+                    bind = [ "192.0.2.1" ];
+                    allowFrom = [ "::ffff:0:0/96" ];
+                  };
+                }
+              )).services.lsp.bitcoind.regtest.rpc.allowFrom;
+          in
+          builtins.deepSeq v v
+        )).success
+      ];
+      expected = [
+        false
+        false
+      ];
     };
     testAllowFromAlone = {
       expr = failing { allowFrom = [ "192.0.2.2" ]; };
@@ -300,10 +469,52 @@ let
       ];
     };
   };
+  awaitFor =
+    bind: allowFrom:
+    lib.removePrefix "+" (
+      lib.findFirst (lib.hasInfix "await-binds") "" (
+        lib.toList
+          (configWith (
+            network "regtest" {
+              rpc = {
+                inherit bind allowFrom;
+              };
+            }
+          )).systemd.services.bitcoind-regtest.serviceConfig.ExecStartPre
+      )
+    );
+  awaitBindsScript = awaitFor [ "fd00::1" ] [ "fd00::/64" ];
+  awaitV4WildV6Explicit =
+    awaitFor
+      [
+        "0.0.0.0"
+        "fd00::1"
+      ]
+      [
+        "192.0.2.0/24"
+        "fd00::/64"
+      ];
+  awaitV6WildV4Explicit =
+    awaitFor
+      [
+        "::"
+        "192.0.2.1"
+      ]
+      [
+        "192.0.2.0/24"
+        "fd00::/64"
+      ];
 in
 pkgs.runCommand "bitcoind-assertions" { } (
   if wrong == [ ] then
-    "touch $out"
+    ''
+      grep -qF -- '-o addr show to "$address" -tentative -dadfailed' ${awaitBindsScript}
+      grep -qF 'addresses=(fd00::1)' ${awaitV4WildV6Explicit}
+      if grep -qF '0.0.0.0' ${awaitV4WildV6Explicit}; then exit 1; fi
+      grep -qF 'addresses=(192.0.2.1)' ${awaitV6WildV4Explicit}
+      if grep -qF '::' ${awaitV6WildV4Explicit}; then exit 1; fi
+      touch $out
+    ''
   else
     "echo ${lib.escapeShellArg (builtins.toJSON wrong)} >&2; exit 1"
 )

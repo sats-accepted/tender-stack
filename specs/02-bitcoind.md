@@ -59,14 +59,23 @@ Rejected:
 - RPC listens on loopback, 127.0.0.1 and ::1, Core's default, at
   `rpc.port`, the network's RPC port: 8332 for mainnet, 38332 for
   mutinynet, 18443 for regtest.
-- `rpc.bind` (default none) adds IPv4 addresses RPC and REST listen on,
-  and `rpc.allowFrom` the addresses or subnets they accept besides
-  loopback; evaluation requires both or neither. Loopback stays bound.
-  The start waits up to 60 s for each bound address to be assigned on
-  the host, then fails.
-- `rpc.bind` holding `0.0.0.0` binds every IPv4 address, loopback
-  included, beside ::1. The start waits for no address, and the other
-  `rpc.bind` entries are covered by it rather than bound on their own.
+- `rpc.bind` (default none) adds IPv4 or non-link-local IPv6 addresses
+  (excluding IPv4-mapped IPv6 `::ffff:0:0/96` and unscoped link-local
+  `fe80::/10`) RPC and REST listen on, and `rpc.allowFrom` the IPv4 or
+  IPv6 addresses or CIDR subnets (excluding `::ffff:0:0/96`, still
+  allowing `fe80::/10`) they accept besides loopback; evaluation requires
+  both or neither.
+  Loopback (`127.0.0.1` and `[::1]`) stays bound, deduplicated per
+  address family. The start waits up to 60 s for each explicit
+  non-loopback address to appear without `tentative` or `dadfailed`
+  flags (`ip -o addr show to "$address" -tentative -dadfailed`), then
+  fails.
+- Wildcards are handled per address family because Core sets
+  `IPV6_V6ONLY` on IPv6 listeners: `0.0.0.0` binds every IPv4 address
+  (replacing `127.0.0.1` and other IPv4 entries, awaiting no IPv4) and
+  `::` binds every IPv6 address (replacing `[::1]` and other IPv6
+  entries, awaiting no IPv6). A wildcard in one family never suppresses
+  waiting for explicit non-loopback addresses in the other family.
 - Clients authenticate with the cookie at `rpc.cookieFile`,
   `/run/bitcoind-<network>/cookie`, which bitcoind writes anew at each
   start. Its directory is mode 0750, owned by the unit's user and by
@@ -167,9 +176,13 @@ and that mutinynet's seed peer answers on first start.
   runs, so no block files land anywhere else; it retries as above.
 - An `rpc.bind` address is not assigned, because the interface that
   holds it is not up yet: the start fails after 60 s and retries as
-  above, each attempt waiting 60 s again. Clients ordered after the
-  unit wait with it. Without the wait, Core would start bound to
-  loopback alone and the clients beyond it would find nothing.
+  above, each attempt waiting 60 s again. If an IPv6 address is present
+  on an interface but stuck in `tentative` or `dadfailed` after 60 s,
+  the wait fails with `"$address is still tentative or dadfailed after
+  60 s; not starting without it"` instead of `"no interface has
+  $address after 60 s; not starting without it"`. Clients ordered
+  after the unit wait with it. Without the wait, Core would start bound
+  to loopback alone and the clients beyond it would find nothing.
 - A user's `passwordFile` is missing, unreadable or empty: bitcoind
   starts without that user, so its other clients keep their chain, and
   refuses the user with HTTP 401 until a bitcoind start after the file
@@ -385,6 +398,19 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   `-rpcbind=[::1] -rpcbind=0.0.0.0` listened on 0.0.0.0 and ::1 and
   answered on 127.0.0.1. `tests/bitcoind-lan.nix` binds 0.0.0.0 on a
   second server and reaches it over the LAN and loopback.
+- `checks/address-tests.nix` and `tests/bitcoind-assertions.nix`
+  (2026-12-25) pin IPv4/IPv6 parsing, IPv4-mapped rejection, per-family
+  wildcard and loopback deduplication, and mixed wildcard/explicit
+  await behavior. `tests/ipv6-listeners.nix` (2026-12-25) verifies
+  `rpc.bind = [ "::1" ]`, `rpc.bind = [ "::" ]` (binding
+  `127.0.0.1:18443` and `[::]:18443` with `IPV6_V6ONLY`), that binding
+  unscoped `("fe80::1", 0)` fails with `EINVAL`, that binding a
+  `tentative` IPv6 address fails with `EADDRNOTAVAIL`, waiting for a
+  `tentative` IPv6 address on a `veth` pair to clear DAD before starting
+  `bitcoind-regtest`, and that a duplicate address marked `dadfailed`
+  (via the `veth` peer in a separate network namespace) fails
+  `bitcoind-regtest` after 60 s with `"fd00:dead:beef::1 is still
+  tentative or dadfailed after 60 s; not starting without it"`.
 - Core 32.1 checks a source against the allow list when it accepts the
   connection and, if refused, destroys the socket without a reply
   ("Early address-based allow check": v32.1 src/httpserver.cpp:847-853).

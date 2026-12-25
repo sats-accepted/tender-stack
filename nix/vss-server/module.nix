@@ -106,7 +106,7 @@ in
       options.services.lsp.vss-server = mapAttrs (
         name: defaultPort:
         listener.options {
-          bindAddress = "IPv4 address vss-server for ${name} listens on.";
+          bindAddress = "IPv4 or IPv6 address vss-server for ${name} listens on.";
           port = {
             default = defaultPort;
             description = "Port vss-server for ${name} listens on; the endpoint is `http://<address>:<port>/vss`.";
@@ -180,7 +180,7 @@ in
           wants = [ pgUnit ];
           after = [ pgUnit ];
           environment = {
-            VSS_BIND_ADDRESS = "${c.bindAddress}:${toString c.port}";
+            VSS_BIND_ADDRESS = listener.hostPort c;
             VSS_PSQL_USERNAME = user;
             VSS_PSQL_PASSWORD = "";
             # Percent-encoded, as the URL host it becomes; `%%` escapes systemd's specifiers.

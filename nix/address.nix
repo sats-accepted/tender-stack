@@ -1,0 +1,297 @@
+# Specs 01-06: pure IPv4/IPv6 address and CIDR parsing, normalization, and host:port formatting.
+lib:
+let
+  inherit (lib)
+    all
+    concatStringsSep
+    elemAt
+    foldl'
+    genList
+    hasInfix
+    head
+    length
+    match
+    replicate
+    splitString
+    stringToCharacters
+    sublist
+    toIntBase10
+    types
+    ;
+
+  octet = "(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
+  ipv4Re = "^${octet}\\.${octet}\\.${octet}\\.${octet}$";
+  prefixRe = "^(0|[1-9][0-9]{0,2})$";
+
+  hexDigit = {
+    "0" = 0;
+    "1" = 1;
+    "2" = 2;
+    "3" = 3;
+    "4" = 4;
+    "5" = 5;
+    "6" = 6;
+    "7" = 7;
+    "8" = 8;
+    "9" = 9;
+    "a" = 10;
+    "b" = 11;
+    "c" = 12;
+    "d" = 13;
+    "e" = 14;
+    "f" = 15;
+    "A" = 10;
+    "B" = 11;
+    "C" = 12;
+    "D" = 13;
+    "E" = 14;
+    "F" = 15;
+  };
+
+  hexChars = [
+    "0"
+    "1"
+    "2"
+    "3"
+    "4"
+    "5"
+    "6"
+    "7"
+    "8"
+    "9"
+    "a"
+    "b"
+    "c"
+    "d"
+    "e"
+    "f"
+  ];
+
+  parseHex = s: foldl' (acc: c: acc * 16 + hexDigit.${c}) 0 (stringToCharacters s);
+
+  toHexLower =
+    n:
+    let
+      go =
+        v:
+        if v < 16 then
+          [ (elemAt hexChars v) ]
+        else
+          go (v / 16) ++ [ (elemAt hexChars (v - (v / 16) * 16)) ];
+    in
+    concatStringsSep "" (go n);
+
+  parseIPv4 =
+    s:
+    if builtins.isString s && match ipv4Re s != null then map toIntBase10 (splitString "." s) else null;
+
+  parseGroups =
+    part:
+    if part == "" then
+      [ ]
+    else
+      let
+        gs = splitString ":" part;
+      in
+      if all (g: match "^[0-9a-fA-F]{1,4}$" g != null) gs then map parseHex gs else null;
+
+  parseIPv6 =
+    s:
+    if
+      !builtins.isString s
+      || s == ""
+      || match "^[0-9a-fA-F:]+$" s == null
+      || hasInfix ":::" s
+      || (match "^:[^:].*" s != null)
+      || (match ".*[^:]:$" s != null)
+      || s == ":"
+    then
+      null
+    else
+      let
+        halves = splitString "::" s;
+        groups =
+          if length halves == 1 then
+            let
+              gs = parseGroups (head halves);
+            in
+            if gs != null && length gs == 8 then gs else null
+          else if length halves == 2 then
+            let
+              left = parseGroups (elemAt halves 0);
+              right = parseGroups (elemAt halves 1);
+            in
+            if left != null && right != null then
+              let
+                missing = 8 - (length left + length right);
+              in
+              # RFC 4291 / 5952: `::` must compress at least one zero group.
+              if missing >= 1 then left ++ replicate missing 0 ++ right else null
+            else
+              null
+          else
+            null;
+      in
+      # Accepting ::ffff:0:0/96 would collapse IPv4/IPv6 family checks in bitcoind's rpc.bind.
+      if
+        groups != null
+        && elemAt groups 0 == 0
+        && elemAt groups 1 == 0
+        && elemAt groups 2 == 0
+        && elemAt groups 3 == 0
+        && elemAt groups 4 == 0
+        && elemAt groups 5 == 65535
+      then
+        null
+      else
+        groups;
+
+  isIPv4 = s: parseIPv4 s != null;
+  isIPv6 = s: parseIPv6 s != null;
+  isIP = s: isIPv4 s || isIPv6 s;
+
+  # Unscoped link-local IPv6 (fe80::/10) fails bind with EINVAL on Linux.
+  isLinkLocal =
+    s:
+    let
+      v6 = parseIPv6 s;
+    in
+    v6 != null && (head v6 >= 65152 && head v6 <= 65215);
+
+  isLoopback =
+    s:
+    let
+      v4 = parseIPv4 s;
+      v6 = parseIPv6 s;
+    in
+    if v4 != null then
+      head v4 == 127
+    else if v6 != null then
+      v6 == [
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+        1
+      ]
+    else
+      false;
+
+  isWildcard =
+    s:
+    let
+      v4 = parseIPv4 s;
+      v6 = parseIPv6 s;
+    in
+    if v4 != null then
+      v4 == [
+        0
+        0
+        0
+        0
+      ]
+    else if v6 != null then
+      v6 == replicate 8 0
+    else
+      false;
+
+  # RFC 5952 section 4: lowercase hex, compress the leftmost longest run of >= 2 zero groups.
+  normalizeIPv6 =
+    s:
+    let
+      groups = parseIPv6 s;
+      best =
+        foldl'
+          (
+            st: i:
+            if elemAt groups i == 0 then
+              let
+                curStart = if st.curLen == 0 then i else st.curStart;
+                curLen = st.curLen + 1;
+                better = curLen > st.bestLen;
+              in
+              {
+                inherit curStart curLen;
+                bestStart = if better then curStart else st.bestStart;
+                bestLen = if better then curLen else st.bestLen;
+              }
+            else
+              st
+              // {
+                curStart = 0;
+                curLen = 0;
+              }
+          )
+          {
+            curStart = 0;
+            curLen = 0;
+            bestStart = 0;
+            bestLen = 0;
+          }
+          (genList (i: i) 8);
+      hexGroups = map toHexLower groups;
+    in
+    if groups == null then
+      throw "address.normalizeIPv6: invalid IPv6 address `${toString s}`"
+    else if best.bestLen < 2 then
+      concatStringsSep ":" hexGroups
+    else
+      let
+        left = concatStringsSep ":" (sublist 0 best.bestStart hexGroups);
+        right = concatStringsSep ":" (
+          sublist (best.bestStart + best.bestLen) (8 - best.bestStart - best.bestLen) hexGroups
+        );
+      in
+      "${left}::${right}";
+
+  isCIDR =
+    s:
+    if !builtins.isString s then
+      false
+    else
+      let
+        parts = splitString "/" s;
+      in
+      if length parts == 1 then
+        isIP s
+      else if length parts == 2 then
+        let
+          addr = elemAt parts 0;
+          prefix = elemAt parts 1;
+        in
+        if match prefixRe prefix == null then
+          false
+        else
+          let
+            p = toIntBase10 prefix;
+          in
+          (isIPv4 addr && p <= 32) || (isIPv6 addr && p <= 128)
+      else
+        false;
+in
+{
+  inherit
+    isIPv4
+    isIPv6
+    isLoopback
+    isWildcard
+    normalizeIPv6
+    ;
+
+  ipType = types.addCheck types.str (s: isIPv4 s || (isIPv6 s && !isLinkLocal s)) // {
+    description = "IPv4 or non-link-local IPv6 address (excluding ::ffff:0:0/96 and fe80::/10)";
+  };
+
+  cidrType = types.addCheck types.str isCIDR // {
+    description = "IPv4 or IPv6 address or CIDR prefix (excluding IPv4-mapped IPv6)";
+  };
+
+  formatHostPort =
+    addr: port: if isIPv6 addr then "[${addr}]:${toString port}" else "${addr}:${toString port}";
+
+  # Fulcrum takes unbracketed IPv6 host:port (Fulcrum 2.1.4 --help).
+  formatUnbracketedHostPort = addr: port: "${addr}:${toString port}";
+}

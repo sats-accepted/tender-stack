@@ -113,9 +113,14 @@ Rejected:
   Every other path, v1 included, gets 404. Requests are logged to the
   journal.
 - The module opens `port` on `firewall.interfaces` alone (default
-  none). Evaluation fails if interfaces are named while `bindAddress`
-  is on loopback, or if `bindAddress` is beyond loopback with
-  `networking.firewall.enable` off.
+  none). `bindAddress` accepts IPv4 or non-link-local IPv6 addresses
+  (excluding IPv4-mapped IPv6 `::ffff:0:0/96` and unscoped link-local
+  `fe80::/10`, spec 02 Evidence), bracketed in nginx `listen`.
+  Evaluation fails if interfaces are named while `bindAddress` is on
+  loopback, if `bindAddress` is beyond loopback with
+  `firewall.managed` on (default `true`) and
+  `networking.firewall.enable` off, or if `firewall.interfaces` is set
+  with `firewall.managed = false`.
 - `/run` (outside each unit's own `RuntimeDirectory`) and `/dev`
   (including `/dev/shm`, `/dev/mqueue` and `/dev/hugepages`) are
   read-only inside every unit, and core dumps are off (`LimitCORE=0`).
@@ -464,6 +469,10 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   `GET /snapshot/v2/0`. Hardening patterns adapted from
   `bitcoinix/bitcoinix` `85ad9aa4` (`pkgs/lib.nix:27-32,72-86,235-238`,
   `modules/security.nix:39-59`, MIT).
+- `tests/rgs-assertions.nix` (2026-12-25) pins `listen [::1]:38011;`.
+  `tests/ipv6-listeners.nix` (2026-12-25) verifies `rgs-regtest-http`
+  on `[::1]:18011`, and on `bindAddress = "::"` observes an IPv6-only
+  socket (`[::]:18011`, accepting `[::1]` and refusing `127.0.0.1`).
 
 ## Open questions
 

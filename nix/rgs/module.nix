@@ -108,7 +108,7 @@ let
         types {}
         default_type application/octet-stream;
         server {
-          listen ${cfg.${name}.bindAddress}:${toString cfg.${name}.port};
+          listen ${listener.hostPort cfg.${name}};
           location ~ ^/snapshot/v2/([0-9]+)$ {
             root /var/lib/rgs-${name}/symlinks;
             try_files /v2/$1.bin =404;
@@ -187,7 +187,7 @@ in
       options.services.lsp.rgs = mapAttrs (
         _: network:
         listener.options {
-          bindAddress = "IPv4 address the snapshots are served on.";
+          bindAddress = "IPv4 or IPv6 address the snapshots are served on.";
           port = {
             # nginx runs unprivileged, so it cannot bind below 1024.
             type = types.ints.between 1024 65535;

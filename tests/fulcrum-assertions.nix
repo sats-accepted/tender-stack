@@ -60,6 +60,16 @@ let
       };
       expected = [ ];
     };
+    testUnmanagedFirewall = {
+      expr = failing {
+        services.lsp.fulcrum.mutinynet = {
+          bindAddress = "::";
+          firewall.managed = false;
+        };
+        networking.firewall.enable = false;
+      };
+      expected = [ ];
+    };
     testMountOverSymlink = {
       expr = failing {
         fileSystems."/var/lib/fulcrum-mutinynet" = {
@@ -123,10 +133,17 @@ let
       expected = [ ];
     };
   };
+  ipv6Conf = builtins.elemAt (lib.splitString " "
+    (configWith { services.lsp.fulcrum.mutinynet.bindAddress = "::1"; })
+    .systemd.services.fulcrum-mutinynet.serviceConfig.ExecStart
+  ) 1;
 in
 pkgs.runCommand "fulcrum-assertions" { } (
   if wrong == [ ] then
-    "touch $out"
+    ''
+      grep -qx 'tcp = ::1:60001' ${ipv6Conf}
+      touch $out
+    ''
   else
     "echo ${lib.escapeShellArg (builtins.toJSON wrong)} >&2; exit 1"
 )

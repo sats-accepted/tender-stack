@@ -211,6 +211,70 @@ let
       };
       expected = [ "services.lsp.vss-server.regtest.bindAddress" ];
     };
+    testUnmanagedFirewallBeyondLoopback = {
+      expr = failing {
+        services.lsp.vss-server.regtest = {
+          bindAddress = "0.0.0.0";
+          firewall.managed = false;
+        };
+        networking.firewall.enable = false;
+      };
+      expected = [ ];
+    };
+    testUnmanagedFirewallWithFirewalld = {
+      expr = failing {
+        services.lsp.vss-server.regtest = {
+          bindAddress = "::";
+          firewall.managed = false;
+        };
+        networking.firewall.enable = false;
+        services.firewalld.enable = true;
+      };
+      expected = [ ];
+    };
+    testUnmanagedFirewallWithInterfaces = {
+      expr = failing {
+        services.lsp.vss-server.regtest = {
+          bindAddress = "0.0.0.0";
+          firewall = {
+            managed = false;
+            interfaces = [ "eth1" ];
+          };
+        };
+      };
+      expected = [ "services.lsp.vss-server.regtest.firewall.interfaces" ];
+    };
+    testIpv6LoopbackWithoutFirewall = {
+      expr = map failing [
+        {
+          services.lsp.vss-server.regtest.bindAddress = "::1";
+          networking.firewall.enable = false;
+        }
+        {
+          services.lsp.vss-server.regtest.bindAddress = "0::1";
+          networking.firewall.enable = false;
+        }
+      ];
+      expected = [
+        [ ]
+        [ ]
+      ];
+    };
+    testIpv6InterfaceOnLoopback = {
+      expr = failing {
+        services.lsp.vss-server.regtest = {
+          bindAddress = "0::1";
+          firewall.interfaces = [ "eth1" ];
+        };
+      };
+      expected = [ "services.lsp.vss-server.regtest.firewall.interfaces" ];
+    };
+    testIpv6BindAddressFormatted = {
+      expr =
+        (configWith { services.lsp.vss-server.regtest.bindAddress = "::1"; })
+        .systemd.services.vss-server-regtest.environment.VSS_BIND_ADDRESS;
+      expected = "[::1]:18080";
+    };
     testInterfaceOnLoopback = {
       expr = failing { services.lsp.vss-server.regtest.firewall.interfaces = [ "eth1" ]; };
       expected = [ "services.lsp.vss-server.regtest.firewall.interfaces" ];

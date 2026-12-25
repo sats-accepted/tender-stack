@@ -52,7 +52,7 @@ let
         datadir = /var/lib/${stateDir name}
         bitcoind = 127.0.0.1:${toString rpc.port}
         rpccookie = ${rpc.cookieFile}
-        tcp = ${cfg.${name}.bindAddress}:${toString cfg.${name}.port}
+        tcp = ${listener.unbracketedHostPort cfg.${name}}
         peering = false
       ''
       + optionalString (cfg.${name}.dbMem != null) ''
@@ -66,7 +66,7 @@ in
       options.services.lsp.fulcrum = mapAttrs (
         _: network:
         listener.options {
-          bindAddress = "IPv4 address Fulcrum's Electrum TCP port listens on.";
+          bindAddress = "IPv4 or IPv6 address Fulcrum's Electrum TCP port listens on.";
           port = {
             default = network.port;
             description = "Port of Fulcrum's Electrum TCP listener, plain TCP without TLS.";
