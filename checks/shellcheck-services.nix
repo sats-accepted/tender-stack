@@ -36,7 +36,6 @@ let
           };
           ldk-server.mutinynet = {
             enable = true;
-            rpc.passwordFile = "/run/secrets/ldk";
             lsps2 = {
               openingFeePpm = 10000;
               minOpeningFeeMsat = 0;
@@ -146,6 +145,7 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-esplora-mutinynet-cookie'
     '*-rgs-mutinynet-freshness-check'
     '*-ldk-server-mutinynet-start'
+    '*-ldk-server-mutinynet-rpc-password'
     '*/bin/ldk-server-cli-mutinynet'
     '*-vss-postgresql-init'
     '*-vss-postgresql-ensure'

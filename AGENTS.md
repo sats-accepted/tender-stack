@@ -75,8 +75,12 @@ The host, production and every `deployed` ref stay the maintainer's:
 - **Secrets stay in sops.** sops-nix with age, and a `.sops.yaml` saying who
   each file is encrypted to. A value is set through `sops <file>`, which
   opens the editor, never on a command line, and is never printed decrypted,
-  to a terminal, a log or the store. A secret reaches a service as a file under
-  `/run/secrets` at activation, never as a Nix value.
+  to a terminal, a log or the store. Operator-supplied secrets reach a
+  service as a file under `/run/secrets` at activation, never as a Nix
+  value. A machine-generated, same-host regenerable credential that never
+  leaves the machine may live in a `0700` `StateDirectory` (file mode
+  `0600`) when the module also keeps an explicit file option for external
+  secret managers.
 - **Spec Evidence is dated and runtime claims need a VM test.** Record
   upstream config keys, defaults, feature flags, and protocol details in the
   owning spec's Evidence with the date checked and source (pinned `file:line`

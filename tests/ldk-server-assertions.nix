@@ -255,15 +255,96 @@ let
     };
     testPasswordFileTypes = {
       expr = map admitted [
+        null
         "/run/secrets/ldk-server-regtest-rpc-password"
         "/nix/store/00000000000000000000000000000000-password"
         "run/secrets/password"
       ];
       expected = [
         true
+        true
         false
         false
       ];
+    };
+    testDefaultAutoPassword = {
+      expr =
+        let
+          cfg =
+            (pkgs.nixos [
+              module
+              {
+                services.lsp.ldk-server.mutinynet = {
+                  enable = true;
+                  lsps2 = {
+                    openingFeePpm = 10000;
+                    minOpeningFeeMsat = 0;
+                    minPaymentSizeMsat = 1010102;
+                    maxPaymentSizeMsat = 250000000;
+                    overProvisioningPpm = 1000000;
+                  };
+                };
+                system.stateVersion = lib.trivial.release;
+              }
+            ]).config;
+          gen = cfg.systemd.services.ldk-server-mutinynet-rpc-password;
+        in
+        {
+          option = cfg.services.lsp.ldk-server.mutinynet.rpc.passwordFile;
+          inherit (gen)
+            wantedBy
+            requiredBy
+            before
+            restartIfChanged
+            ;
+          cred = cfg.systemd.services.ldk-server-mutinynet.serviceConfig.LoadCredential;
+          bitcoind = cfg.services.lsp.bitcoind.mutinynet.rpc.users.ldk-server-mutinynet.passwordFile;
+        };
+      expected = {
+        option = null;
+        wantedBy = [ "bitcoind-mutinynet.service" ];
+        requiredBy = [ "ldk-server-mutinynet.service" ];
+        before = [
+          "bitcoind-mutinynet.service"
+          "ldk-server-mutinynet.service"
+        ];
+        restartIfChanged = false;
+        cred = "rpc-password:/var/lib/ldk-server-mutinynet-rpc-password/password";
+        bitcoind = "/var/lib/ldk-server-mutinynet-rpc-password/password";
+      };
+    };
+    testExplicitPasswordOmitsGenerator = {
+      expr =
+        let
+          cfg =
+            (pkgs.nixos [
+              module
+              {
+                services.lsp.ldk-server.mutinynet = {
+                  enable = true;
+                  rpc.passwordFile = "/run/secrets/pw";
+                  lsps2 = {
+                    openingFeePpm = 10000;
+                    minOpeningFeeMsat = 0;
+                    minPaymentSizeMsat = 1010102;
+                    maxPaymentSizeMsat = 250000000;
+                    overProvisioningPpm = 1000000;
+                  };
+                };
+                system.stateVersion = lib.trivial.release;
+              }
+            ]).config;
+        in
+        {
+          hasGenerator = cfg.systemd.services ? ldk-server-mutinynet-rpc-password;
+          cred = cfg.systemd.services.ldk-server-mutinynet.serviceConfig.LoadCredential;
+          bitcoind = cfg.services.lsp.bitcoind.mutinynet.rpc.users.ldk-server-mutinynet.passwordFile;
+        };
+      expected = {
+        hasGenerator = false;
+        cred = "rpc-password:/run/secrets/pw";
+        bitcoind = "/run/secrets/pw";
+      };
     };
     # bitcoind's user takes the node's own password file.
     testRpcUserPassword = {

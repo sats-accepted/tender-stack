@@ -80,12 +80,29 @@ Rejected:
   `getnetworkinfo`, `getrawmempool`, `getrawtransaction`,
   `sendrawtransaction` and `submitpackage`; without `rgsServerUrl`, also
   `getblockhash` and `gettxout`, which verify gossip taken from peers.
-- The password is `rpc.passwordFile`, a path outside the Nix store. The
-  unit loads it as a systemd credential and hands it to the node in its
-  environment; it is in neither the configuration file nor the journal.
-  The module gives bitcoind the same file as the user's `passwordFile`,
-  from which bitcoind derives the user's HMAC at each of its starts
-  (spec 02).
+- The password is `rpc.passwordFile` (default `null`), a path outside
+  the Nix store. When `null`, the module creates
+  `ldk-server-<network>-rpc-password.service`, a `DynamicUser` oneshot
+  (`RemainAfterExit=true`, `restartIfChanged=false`, `PrivateUsers`,
+  `PrivateNetwork`, `IPAddressDeny=any`, `RestrictAddressFamilies=none`,
+  `~@resources`) that generates a 32-byte random hex password (64 chars,
+  stored 0600 in a 0700 `StateDirectory`, as `keys_mnemonic` is) at
+  `/var/lib/ldk-server-<network>-rpc-password/password` if missing or
+  empty, leaves an existing non-empty regular file untouched, and fails
+  on a non-regular file or unexpected length. The RPC password is a
+  same-host, call-whitelisted, regenerable credential that never leaves
+  the machine. The generator is ordered `Before=` both
+  `bitcoind-<network>` and `ldk-server-<network>`, with `WantedBy=`
+  `bitcoind-<network>` (soft dependency so generator failure leaves
+  cookie clients running) and `RequiredBy=` `ldk-server-<network>` (hard
+  dependency: stopping or restarting the generator also stops or
+  restarts a running `ldk-server-<network>`, not `bitcoind-<network>`,
+  inferred from `systemd.unit(5)`).
+  When `rpc.passwordFile` is set explicitly (for example, to a sops
+  file), no generator unit is created. Either way, `ldk-server` loads
+  the file as a systemd credential and passes it in its environment
+  (never in the configuration file or journal), and `bitcoind` derives
+  the user's HMAC from the same file at each of its starts (spec 02).
 - The unit is `Type=notify`: it is active once the node has started and
   bound its admin API. It restarts 30 s after any exit. It does not
   restart with bitcoind: the node rides out a bitcoind restart and
@@ -183,10 +200,13 @@ Rejected:
 The module owns the node, its configuration and its state directory. It
 does not own:
 - bitcoind beyond enabling it and declaring the node's RPC user;
-- the RPC password: the deployment supplies the file, from its secrets
-  or generated on the machine. bitcoind and the node each read it only
-  at their own start, and the module restarts neither when its contents
-  change, so a deployment that rotates it restarts both;
+- the RPC password when `rpc.passwordFile` is set explicitly: the
+  deployment supplies the file from its secrets or another tool. In both
+  explicit and auto-generated modes, `bitcoind` and the node each read
+  the file only at their own start, and the module restarts neither when
+  its contents change, so rotating or regenerating it requires restarting
+  both `bitcoind-<network>` and `ldk-server-<network>` so neither keeps
+  a stale password or HMAC;
 - the seed's backup: the host copies `keys_mnemonic` once, off the
   machine. Nothing else in the state directory is backed up. Any copy of
   `ldk_node_data.sqlite` (for example, before an upgrade) stops
@@ -205,17 +225,33 @@ does not own:
 
 - bitcoind stops or restarts: the node's chain calls fail and it keeps
   running; it follows the chain again once bitcoind answers.
-- The password file is missing at start: systemd fails the start before
-  the node runs (status 243, `CREDENTIALS`), and retries every 30 s.
-  A bitcoind start while it is missing skips the node's RPC user and
-  serves its other clients (spec 02); bitcoind then refuses the node
-  until bitcoind itself starts again after the file appears. Restarting
-  the node alone does not help.
-- The password changes and only one of bitcoind and the node restarts:
-  bitcoind refuses the node's password, so every chain call fails until
-  the other restarts too. The node keeps running blind to the chain
-  meanwhile (inferred from the first failure mode: a failed call does
-  not stop it).
+- An explicit password file is missing at start: systemd fails the
+  start before the node runs (status 243, `CREDENTIALS`), and retries
+  every 30 s. A bitcoind start while it is missing skips the node's RPC
+  user and serves its other clients (spec 02); bitcoind then refuses the
+  node until bitcoind itself starts again after the file appears.
+  Restarting the node alone does not help.
+- Auto-generated mode: the generator fails (for example, the password
+  path is a directory or non-regular file). `bitcoind-<network>` still
+  starts and serves cookie clients because its dependency is `WantedBy=`.
+  `ldk-server-<network>` fails its start job as a `Requires=`
+  dependency failure; `Restart=always` does not retry a dependency
+  failure (inferred from `systemd.service(5)` and `systemd.unit(5)`), so
+  the operator fixes the path, runs `systemctl reset-failed
+  ldk-server-<network>-rpc-password` if needed, starts the generator,
+  restarts `bitcoind-<network>`, and starts `ldk-server-<network>`.
+  Because the generator sets `RemainAfterExit=true`, deleting the
+  password file while the generator is already active does not re-run it
+  and leaves `ldk-server-<network>` failing with status 243
+  (`CREDENTIALS`) on restart until the generator and
+  `bitcoind-<network>` are restarted (inferred from
+  `systemd.service(5)`).
+- The password changes or is regenerated and only one of
+  `bitcoind-<network>` and `ldk-server-<network>` restarts: the
+  unrestarted service keeps the old password or HMAC, so every chain
+  call fails until the other restarts too. While only `bitcoind` has
+  restarted, the running node stays up blind to the chain (inferred
+  from the first failure mode: a failed call does not stop it).
 - `package` moves between builds on an existing state directory, the
   fork's LDK Node and upstream's (179b4b26) being different revisions:
   whether each reads the other's store is unknown (untested). From
@@ -979,6 +1015,29 @@ below at their new lines.
   `/dev/hugepages` (when present) inside `ldk-server-regtest`'s mount
   namespace via `nsenter`. Hardening pattern adapted from
   `bitcoinix/bitcoinix` `85ad9aa4` (`pkgs/lib.nix:27-32`, MIT).
+- `tests/ldk-server-assertions.nix`, 2026-12-25: verifies
+  `rpc.passwordFile` accepts `null`, default `null` creates
+  `ldk-server-mutinynet-rpc-password` with `wantedBy`, `requiredBy`,
+  `before`, and `restartIfChanged = false` wired into `LoadCredential`
+  and bitcoind's RPC user, and explicit `rpc.passwordFile` omits the
+  generator unit.
+- `tests/ldk-server.nix`, 2026-12-25: `server` leaves `rpc.passwordFile`
+  unset and verifies the generated 64-hex-char password (mode `600` in a
+  `700` state directory, unreadable by `nobody`, absent from config TOML
+  and journal), `systemd-analyze security --threshold=2` on the
+  generator unit, idempotency (restarting the generator leaves the
+  existing password unchanged), empty-file regeneration with a new
+  password (also absent from the journal) followed by sync after
+  restarting `bitcoind-regtest` and `ldk-server-regtest`, and fault
+  isolation when the password path is replaced with a directory
+  (generator fails logging `is not a regular file`, `bitcoind-regtest`
+  restarts and serves `bitcoin-cli-regtest getblockchaininfo`,
+  `systemctl start ldk-server-regtest` fails with `A dependency job for
+  ldk-server-regtest.service failed`, and recovery after `rmdir` +
+  `reset-failed` syncs a new block). A second node `explicit` sets
+  `rpc.passwordFile` explicitly, confirming no generator unit exists and
+  a missing file fails with `ExecMainStatus=243` and `Failed to set up
+  credentials`.
 
 ## Open questions
 

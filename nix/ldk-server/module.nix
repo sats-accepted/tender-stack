@@ -75,6 +75,36 @@ let
 
   user = name: "ldk-server-${name}";
   stateDir = name: "/var/lib/${user name}";
+  autoPassword = filterAttrs (name: _: cfg.${name}.rpc.passwordFile == null) enabled;
+  passwordUnit = name: "${user name}-rpc-password";
+  passwordFile =
+    name:
+    if cfg.${name}.rpc.passwordFile != null then
+      cfg.${name}.rpc.passwordFile
+    else
+      "/var/lib/${passwordUnit name}/password";
+
+  generatePassword =
+    name:
+    pkgs.writeShellScript (passwordUnit name) ''
+      set -euo pipefail
+      file="$STATE_DIRECTORY/password"
+      if [ -e "$file" ] && [ ! -f "$file" ]; then
+        echo "$file is not a regular file" >&2
+        exit 1
+      fi
+      if [ ! -s "$file" ]; then
+        od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$file.new"
+        len=$(wc -c < "$file.new")
+        if [ "$len" -ne 64 ]; then
+          echo "$file.new: expected 64 bytes, got $len" >&2
+          exit 1
+        fi
+        sync "$file.new"
+        mv -fT "$file.new" "$file"
+        sync "$STATE_DIRECTORY"
+      fi
+    '';
 
   # ldk-node's RPC calls; the last two verify P2P gossip, which an RGS source replaces.
   calls =
@@ -223,12 +253,15 @@ in
 
     rpc = {
       passwordFile = mkOption {
-        type = types.pathWith {
-          inStore = false;
-          absolute = true;
-        };
+        type = types.nullOr (
+          types.pathWith {
+            inStore = false;
+            absolute = true;
+          }
+        );
+        default = null;
         example = "/run/secrets/ldk-server-${name}-rpc-password";
-        description = "File holding the password of the node's bitcoind RPC user `${user name}`, readable by root; the unit loads it as a credential, and bitcoind derives the user's HMAC from it (spec 02).";
+        description = "File holding the password of the node's bitcoind RPC user `${user name}`, readable by root; the unit loads it as a credential, and bitcoind derives the user's HMAC from it (spec 02). When null, `${passwordUnit name}.service` generates a 32-byte random hex password once at `/var/lib/${passwordUnit name}/password` (mode 0600 inside a 0700 state directory).";
       };
     };
 
@@ -287,38 +320,67 @@ in
     services.lsp.bitcoind = mapAttrs (name: _: {
       enable = true;
       rpc.users.${user name} = {
-        inherit (cfg.${name}.rpc) passwordFile;
+        passwordFile = passwordFile name;
         calls = calls name;
       };
     }) enabled;
 
-    systemd.services = mapAttrs' (
-      name: network:
-      nameValuePair (user name) {
-        description = "The LSP's Lightning node on ${name}";
-        wantedBy = [ "multi-user.target" ];
-        wants = [ "bitcoind-${name}.service" ];
-        after = [ "bitcoind-${name}.service" ];
-        serviceConfig = hardening // {
-          Type = "notify";
-          ExecStart = start name network;
-          User = user name;
-          Group = user name;
-          StateDirectory = user name;
-          StateDirectoryMode = "0700";
-          LoadCredential = "rpc-password:${cfg.${name}.rpc.passwordFile}";
-          Restart = "always";
-          RestartSec = 30;
-          PrivateUsers = true;
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_UNIX"
+    systemd.services = mkMerge [
+      (mapAttrs' (
+        name: network:
+        nameValuePair (user name) {
+          description = "The LSP's Lightning node on ${name}";
+          wantedBy = [ "multi-user.target" ];
+          wants = [ "bitcoind-${name}.service" ];
+          after = [ "bitcoind-${name}.service" ];
+          serviceConfig = hardening // {
+            Type = "notify";
+            ExecStart = start name network;
+            User = user name;
+            Group = user name;
+            StateDirectory = user name;
+            StateDirectoryMode = "0700";
+            LoadCredential = "rpc-password:${passwordFile name}";
+            Restart = "always";
+            RestartSec = 30;
+            PrivateUsers = true;
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+              "AF_UNIX"
+            ];
+            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+          };
+        }
+      ) enabled)
+      (mapAttrs' (
+        name: _:
+        nameValuePair (passwordUnit name) {
+          description = "Generate bitcoind RPC password for ${user name}";
+          before = [
+            "bitcoind-${name}.service"
+            "${user name}.service"
           ];
-          SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
-        };
-      }
-    ) enabled;
+          wantedBy = [ "bitcoind-${name}.service" ];
+          requiredBy = [ "${user name}.service" ];
+          restartIfChanged = false;
+          path = [ pkgs.coreutils ];
+          serviceConfig = hardening // {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = generatePassword name;
+            DynamicUser = true;
+            StateDirectory = passwordUnit name;
+            StateDirectoryMode = "0700";
+            PrivateUsers = true;
+            PrivateNetwork = true;
+            IPAddressDeny = "any";
+            RestrictAddressFamilies = "none";
+            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+          };
+        }
+      ) autoPassword)
+    ];
 
     environment.systemPackages = mapAttrsToList cli enabled;
 

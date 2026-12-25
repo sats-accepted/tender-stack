@@ -6,13 +6,34 @@ in
 {
   name = "ldk-server";
 
-  nodes.server =
-    { config, pkgs, ... }:
-    let
-      bitcoind = config.services.bitcoind.regtest;
-      inherit (config.services.lsp.bitcoind.regtest) rpc;
-    in
-    {
+  nodes = {
+    server =
+      { config, pkgs, ... }:
+      let
+        bitcoind = config.services.bitcoind.regtest;
+        inherit (config.services.lsp.bitcoind.regtest) rpc;
+      in
+      {
+        imports = [ module ];
+        services.lsp.ldk-server.regtest = {
+          enable = true;
+          alias = "lsp-regtest";
+          lsps2 = {
+            openingFeePpm = 10000;
+            minOpeningFeeMsat = 0;
+            minPaymentSizeMsat = 1010102;
+            maxPaymentSizeMsat = 250000000;
+            overProvisioningPpm = 1000000;
+          };
+        };
+        environment.systemPackages = [
+          (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
+            exec ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
+          '')
+        ];
+      };
+
+    explicit = {
       imports = [ module ];
       services.lsp.ldk-server.regtest = {
         enable = true;
@@ -27,20 +48,19 @@ in
         };
       };
       environment.etc."ldk-server-regtest-rpc-password".text = password;
-      environment.systemPackages = [
-        (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
-          exec ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
-        '')
-      ];
     };
+  };
 
   testScript = ''
     import json
+    import re
     import tomllib
 
     unit = "ldk-server-regtest"
     cli = "ldk-server-cli-regtest"
     state = "/var/lib/ldk-server-regtest"
+    pw_unit = "ldk-server-regtest-rpc-password"
+    pw_file = "/var/lib/ldk-server-regtest-rpc-password/password"
 
     def best_block():
         return json.loads(server.succeed(f"{cli} get-node-info"))["current_best_block"]
@@ -53,6 +73,7 @@ in
         )
         assert best_block()["height"] == tip["blocks"], (best_block(), tip)
 
+    start_all()
     server.wait_for_unit(f"{unit}.service")
     # Active once the gRPC listener is bound: READY=1 comes after it.
     assert server.succeed(f"systemctl show -P Type {unit}").strip() == "notify"
@@ -64,6 +85,8 @@ in
         assert "not allowed to call method" not in users
 
     with subtest("the config holds the schedule and the splice settings"):
+        pw = server.succeed(f"cat {pw_file}")
+        assert re.fullmatch(r"[0-9a-f]{64}", pw), repr(pw)
         script = server.succeed(f"systemctl show -P ExecStart {unit}").split("path=")[1].split(" ")[0]
         path = server.succeed(f"grep -o '/nix/store/[^ ]*\\.toml' {script}").strip()
         config = tomllib.loads(server.succeed(f"cat {path}"))
@@ -85,19 +108,25 @@ in
         assert node["enable_zero_fee_commitments"] is True, node
         assert node["announcement_addresses"] == [], node
         assert "rpc_password" not in config["bitcoind"], config["bitcoind"]
-        assert "${password}" not in server.succeed(f"cat {path}")
+        assert pw not in server.succeed(f"cat {path}")
 
     with subtest("the seed and the password stay out of reach and out of the journal"):
+        assert server.succeed(f"systemctl is-active {pw_unit}").strip() == "active"
+        assert server.succeed(f"stat -c '%a' {pw_file}").strip() == "600"
+        assert server.succeed(f"stat -L -c '%a' /var/lib/{pw_unit}").strip() == "700"
         assert server.succeed(f"stat -c '%a %U' {state}/keys_mnemonic").split() == ["600", unit]
         assert server.succeed(f"stat -c '%a %U' {state}").split() == ["700", unit]
         words = server.succeed(f"cat {state}/keys_mnemonic").split()
         assert len(words) == 24, len(words)
         journal = server.succeed("journalctl -b -o cat")
         assert " ".join(words[:3]) not in journal
-        assert "${password}" not in journal
+        assert pw not in journal
         server.succeed(f"journalctl -u {unit} -o cat | grep -F 'Generated new BIP39 mnemonic'")
         status, out = server.execute(f"runuser -u nobody -- cat {state}/keys_mnemonic 2>&1")
         assert status != 0 and "Permission denied" in out, out
+        status, out = server.execute(f"runuser -u nobody -- cat {pw_file} 2>&1")
+        assert status != 0 and "Permission denied" in out, out
+        server.succeed(f"systemd-analyze security --no-pager --threshold=2 {pw_unit}.service")
         assert server.succeed(f"systemctl show -P LimitCORE {unit}").strip() == "0"
 
     with subtest("P2P and gRPC on loopback alone"):
@@ -112,19 +141,60 @@ in
         # systemd-analyze scores exposure in tenths: fail on any regression.
         server.succeed(f"systemd-analyze security --no-pager --threshold=11 {unit}.service")
 
-    with subtest("no password, no start"):
-        server.succeed("mv /etc/ldk-server-regtest-rpc-password /etc/password.aside")
-        server.fail(f"systemctl restart {unit}")
-        assert server.succeed(f"systemctl show -P ExecMainStatus {unit}").strip() == "243"
-        server.succeed(f"journalctl -u {unit} -o cat | grep -F 'Failed to set up credentials'")
-        server.succeed("mv /etc/password.aside /etc/ldk-server-regtest-rpc-password")
-        server.succeed(f"systemctl restart {unit}")
-
     with subtest("rides out a bitcoind restart"):
         pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()
         server.succeed("systemctl restart bitcoind-regtest")
         server.wait_for_unit("bitcoind-regtest.service")
         mine(1)
         assert server.succeed(f"systemctl show -P MainPID {unit}").strip() == pid, "the node restarted"
+
+    with subtest("generator is idempotent and empty password file regenerates cleanly"):
+        old_pw = server.succeed(f"cat {pw_file}")
+        server.succeed(f"systemctl stop {unit}")
+        server.succeed(f"systemctl restart {pw_unit}")
+        assert server.succeed(f"cat {pw_file}") == old_pw, "generator overwrote existing password"
+        server.succeed(f": > {pw_file}")
+        server.succeed(f"systemctl restart {pw_unit}")
+        new_pw = server.succeed(f"cat {pw_file}")
+        assert re.fullmatch(r"[0-9a-f]{64}", new_pw), repr(new_pw)
+        assert new_pw != old_pw
+        assert server.succeed(f"stat -c '%a' {pw_file}").strip() == "600"
+        server.succeed("systemctl restart bitcoind-regtest")
+        server.wait_for_unit("bitcoind-regtest.service")
+        server.succeed(f"systemctl start {unit}")
+        server.wait_for_unit(f"{unit}.service")
+        mine(1)
+        assert new_pw not in server.succeed("journalctl -b -o cat")
+
+    with subtest("generator failure isolates bitcoind and blocks ldk-server"):
+        server.succeed(f"systemctl stop {unit}")
+        server.succeed(f"rm -f {pw_file} && mkdir {pw_file}")
+        server.fail(f"systemctl restart {pw_unit}")
+        assert server.execute(f"systemctl is-failed {pw_unit}")[1].strip() == "failed"
+        server.succeed(f"journalctl -u {pw_unit} -o cat | grep -F 'is not a regular file'")
+        server.succeed("systemctl restart bitcoind-regtest")
+        server.wait_for_unit("bitcoind-regtest.service")
+        server.succeed("bitcoin-cli-regtest getblockchaininfo")
+        status, out = server.execute(f"systemctl start {unit} 2>&1")
+        assert status != 0 and "A dependency job for ldk-server-regtest.service failed" in out, out
+        server.succeed(f"rmdir {pw_file}")
+        server.succeed(f"systemctl reset-failed {pw_unit}")
+        server.succeed(f"systemctl start {pw_unit}")
+        server.succeed("systemctl restart bitcoind-regtest")
+        server.wait_for_unit("bitcoind-regtest.service")
+        server.succeed(f"systemctl start {unit}")
+        server.wait_for_unit(f"{unit}.service")
+        mine(1)
+
+    with subtest("explicit passwordFile: no password, no start"):
+        explicit.wait_for_unit(f"{unit}.service")
+        assert explicit.succeed(f"systemctl show -P LoadState {pw_unit}.service").strip() == "not-found"
+        explicit.succeed("mv /etc/ldk-server-regtest-rpc-password /etc/password.aside")
+        explicit.fail(f"systemctl restart {unit}")
+        assert explicit.succeed(f"systemctl show -P ExecMainStatus {unit}").strip() == "243"
+        explicit.succeed(f"journalctl -u {unit} -o cat | grep -F 'Failed to set up credentials'")
+        explicit.succeed("mv /etc/password.aside /etc/ldk-server-regtest-rpc-password")
+        explicit.succeed(f"systemctl restart {unit}")
+        explicit.wait_for_unit(f"{unit}.service")
   '';
 }
