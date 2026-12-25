@@ -7,11 +7,44 @@ let
     {
       services = {
         lsp = {
-          vss-server.mutinynet = {
-            enable = true;
-            backup = {
+          vss-server = {
+            mutinynet = {
               enable = true;
-              directory = "/mnt/backup/vss-mutinynet";
+              backup = {
+                enable = true;
+                directory = "/mnt/backup/vss-mutinynet";
+              };
+            };
+            testnet4 = {
+              enable = true;
+              backup = {
+                enable = true;
+                directory = "/mnt/backup/vss-testnet4";
+                encryption = {
+                  enable = true;
+                  passphraseFile = "/run/secrets/vss-testnet4-pass";
+                };
+              };
+            };
+            signet = {
+              enable = true;
+              backup = {
+                enable = true;
+                type = "s3";
+                encryption = {
+                  enable = true;
+                  passphraseFile = "/run/secrets/vss-signet-pass";
+                };
+                s3 = {
+                  bucket = "vss-signet";
+                  endpoint = "s3.example.test";
+                  region = "us-east-1";
+                  path = "/vss-signet";
+                  keyFile = "/run/secrets/vss-signet-s3-key";
+                  secretKeyFile = "/run/secrets/vss-signet-s3-secret";
+                  caCertFile = "/etc/ssl/certs/s3-ca.crt";
+                };
+              };
             };
           };
           bitcoind.mutinynet = {
@@ -185,10 +218,16 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-vss-mutinynet-postgresql-backup-check'
     '*-vss-mutinynet-postgresql-verify'
     '*/bin/pgbackrest-vss-mutinynet-postgresql'
+    '*-pgbackrest-vss-mutinynet-postgresql-cmd'
+    '*/bin/pgbackrest-vss-testnet4-postgresql'
+    '*-pgbackrest-vss-testnet4-postgresql-cmd'
+    '*/bin/pgbackrest-vss-signet-postgresql'
+    '*-pgbackrest-vss-signet-postgresql-cmd'
     '*-rgs-mutinynet-postgresql-backup'
     '*-rgs-mutinynet-postgresql-backup-check'
     '*-rgs-mutinynet-postgresql-verify'
     '*/bin/pgbackrest-rgs-mutinynet-postgresql'
+    '*-pgbackrest-rgs-mutinynet-postgresql-cmd'
     '*-unit-script-regtest-export-start/bin/regtest-export-start'
     '*-unit-script-regtest-payer-pre-start/bin/regtest-payer-pre-start'
   )

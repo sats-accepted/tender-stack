@@ -93,10 +93,18 @@ Rejected:
   in `/var/lib/rgs-<network>-postgresql/<major>`). RGS connects as role
   `rgs-<network>`, which owns database `rgs-<network>`.
 - `backup.*` (default off) backs that cluster up as spec 01 does VSS's,
-  under unit and wrapper names from `rgs-<network>-postgresql`; each
-  network's setting reaches its own cluster alone. A repository may not
-  enter `/var/lib/rgs-<network>`, which no cluster's user can reach,
-  nor overlap another cluster's.
+  under unit and wrapper names from `rgs-<network>-postgresql`, with the
+  same `type` (`"posix"` or `"s3"`), `encryption`, `s3`,
+  `LoadCredential=` (missing secret fails start with status
+  `243/CREDENTIALS`), root-only wrapper when secrets are configured, and
+  bucket/`path`/stanza uniqueness rules; each network's setting reaches
+  its own cluster alone. With `backup.type = "s3"`, the PostgreSQL and
+  backup/check units drop `PrivateNetwork`, `IPAddressDeny`, and
+  `InaccessiblePaths` and allow `AF_UNIX`, `AF_INET`, and `AF_INET6`,
+  while PostgreSQL remains Unix-socket-only with `-c listen_addresses=`
+  and `--auth-host=reject`. For `type = "posix"`, a repository may not
+  enter `/var/lib/rgs-<network>`, which no cluster's user can reach, nor
+  overlap another cluster's.
 - `/var/lib/rgs-<network>` is mode 0750, owned by `rgs-<network>`, and
   RGS's files in it are readable by group `rgs-<network>`.
 - `rgs-<network>.service` keeps `/run/rgs-<network>` (mode 0750) with
@@ -152,7 +160,10 @@ Rejected:
   `HOME=/var/empty`.
 - `rgs-<network>-http`, `rgs-<network>-postgresql` and its
   `-backup`/`-backup-check` units mask local resolver socket directories
-  with `InaccessiblePaths` through `nix/resolver-mask.nix` (spec 01).
+  and `/run/dbus` with `InaccessiblePaths` through
+  `nix/resolver-mask.nix` (spec 01; with `backup.type = "s3"`,
+  PostgreSQL and its backup/check units unmask resolver sockets for
+  endpoint DNS while keeping `-/run/dbus` masked).
   `rgs-<network>-http` keeps `AF_INET` and `AF_INET6` without
   `IPAddressDeny`, so resolver masking blocks Unix-socket resolvers and
   D-Bus alone on it; direct IP DNS remains reachable on the network.
@@ -546,6 +557,11 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   checks;
   `tests/remote-bitcoind.nix` verifies RGS syncing and verifying a
   channel over IPv4 remote REST with no local bitcoind.
+- `tests/rgs-assertions.nix` (2026-12-25) pins that `rgs` evaluates
+  `postgresql.cluster` backup assertions (`s3` without encryption and
+  `posix` without `directory` fail) and drops `PrivateNetwork`,
+  `IPAddressDeny`, and `InaccessiblePaths` on `type = "s3"` while
+  keeping `-c listen_addresses=`.
 
 ## Open questions
 

@@ -26,8 +26,10 @@ Rejected:
   already does each.
 - nixpkgs' `services.pgbackrest`: one global config, tied to
   `services.postgresql`.
-- The module shipping backups off-site: provider settings and
-  credentials would become options.
+- Unencrypted or default-on off-site shipping: off-site storage stays
+  opt-in (`backup.type = "s3"`), requires TLS with verification always
+  enabled, and requires client-side AES-256-CBC encryption so the
+  storage provider never holds plaintext.
 
 ## Behaviour
 
@@ -125,8 +127,11 @@ Rejected:
   blocks Unix-socket resolvers and D-Bus alone on those HTTP units;
   direct IP DNS remains reachable on the network, whereas PostgreSQL and
   its backup/check units run with `PrivateNetwork=true` and
-  `IPAddressDeny=any`. Importing `nixosModules.default` with zero
-  services enabled leaves host `tmpfiles` and `nscd` untouched.
+  `IPAddressDeny=any` except when `backup.type = "s3"` (below, where
+  resolver sockets are unmasked for endpoint DNS while `-/run/dbus`
+  stays masked). Importing
+  `nixosModules.default` with zero services enabled leaves host
+  `tmpfiles` and `nscd` untouched.
 - Logs go to the journal alone, at `logLevel` (default `info`). A failed
   get, put or list appears only from `debug`, a failed delete only from
   `trace`.
@@ -135,13 +140,52 @@ Rejected:
   its segment on the cluster's disk, so a switch writes up to 1 MiB
   rather than 16 (Evidence).
 - With `backup.enable` (default off), PostgreSQL archives every WAL
-  segment through pgBackRest into the repository at `backup.directory`,
-  zstd-compressed. The directory is 0700 and owned by
-  `vss-<network>-postgresql`; pgBackRest writes 0640 files and 0750
-  directories inside it. A segment with writes is closed and archived
-  after `backup.archiveTimeout` seconds (default 60), so the repository
-  trails the cluster by at most that, from the moment PostgreSQL starts:
-  the module runs a `CHECKPOINT` after each start.
+  segment through pgBackRest, zstd-compressed, using `backup.type`:
+  - `"posix"` (default): archives to `backup.directory` (required, must
+    be `null` for `"s3"`). The directory is 0700 and owned by
+    `vss-<network>-postgresql`; pgBackRest writes 0640 files and 0750
+    directories inside it. `backup.s3` must be `null`.
+  - `"s3"`: archives to an S3-compatible bucket over TLS (`backup.s3`:
+    `bucket`, `endpoint` (`host[:port]` or `https://host[:port]`, no
+    URL path or non-HTTPS scheme), `region`, `path` (default `"/"`, no
+    `//` or trailing slash), `uriStyle` default `"host"` (fails
+    evaluation with an IP endpoint or dotted bucket name; use `"path"`
+    for those), `keyFile`, `secretKeyFile`, optional public
+    `caCertFile` readable by `vss-<network>-postgresql`, for example
+    mode `0644`). TLS verification stays enabled (no disable option).
+    `backup.directory` must be `null` and `backup.encryption.enable`
+    must be `true`. PostgreSQL and its backup/check units drop
+    `PrivateNetwork` and `IPAddressDeny`, unmask resolver sockets while
+    keeping `-/run/dbus` masked, and allow `AF_UNIX`, `AF_INET`, and
+    `AF_INET6` so pgBackRest can reach the S3 endpoint; the backup and
+    check jobs also `Wants`/`After` `network-online.target`; PostgreSQL
+    still passes `-c listen_addresses=` and `--auth-host=reject` (Unix
+    socket only).
+  A segment with writes is closed and archived after
+  `backup.archiveTimeout` seconds (default 60), so the repository trails
+  the cluster by at most that, from the moment PostgreSQL starts: the
+  module runs a `CHECKPOINT` after each start.
+- For every backup configuration (plaintext POSIX, encrypted POSIX, and
+  S3), `pgbackrest.conf` sets `cmd=` to
+  `pgbackrest-vss-<network>-postgresql-cmd` so `restore_command` runs
+  that shim under `vss-<network>-postgresql.service` or directly
+  outside systemd. For `archive-get`, the shim passes through exit `0`
+  and `1` (absent WAL) and maps any other error to exit `255` so
+  PostgreSQL aborts recovery instead of promoting a rolled-back store.
+- With `backup.encryption.enable` (default `false`; required for
+  `type = "s3"`), pgBackRest encrypts backups and archived WAL
+  client-side with `repo1-cipher-type=aes-256-cbc`. `passphraseFile`
+  (required when enabled, must be `null` when disabled), `keyFile`,
+  `secretKeyFile`, and `caCertFile` must be absolute paths outside
+  `/nix/store` without `%` (so `LoadCredential=` expands no specifier).
+- When encryption or S3 is enabled, `vss-<network>-postgresql`,
+  `-backup`, and `-backup-check` receive secrets via systemd
+  `LoadCredential=`. Under systemd, `pgbackrest-vss-<network>-postgresql-cmd`
+  loads `$CREDENTIALS_DIRECTORY` into `PGBACKREST_REPO1_*` and exits
+  `255` if any credential file is missing, unreadable, or empty;
+  outside systemd it preserves inherited `PGBACKREST_REPO1_*`. Local
+  pgBackRest workers run the real binary (`cfgBin()`) directly and
+  inherit `PGBACKREST_REPO1_*` from `runuser`.
 - `vss-<network>-postgresql-backup.service`, on `backup.schedule`
   (default daily; a run missed while the host was off starts at boot),
   takes a full backup, keeps the newest `backup.retention` (default 7)
@@ -153,17 +197,23 @@ Rejected:
   unless pgBackRest's status is ok.
 - Neither job starts PostgreSQL: while it is stopped, as during a
   restore, they fail. They never run at once: one waits for the other.
-- PostgreSQL starts without a mount that holds `backup.directory`, and
-  orders itself after it at boot (from systemd's documentation; the VM
-  test breaks the mount at runtime only); the backup and the check
-  require that mount and fail without it.
+- For `type = "posix"`, PostgreSQL starts without a mount that holds
+  `backup.directory`, and orders itself after it at boot (from systemd's
+  documentation; the VM test breaks the mount at runtime only); the
+  backup and the check require that mount and fail without it.
 - `pgbackrest-vss-<network>-postgresql` runs pgBackRest with this
-  cluster's config and stanza, as user `vss-<network>-postgresql`.
-- A `backup.directory` that overlaps `/tmp`, `/var/tmp`, `/run`, the
-  state of a PostgreSQL cluster or RGS instance this flake runs on the
-  host, or another cluster's backup directory, or that has a `.` or
-  `..` component, fails evaluation. With backups off, the units are
-  those of a module without the option.
+  cluster's config and stanza, as user `vss-<network>-postgresql`. When
+  encryption or S3 is enabled, invoking it outside systemd requires
+  root: root clears every exported environment variable in bash (setting
+  only `HOME=/var/empty` and `PATH`, even if `CREDENTIALS_DIRECTORY` or
+  `PGBACKREST_*` is inherited) before reading secret files in bash and
+  handing them to `runuser --preserve-environment`, leaving no secrets
+  in `argv` and never running pgBackRest as root.
+- For `type = "posix"`, a `backup.directory` that overlaps `/tmp`,
+  `/var/tmp`, `/run`, the state of a PostgreSQL cluster or RGS instance
+  this flake runs on the host, or another cluster's backup directory, or
+  that has a `.` or `..` component, fails evaluation. With backups off,
+  the units are those of a module without the option.
 
 ## Boundaries
 
@@ -173,17 +223,23 @@ for its port. It does not own:
   create storage, so the interfaces named are the gatekeeper and the host
   decides what reaches them;
 - TLS, rate limiting and authentication beyond signatures;
-- anything beyond `backup.directory`: the host ships the repository
-  off-site with a tool of its choice, reading as root or as
-  `vss-<network>-postgresql`, and the disk under it is the host's. The host
-  declares its mount as a systemd mount unit (`fileSystems`) with
-  `nofail`: without the unit the jobs' requirement binds only to the
-  root mount, and without `nofail` a missing disk stops the boot at
-  `local-fs.target`; `x-systemd.device-timeout` bounds how long
-  PostgreSQL waits for a dead disk at boot. Off-site loss
-  is bounded by the tool's interval. A copy restores the newest backup
-  it holds whole, with the WAL it holds (inferred, Evidence), so the
-  tool skips `*.pgbackrest.tmp` files and does not run across the
+- two hosts sharing the same S3 bucket, `path`, and stanza name: each
+  cluster requires its own bucket or `path` prefix;
+- keeping or recovering a repository cipher passphrase: losing
+  `passphraseFile` makes all encrypted backups unrecoverable, and
+  switching an existing plaintext repository to encrypted requires a
+  fresh repository and stanza;
+- anything beyond `backup.directory` for `type = "posix"`: the host
+  ships the repository off-site with a tool of its choice, reading as
+  root or as `vss-<network>-postgresql`, and the disk under it is the
+  host's. The host declares its mount as a systemd mount unit
+  (`fileSystems`) with `nofail`: without the unit the jobs' requirement
+  binds only to the root mount, and without `nofail` a missing disk
+  stops the boot at `local-fs.target`; `x-systemd.device-timeout`
+  bounds how long PostgreSQL waits for a dead disk at boot. Off-site
+  loss is bounded by the tool's interval. A copy restores the newest
+  backup it holds whole, with the WAL it holds (inferred, Evidence), so
+  the tool skips `*.pgbackrest.tmp` files and does not run across the
   backup's schedule;
 - upgrading a cluster to a new PostgreSQL major version;
 - converting a cluster made with other WAL segments: `pg_resetwal
@@ -226,11 +282,29 @@ does, since the server stores what it is sent.
   procedure (an empty ChannelManager and no monitors, after the peer
   force-closes). A client cannot detect the rollback itself: ldk-node
   writes every key unconditionally.
+- Missing backup secret file (`passphraseFile`, `keyFile`, or
+  `secretKeyFile`): unlike an unmounted POSIX backup disk, systemd's
+  `LoadCredential=` fails `vss-<network>-postgresql.service` (and its
+  backup/check jobs) at `ExecStartPre` with `status=243/CREDENTIALS`.
+- Archive or S3 failure during `archive-get` recovery replay (or a
+  missing, unreadable, or empty credential file in
+  `pgbackrest-vss-<network>-postgresql-cmd`): the shim maps any exit
+  other than `0` or `1` to `255` so PostgreSQL aborts recovery with
+  `FATAL` and keeps `recovery.signal` instead of treating the error as
+  absent WAL and promoting a stale store. Each failed recovery start
+  counts toward PostgreSQL's `startLimitBurst = 5`, so an S3 outage that
+  exhausts the burst leaves the unit failed after S3 returns until
+  `systemctl reset-failed`.
+- Switching an existing plaintext repository to encrypted fails loudly
+  in pgBackRest (exit `95`, `CryptoError`); create a fresh repository
+  and stanza instead.
 - Restore: `systemctl stop vss-server-<network> vss-<network>-postgresql`;
   move the damaged `/var/lib/vss-<network>-postgresql/<major>` aside if
-  it is still there; `runuser -u vss-<network>-postgresql --
-  pgbackrest-vss-<network>-postgresql restore`, which takes the newest
-  backup and replays every archived segment; `systemctl start
+  it is still there; run `pgbackrest-vss-<network>-postgresql restore`
+  as root when encryption or S3 is enabled (or `runuser -u
+  vss-<network>-postgresql -- pgbackrest-vss-<network>-postgresql
+  restore` for plaintext POSIX), which takes the newest backup and
+  replays every archived segment; `systemctl start
   vss-<network>-postgresql` and then `vss-<network>-postgresql-backup`,
   since the restored cluster starts a new timeline. Start
   `vss-server-<network>` only once every client that wrote after the
@@ -618,6 +692,64 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   on `[::1]:18080`, and on `bindAddress = "::"` observes a dual-stack
   socket (`*:18080`, accepting both `[::1]` and `127.0.0.1` under
   Linux's default `net.ipv6.bindv6only=0`).
+- Read 2026-12-25, pgBackRest 2.58.0 source:
+  `repo1-s3-endpoint` parses host/port with HTTPS as default protocol
+  (`src/storage/s3/helper.c:34-38`), and TLS verification stays enabled
+  with optional `repo1-storage-ca-file` (`src/storage/s3/helper.c:119`).
+  `PGBACKREST_*` environment variables map directly to lowercase `-`
+  config keys (`src/config/parse.c:1967-1987`), so cipher passphrase
+  and S3 keys need not appear in `pgbackrest.conf`. Global `cmd`
+  overrides the binary written to PostgreSQL's `restore_command`
+  (`src/config/parse.auto.c.inc:1525-1543`,
+  `src/command/restore/restore.c:1536-1540`); local workers run
+  `cfgBin()` directly (`src/protocol/helper.c:221`). `repo-symlink` is
+  a POSIX-only option (`src/config/parse.auto.c.inc:9860-9885`), though
+  unresolved config-file options are ignored
+  (`src/config/parse.c:2391-2395`). `repo1-path` rejects `//`
+  (`src/config/parse.c:2625-2629`). `archive-get` exits `1` when a
+  segment is absent and with its error code on real failures such as
+  `49` (`HostConnectError`), `95` (`CryptoError`), and `101`
+  (`ServiceError`) (`src/command/exit.c:138`,
+  `src/common/error/error.auto.c.inc:30,65,71`); `src/info/info.c:233`
+  hints `is or was the repo encrypted?` on `CryptoError` (`95`), and bad
+  S3 credentials abort `restore` with `BackupSetInvalidError` (`75`)
+  after `ProtocolError: HTTP request failed with 403` on `backup.info`.
+  PostgreSQL's `restore_command` aborts recovery only on a signal or a
+  shell error (`runtime-config-wal.html`), verified for exit `255` by
+  `tests/vss-server-backup-s3.nix`.
+- `tests/vss-server-assertions.nix` (2026-12-25) pins rejection of
+  `/nix/store` and `%` paths for `passphraseFile`, `keyFile`,
+  `secretKeyFile`, and `caCertFile`, strict `s3.endpoint` and `s3.path`
+  validation, rejection of `s3.uriStyle = "host"` with IP endpoints or
+  dotted bucket names, all `backup.type`/`encryption`/`s3`/`directory`
+  assertions, `network-online.target` ordering on S3 jobs only,
+  `LoadCredential=` on all three units, POSIX vs S3 network isolation
+  (PostgreSQL keeping `-c listen_addresses=`), and `pgbackrest.conf`
+  contents without secrets or `repo1-symlink` on S3.
+- `tests/vss-server-backup.nix` (2026-12-25, `encrypted` node) and
+  `tests/vss-server-backup-s3.nix` (2026-12-25, local TLS `versitygw`
+  v1.12.0 with `endpoint = "127.0.0.1:7070"`, `path = "/lsp-vss"`,
+  `uriStyle = "path"`, and `0644` `caCertFile`; DNS resolution and
+  `uriStyle = "host"` inside the relaxed sandbox are inferred rather
+  than VM-tested) verify full backup, post-backup row WAL archiving,
+  restore under `strace -f -e trace=execve` showing a `restore:local`
+  worker with zero secrets in `argv`, WAL replay reading both pre- and
+  post-backup rows, `archive-get` errors during replay aborting
+  recovery with exit `255`/`FATAL` and preserving `recovery.signal`
+  (bad S3 credentials during live recovery, plus stopped `versitygw`
+  with `--io-timeout=1` yielding `RepoInvalidError` `103` wrapping
+  `HostConnectError`, `src/command/archive/get/get.c:501`, mapped to
+  `255` in the shim), wrong passphrase during `restore` exiting `75`
+  (`FormatError`, `no backup set found to restore`),
+  plaintext-to-encrypted `check` exiting `95` with
+  `is or was the repo encrypted`, bad S3 credentials exit `75` with
+  `HTTP request failed with 403`, non-root refusal, root ignoring an
+  inherited `CREDENTIALS_DIRECTORY`, missing/empty credential refusal
+  (`1` in wrapper, `255` in shim on `archive-get`), missing secret
+  `status=243/CREDENTIALS` on `ExecStartPre` for all three units,
+  canary-tested zero-secret scan across unit scripts/configs/unit
+  files/journal, and `systemd-analyze security` (`--threshold=14` on
+  all three S3 units; `--threshold=5` on both POSIX nodes).
 
 ## Open questions
 

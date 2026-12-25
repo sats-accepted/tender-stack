@@ -447,6 +447,58 @@ let
         false
       ];
     };
+    testBackupAssertionsWired = {
+      expr =
+        let
+          s3 = {
+            enable = true;
+            type = "s3";
+            encryption = {
+              enable = true;
+              passphraseFile = "/run/secrets/rgs-pass";
+            };
+            s3 = {
+              bucket = "rgs-backups";
+              endpoint = "s3.example.test";
+              region = "us-east-1";
+              keyFile = "/run/secrets/rgs-key";
+              secretKeyFile = "/run/secrets/rgs-secret";
+            };
+          };
+          s3Cfg = evaluate {
+            services.lsp.rgs.mutinynet = {
+              enable = true;
+              backup = s3;
+            };
+          };
+          pgSc = s3Cfg.systemd.services.rgs-mutinynet-postgresql.serviceConfig;
+        in
+        {
+          posixMissingDir = failing { services.lsp.rgs.mutinynet.backup.enable = true; };
+          s3WithoutEnc = failing {
+            services.lsp.rgs.mutinynet.backup = s3 // {
+              encryption = {
+                enable = false;
+                passphraseFile = null;
+              };
+            };
+          };
+          validS3 = failing { services.lsp.rgs.mutinynet.backup = s3; };
+          s3DropsPrivateNetwork = pgSc ? PrivateNetwork;
+          s3DropsIpDeny = pgSc ? IPAddressDeny;
+          s3Inaccessible = pgSc.InaccessiblePaths;
+          s3PgNoListen = lib.hasInfix "-c listen_addresses=" pgSc.ExecStart;
+        };
+      expected = {
+        posixMissingDir = [ "services.lsp.rgs.mutinynet.backup.directory" ];
+        s3WithoutEnc = [ "services.lsp.rgs.mutinynet.backup.encryption.enable" ];
+        validS3 = [ ];
+        s3DropsPrivateNetwork = false;
+        s3DropsIpDeny = false;
+        s3Inaccessible = [ "-/run/dbus" ];
+        s3PgNoListen = true;
+      };
+    };
   };
   ipv6Conf = lib.last (
     lib.splitString " "

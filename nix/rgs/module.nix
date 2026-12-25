@@ -397,39 +397,41 @@ in
 
     environment.systemPackages = concatMap (p: p.packages) (attrValues postgres);
 
-    assertions = concatMap (
-      name:
-      optionals cfg.${name}.http.enable (
-        listener.assertions {
-          cfg = cfg.${name};
-          firewallEnabled = config.networking.firewall.enable;
-          path = "services.lsp.rgs.${name}";
-          server = "rgs-${name}-http";
-        }
-      )
-      ++ [
-        {
-          assertion = cfg.${name}.http.enable || cfg.${name}.firewall.interfaces == [ ];
-          message = "services.lsp.rgs.${name}.firewall.interfaces names interfaces, but http.enable is off: enable http.enable or clear firewall.interfaces.";
-        }
-        {
-          assertion =
-            cfg.${name}.bitcoind.remote == null || !address.isIPv6 cfg.${name}.bitcoind.remote.address;
-          message = "services.lsp.rgs.${name}.bitcoind.remote.address does not support IPv6 (lightning-block-sync 0.1.0 omits brackets in its HTTP Host header): supply an IPv4 address.";
-        }
-        {
-          assertion =
-            cfg.${name}.bitcoind.remote != null || config.services.lsp.bitcoind.${name}.prune == null;
-          message = "services.lsp.rgs.${name} requires an unpruned bitcoind to verify historical channel funding blocks: unset services.lsp.bitcoind.${name}.prune.";
-        }
-        {
-          assertion = cfg.${name}.freshnessCheck.maxAge > 10800;
-          message = "services.lsp.rgs.${name}.freshnessCheck.maxAge (${
-            toString cfg.${name}.freshnessCheck.maxAge
-          }) must exceed RGS's 10,800 s snapshot interval; set it above 10800.";
-        }
-      ]
-    ) (attrNames enabled);
+    assertions =
+      concatMap (
+        name:
+        optionals cfg.${name}.http.enable (
+          listener.assertions {
+            cfg = cfg.${name};
+            firewallEnabled = config.networking.firewall.enable;
+            path = "services.lsp.rgs.${name}";
+            server = "rgs-${name}-http";
+          }
+        )
+        ++ [
+          {
+            assertion = cfg.${name}.http.enable || cfg.${name}.firewall.interfaces == [ ];
+            message = "services.lsp.rgs.${name}.firewall.interfaces names interfaces, but http.enable is off: enable http.enable or clear firewall.interfaces.";
+          }
+          {
+            assertion =
+              cfg.${name}.bitcoind.remote == null || !address.isIPv6 cfg.${name}.bitcoind.remote.address;
+            message = "services.lsp.rgs.${name}.bitcoind.remote.address does not support IPv6 (lightning-block-sync 0.1.0 omits brackets in its HTTP Host header): supply an IPv4 address.";
+          }
+          {
+            assertion =
+              cfg.${name}.bitcoind.remote != null || config.services.lsp.bitcoind.${name}.prune == null;
+            message = "services.lsp.rgs.${name} requires an unpruned bitcoind to verify historical channel funding blocks: unset services.lsp.bitcoind.${name}.prune.";
+          }
+          {
+            assertion = cfg.${name}.freshnessCheck.maxAge > 10800;
+            message = "services.lsp.rgs.${name}.freshnessCheck.maxAge (${
+              toString cfg.${name}.freshnessCheck.maxAge
+            }) must exceed RGS's 10,800 s snapshot interval; set it above 10800.";
+          }
+        ]
+      ) (attrNames enabled)
+      ++ concatMap (p: p.assertions) (attrValues postgres);
 
     networking.firewall.interfaces = mkMerge (
       mapAttrsToList (name: _: listener.rules cfg.${name}) httpEnabled

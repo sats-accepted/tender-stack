@@ -470,6 +470,10 @@
             import ./tests/vss-server-backup.nix { module = self.nixosModules.vss-server; }
           );
 
+          vss-server-backup-s3 = pkgs.testers.runNixOSTest (
+            import ./tests/vss-server-backup-s3.nix { module = self.nixosModules.vss-server; }
+          );
+
           vss-server-assertions = import ./tests/vss-server-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.vss-server;

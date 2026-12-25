@@ -214,28 +214,30 @@ in
       ) enabled)
     ];
 
-    assertions = concatMap (
-      name:
-      let
-        c = cfg.${name};
-      in
-      listener.assertions {
-        cfg = c;
-        firewallEnabled = config.networking.firewall.enable;
-        path = "services.lsp.vss-server.${name}";
-        server = "vss-server-${name}";
-      }
-      ++ [
-        {
-          assertion = c.package.lsp.signatureAuth or false == true;
-          message = "services.lsp.vss-server.${name}.package does not declare passthru.lsp.signatureAuth = true, and a build without sigs either exits or, under --cfg noop_authorizer, serves every client's store without auth: use packages.vss-server, or a build with sigs that declares it.";
+    assertions =
+      concatMap (
+        name:
+        let
+          c = cfg.${name};
+        in
+        listener.assertions {
+          cfg = c;
+          firewallEnabled = config.networking.firewall.enable;
+          path = "services.lsp.vss-server.${name}";
+          server = "vss-server-${name}";
         }
-      ]
-      ++ mapAttrsToList (route: sets: {
-        assertion = !sets;
-        message = "${route} can set ${jwtKey}, which switches a vss-server built with jwt from signature auth to JWT: remove it.";
-      }) (jwtRoutes name)
-    ) (attrNames enabled);
+        ++ [
+          {
+            assertion = c.package.lsp.signatureAuth or false == true;
+            message = "services.lsp.vss-server.${name}.package does not declare passthru.lsp.signatureAuth = true, and a build without sigs either exits or, under --cfg noop_authorizer, serves every client's store without auth: use packages.vss-server, or a build with sigs that declares it.";
+          }
+        ]
+        ++ mapAttrsToList (route: sets: {
+          assertion = !sets;
+          message = "${route} can set ${jwtKey}, which switches a vss-server built with jwt from signature auth to JWT: remove it.";
+        }) (jwtRoutes name)
+      ) (attrNames enabled)
+      ++ concatMap (p: p.assertions) (attrValues postgres);
 
     users = {
       users = genAttrs users (name: {

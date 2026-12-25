@@ -14,6 +14,9 @@ let
   alice = "0100000000000000000000000000000000000000000000000000000000000000";
   disk = "/mnt/backup";
   repo = "${disk}/vss";
+  encRepo = "/var/backups/vss-encrypted";
+  passSentinel = "vss-enc-pass-sentinel-9876";
+  passFile = "/run/secrets/vss-backup-pass";
 in
 {
   name = "vss-server-backup";
@@ -49,7 +52,48 @@ in
       ++ [ pkgs.zstd ];
     };
 
+  nodes.encrypted =
+    { config, pkgs, ... }:
+    {
+      imports = [ module ];
+      services.lsp.vss-server.regtest = {
+        enable = true;
+        backup = {
+          enable = true;
+          directory = encRepo;
+          archiveTimeout = 10;
+          encryption = {
+            enable = true;
+            passphraseFile = passFile;
+          };
+        };
+      };
+      systemd.services.seed-backup-secret = {
+        wantedBy = [ "multi-user.target" ];
+        before = [ "vss-regtest-postgresql.service" ];
+        requiredBy = [ "vss-regtest-postgresql.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+        };
+        script = ''
+          install -d -m 0700 /run/secrets
+          printf '%s\n' '${passSentinel}' > ${passFile}
+          chmod 0600 ${passFile}
+        '';
+      };
+      environment.systemPackages = [
+        (pkgs.writers.writePython3Bin "vss-call" {
+          libraries = [ pkgs.python3Packages.coincurve ];
+        } (builtins.readFile ./vss-call.py))
+      ]
+      ++ config.systemd.services.vss-regtest-postgresql.path
+      ++ [ pkgs.strace ];
+    };
+
   testScript = ''
+    import os
+    import re
     import time
 
     pgbackrest = "runuser -u vss-regtest-postgresql -- /run/current-system/sw/bin/pgbackrest-vss-regtest-postgresql"
@@ -169,9 +213,164 @@ in
     assert server.succeed("systemctl show -P MainPID vss-regtest-postgresql").strip() == pid
     server.succeed("systemctl start vss-regtest-postgresql-backup-check")
 
+    # Enabling encryption on an existing plaintext repository fails loudly.
+    plain_conf = server.succeed("grep -oE '/nix/store/[^ ]+-vss-regtest-postgresql-pgbackrest\\.conf' /run/current-system/sw/bin/pgbackrest-vss-regtest-postgresql | head -1").strip()
+    plain_cmd = server.succeed("grep -oE '/nix/store/[^ ]+-pgbackrest-vss-regtest-postgresql-cmd' " + plain_conf + " | head -1").strip()
+    plain_bin = server.succeed("grep -oE '/nix/store/[^ ]+-pgbackrest-[^/ ]+/bin/pgbackrest' " + plain_cmd + " | head -1").strip()
+    rc, enc_err = server.execute(
+        f"runuser -u vss-regtest-postgresql -- env PGBACKREST_REPO1_CIPHER_PASS=testpass {plain_bin} --config={plain_conf} --stanza=vss-regtest-postgresql --repo1-cipher-type=aes-256-cbc check 2>&1"
+    )
+    assert rc == 95 and "is or was the repo encrypted" in enc_err, (rc, enc_err)
+
     # systemd-analyze scores exposure in tenths: fail on any regression.
     server.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql.service")
     server.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql-backup.service")
     server.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql-backup-check.service")
+
+    def scan_for_secrets(machine, secrets, expected_basenames, expected_marker, extra_files=()):
+        units = [
+            "vss-regtest-postgresql.service",
+            "vss-regtest-postgresql-backup.service",
+            "vss-regtest-postgresql-backup-check.service",
+        ]
+        texts = []
+        for u in units:
+            texts.append(machine.succeed(f"systemctl cat {u}"))
+            texts.append(machine.succeed(f"systemctl show -p ExecStartPre -p ExecStart -p ExecStartPost {u}"))
+        texts.append(machine.succeed("cat /run/current-system/sw/bin/pgbackrest-vss-regtest-postgresql"))
+        for extra in extra_files:
+            texts.append(machine.succeed(f"cat {extra}"))
+        journal = machine.succeed("journalctl -u 'vss-regtest-postgresql*' --no-pager")
+        store_paths = set()
+        queue = list(re.findall(r"/nix/store/[A-Za-z0-9._+/=-]+", "\n".join(texts)))
+        while queue:
+            p = queue.pop()
+            if p in store_paths or not p.startswith("/nix/store/"):
+                continue
+            rc, size_out = machine.execute(f"test -f {p} && stat -c %s {p}")
+            if rc != 0:
+                continue
+            size = int(size_out.strip() or "0")
+            if size == 0 or size > 262144:
+                continue
+            rc, content = machine.execute(f"grep -Iq . {p} && cat {p}")
+            if rc != 0:
+                continue
+            store_paths.add(p)
+            texts.append(content)
+            for child in re.findall(r"/nix/store/[A-Za-z0-9._+/=-]+", content):
+                if child not in store_paths:
+                    queue.append(child)
+        basenames = {os.path.basename(p) for p in store_paths}
+        for exp in expected_basenames:
+            assert any(exp in b for b in basenames), f"expected {exp} in {sorted(basenames)}"
+        haystack = "\n".join(texts + [journal])
+        assert expected_marker in haystack, f"missing marker {expected_marker!r} in scanned files"
+        for s in secrets:
+            assert s not in haystack, "secret leaked in scanned files or journal"
+
+    def enc_call(path, body):
+        status, _, response = encrypted.succeed(f"vss-call http://127.0.0.1:18080/vss/{path} ${alice} {body}").strip().partition(" ")
+        return int(status), response
+
+    enc_psql = "runuser -u vss-regtest-postgresql -- psql --host=/run/vss-regtest-postgresql --dbname=postgres --tuples-only --no-align"
+    enc_wrapper = "/run/current-system/sw/bin/pgbackrest-vss-regtest-postgresql"
+
+    encrypted.wait_for_unit("vss-server-regtest.service")
+    encrypted.wait_for_open_port(18080)
+    assert enc_call("putObjects", "${put1}")[0] == 200
+    encrypted.succeed("systemctl start vss-regtest-postgresql-backup-check.service")
+    assert enc_call("putObjects", "${put2}")[0] == 200
+    enc_seg = encrypted.succeed(f"{enc_psql} --command='SELECT pg_walfile_name(pg_current_wal_lsn())'").strip()
+    encrypted.succeed(f"{enc_psql} --command='SELECT pg_switch_wal()'")
+    encrypted.wait_until_succeeds(f"ls ${encRepo}/archive/vss-regtest-postgresql/18-1/{enc_seg[:16]}/{enc_seg}-*.zst", timeout=60)
+    encrypted.succeed("systemctl start vss-regtest-postgresql-backup-check.service")
+
+    rc, nonroot_err = encrypted.execute(f"runuser -u vss-regtest-postgresql -- {enc_wrapper} info 2>&1")
+    assert rc == 1 and "run as root" in nonroot_err, (rc, nonroot_err)
+
+    encrypted.succeed("printf '%s\\n' 'zz-leak-canary-777' > /tmp/leak-canary")
+    caught = False
+    try:
+        scan_for_secrets(
+            encrypted,
+            ["zz-leak-canary-777"],
+            ["pgbackrest-vss-regtest-postgresql-cmd", "vss-regtest-postgresql-pgbackrest.conf"],
+            "repo1-cipher-type=aes-256-cbc",
+            extra_files=["/tmp/leak-canary"],
+        )
+    except AssertionError:
+        caught = True
+    assert caught, "scan_for_secrets failed to detect planted canary"
+    encrypted.succeed("rm -f /tmp/leak-canary")
+
+    scan_for_secrets(
+        encrypted,
+        ["${passSentinel}"],
+        ["pgbackrest-vss-regtest-postgresql-cmd", "vss-regtest-postgresql-pgbackrest.conf"],
+        "repo1-cipher-type=aes-256-cbc",
+    )
+
+    encrypted.succeed("systemctl stop vss-server-regtest vss-regtest-postgresql")
+    enc_cluster = encrypted.succeed("ls /var/lib/vss-regtest-postgresql | grep -vx pgbackrest").strip()
+    encrypted.succeed(f"rm -rf /var/lib/vss-regtest-postgresql/{enc_cluster}")
+
+    encrypted.succeed("printf '%s\\n' 'wrong-passphrase-1234' > ${passFile} && chmod 0600 ${passFile}")
+    rc, wrong_err = encrypted.execute(f"{enc_wrapper} restore 2>&1")
+    assert rc == 75 and "FormatError" in wrong_err and "no backup set found to restore" in wrong_err, (rc, wrong_err)
+    encrypted.succeed("printf '%s\\n' '${passSentinel}' > ${passFile} && chmod 0600 ${passFile}")
+
+    encrypted.succeed(f"strace -f -s 4096 -e trace=execve -o /tmp/restore.strace {enc_wrapper} restore")
+    trace = encrypted.succeed("cat /tmp/restore.strace")
+    assert "execve(" in trace and "restore:local" in trace
+    assert "${passSentinel}" not in trace, "passphrase leaked into execve argv"
+
+    encrypted.succeed("systemctl start vss-regtest-postgresql vss-server-regtest")
+    encrypted.wait_for_open_port(18080)
+    assert enc_call("getObject", "${get1}") == (200, "${stored1}"), enc_call("getObject", "${get1}")
+    assert enc_call("getObject", "${get2}") == (200, "${stored2}"), enc_call("getObject", "${get2}")
+
+    # Root ignores inherited CREDENTIALS_DIRECTORY and PGBACKREST_* variables and drops privileges via runuser.
+    encrypted.succeed(f"CREDENTIALS_DIRECTORY=/tmp/nonexistent PGBACKREST_REPO1_PATH=/nonexistent {enc_wrapper} info")
+
+    # Missing or empty credentials fail archive-get with 255 in pgbackrest-*-cmd, and empty fails with 1 in the wrapper.
+    enc_conf = encrypted.succeed(f"grep -oE '/nix/store/[^ ]+-vss-regtest-postgresql-pgbackrest\\.conf' {enc_wrapper} | head -1").strip()
+    enc_cmd = encrypted.succeed(f"grep -oE '/nix/store/[^ ]+-pgbackrest-vss-regtest-postgresql-cmd' {enc_conf} | head -1").strip()
+    encrypted.succeed("install -d -m 0700 /tmp/missing-creds /tmp/empty-creds && : > /tmp/empty-creds/pgbackrest-cipher-pass")
+    rc, cmd_missing_err = encrypted.execute(
+        f"CREDENTIALS_DIRECTORY=/tmp/missing-creds {enc_cmd} archive-get 000000010000000000000001 /tmp/unused 2>&1"
+    )
+    assert rc == 255 and "credential pgbackrest-cipher-pass is missing or unreadable" in cmd_missing_err, (rc, cmd_missing_err)
+    rc, cmd_empty_err = encrypted.execute(
+        f"CREDENTIALS_DIRECTORY=/tmp/empty-creds {enc_cmd} archive-get 000000010000000000000001 /tmp/unused 2>&1"
+    )
+    assert rc == 255 and "credential pgbackrest-cipher-pass is empty" in cmd_empty_err, (rc, cmd_empty_err)
+    encrypted.succeed("rm -rf /tmp/missing-creds /tmp/empty-creds")
+
+    encrypted.succeed(": > ${passFile} && chmod 0600 ${passFile}")
+    rc, wrap_empty_err = encrypted.execute(f"{enc_wrapper} info 2>&1")
+    assert rc == 1 and "is empty" in wrap_empty_err, (rc, wrap_empty_err)
+
+    # Missing secret fails all three units with status=243/CREDENTIALS on ExecStartPre.
+    encrypted.succeed("rm -f ${passFile}")
+    for job in ["vss-regtest-postgresql-backup.service", "vss-regtest-postgresql-backup-check.service"]:
+        jc = encrypted.succeed("journalctl --show-cursor -n 0 | sed -n 's/^-- cursor: //p'").strip()
+        rc, _ = encrypted.execute(f"systemctl start {job}")
+        assert rc != 0, job
+        encrypted.succeed(
+            f"journalctl -u {job} --after-cursor='{jc}' | grep -q 'status=243/CREDENTIALS'"
+        )
+
+    encrypted.succeed("systemctl stop vss-server-regtest vss-regtest-postgresql")
+    miss_cursor = encrypted.succeed("journalctl --show-cursor -n 0 | sed -n 's/^-- cursor: //p'").strip()
+    rc, _ = encrypted.execute("systemctl start vss-regtest-postgresql.service")
+    assert rc != 0
+    encrypted.succeed(
+        f"journalctl -u vss-regtest-postgresql.service --after-cursor='{miss_cursor}' | grep -q 'status=243/CREDENTIALS'"
+    )
+
+    encrypted.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql.service")
+    encrypted.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql-backup.service")
+    encrypted.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql-backup-check.service")
   '';
 }

@@ -75,6 +75,159 @@ let
     in
     (builtins.tryEval config.services.lsp.vss-server.regtest.maxRequestBodySize).success;
 
+  admittedEndpoint =
+    endpoint:
+    let
+      inherit
+        (pkgs.nixos [
+          module
+          {
+            system.stateVersion = lib.trivial.release;
+            services.lsp.vss-server.regtest.backup = {
+              enable = true;
+              type = "s3";
+              encryption = {
+                enable = true;
+                passphraseFile = "/run/secrets/pass";
+              };
+              s3 = {
+                bucket = "vss-backups";
+                inherit endpoint;
+                region = "us-east-1";
+                keyFile = "/run/secrets/key";
+                secretKeyFile = "/run/secrets/secret";
+              };
+            };
+          }
+        ])
+        config
+        ;
+    in
+    (builtins.tryEval config.services.lsp.vss-server.regtest.backup.s3.endpoint).success;
+
+  admittedS3Path =
+    path:
+    let
+      inherit
+        (pkgs.nixos [
+          module
+          {
+            system.stateVersion = lib.trivial.release;
+            services.lsp.vss-server.regtest.backup = {
+              enable = true;
+              type = "s3";
+              encryption = {
+                enable = true;
+                passphraseFile = "/run/secrets/pass";
+              };
+              s3 = {
+                bucket = "vss-backups";
+                endpoint = "s3.example.test";
+                region = "us-east-1";
+                inherit path;
+                keyFile = "/run/secrets/key";
+                secretKeyFile = "/run/secrets/secret";
+              };
+            };
+          }
+        ])
+        config
+        ;
+    in
+    (builtins.tryEval config.services.lsp.vss-server.regtest.backup.s3.path).success;
+
+  admittedSecretPath =
+    field: val:
+    let
+      base = {
+        enable = true;
+        type = "s3";
+        encryption = {
+          enable = true;
+          passphraseFile = "/run/secrets/pass";
+        };
+        s3 = {
+          bucket = "vss-backups";
+          endpoint = "s3.example.test";
+          region = "us-east-1";
+          keyFile = "/run/secrets/key";
+          secretKeyFile = "/run/secrets/secret";
+          caCertFile = null;
+        };
+      };
+      backup =
+        if field == "passphraseFile" then
+          base
+          // {
+            encryption = base.encryption // {
+              passphraseFile = val;
+            };
+          }
+        else
+          base
+          // {
+            s3 = base.s3 // {
+              ${field} = val;
+            };
+          };
+      inherit
+        (pkgs.nixos [
+          module
+          {
+            system.stateVersion = lib.trivial.release;
+            services.lsp.vss-server.regtest.backup = backup;
+          }
+        ])
+        config
+        ;
+      target =
+        if field == "passphraseFile" then
+          config.services.lsp.vss-server.regtest.backup.encryption.passphraseFile
+        else
+          config.services.lsp.vss-server.regtest.backup.s3.${field};
+    in
+    (builtins.tryEval target).success;
+
+  s3Backup = {
+    enable = true;
+    type = "s3";
+    encryption = {
+      enable = true;
+      passphraseFile = "/run/secrets/pass";
+    };
+    s3 = {
+      bucket = "vss-backups";
+      endpoint = "s3.example.test:7070";
+      region = "us-east-1";
+      path = "/lsp-vss";
+      uriStyle = "path";
+      keyFile = "/run/secrets/key";
+      secretKeyFile = "/run/secrets/secret";
+      caCertFile = "/etc/ssl/certs/s3-ca.crt";
+    };
+  };
+
+  encPosixBackup = {
+    enable = true;
+    directory = "/mnt/backup/vss";
+    encryption = {
+      enable = true;
+      passphraseFile = "/run/secrets/pass";
+    };
+  };
+
+  posixCfg = configWith { services.lsp.vss-server.regtest.backup = encPosixBackup; };
+  s3Cfg = configWith { services.lsp.vss-server.regtest.backup = s3Backup; };
+
+  wrapperOf =
+    cfg:
+    lib.findSingle (
+      p: lib.getName p == "pgbackrest-vss-regtest-postgresql"
+    ) (throw "missing wrapper") (throw "multiple wrappers") cfg.environment.systemPackages;
+
+  posixWrapper = wrapperOf posixCfg;
+  s3Wrapper = wrapperOf s3Cfg;
+
   wrong = lib.runTests {
     testDefaultPorts = {
       expr = lib.mapAttrs (_: c: c.port) (configWith { }).services.lsp.vss-server;
@@ -358,6 +511,302 @@ let
         false
       ];
     };
+    testBackupStorePathsRejected = {
+      expr = [
+        (admittedSecretPath "passphraseFile" "/run/secrets/pass")
+        (admittedSecretPath "passphraseFile" "/run/secrets/%u-pass")
+        (admittedSecretPath "passphraseFile" (builtins.toFile "pass" "secret"))
+        (admittedSecretPath "passphraseFile" "${pkgs.hello}/bin/hello")
+        (admittedSecretPath "keyFile" (builtins.toFile "key" "secret"))
+        (admittedSecretPath "keyFile" "/run/secrets/%i-key")
+        (admittedSecretPath "secretKeyFile" (builtins.toFile "skey" "secret"))
+        (admittedSecretPath "secretKeyFile" "/run/secrets/%h-skey")
+        (admittedSecretPath "caCertFile" (builtins.toFile "ca" "cert"))
+        (admittedSecretPath "caCertFile" "/etc/%i-ca.crt")
+      ];
+      expected = [
+        true
+        false
+        false
+        false
+        false
+        false
+        false
+        false
+        false
+        false
+      ];
+    };
+    testBackupS3EndpointRejectsPlainHttp = {
+      expr = map admittedEndpoint [
+        "s3.example.test"
+        "127.0.0.1:7070"
+        "https://s3.example.test:7070"
+        "[::1]:7070"
+        "http://s3.example.test:7070"
+        "HTTP://s3.example.test:7070"
+        "ftp://s3.example.test"
+        "https://s3.example.test/bucket"
+        "s3.example.test/path"
+        "s3.example.test:0"
+        "s3.example.test:70000"
+      ];
+      expected = [
+        true
+        true
+        true
+        true
+        false
+        false
+        false
+        false
+        false
+        false
+        false
+      ];
+    };
+    testBackupS3Path = {
+      expr = map admittedS3Path [
+        "/"
+        "/lsp-vss"
+        "/a/b"
+        "lsp-vss"
+        "//"
+        "/a//b"
+        "/a/"
+      ];
+      expected = [
+        true
+        true
+        true
+        false
+        false
+        false
+        false
+      ];
+    };
+    testBackupTaggedUnionAssertions = {
+      expr = {
+        posixMissingDir = failing { services.lsp.vss-server.regtest.backup.enable = true; };
+        posixWithS3 = failing {
+          services.lsp.vss-server.regtest.backup = {
+            enable = true;
+            directory = "/mnt/backup/vss";
+            inherit (s3Backup) s3;
+          };
+        };
+        s3WithDir = failing {
+          services.lsp.vss-server.regtest.backup = s3Backup // {
+            directory = "/mnt/backup/vss";
+          };
+        };
+        s3MissingS3 = failing {
+          services.lsp.vss-server.regtest.backup = {
+            enable = true;
+            type = "s3";
+            encryption = {
+              enable = true;
+              passphraseFile = "/run/secrets/pass";
+            };
+          };
+        };
+        s3WithoutEncryption = failing {
+          services.lsp.vss-server.regtest.backup = s3Backup // {
+            encryption = {
+              enable = false;
+              passphraseFile = null;
+            };
+          };
+        };
+        encryptionMissingPassphrase = failing {
+          services.lsp.vss-server.regtest.backup = {
+            enable = true;
+            directory = "/mnt/backup/vss";
+            encryption.enable = true;
+          };
+        };
+        passphraseWithoutEncryption = failing {
+          services.lsp.vss-server.regtest.backup = {
+            enable = true;
+            directory = "/mnt/backup/vss";
+            encryption = {
+              enable = false;
+              passphraseFile = "/run/secrets/pass";
+            };
+          };
+        };
+        validEncryptedPosix = failing { services.lsp.vss-server.regtest.backup = encPosixBackup; };
+        validS3 = failing { services.lsp.vss-server.regtest.backup = s3Backup; };
+        s3HostStyleValid = failing {
+          services.lsp.vss-server.regtest.backup = s3Backup // {
+            s3 = s3Backup.s3 // {
+              endpoint = "s3.example.test";
+              uriStyle = "host";
+            };
+          };
+        };
+        s3HostStyleIpv4 = failing {
+          services.lsp.vss-server.regtest.backup = s3Backup // {
+            s3 = s3Backup.s3 // {
+              endpoint = "127.0.0.1:7070";
+              uriStyle = "host";
+            };
+          };
+        };
+        s3HostStyleIpv6 = failing {
+          services.lsp.vss-server.regtest.backup = s3Backup // {
+            s3 = s3Backup.s3 // {
+              endpoint = "[::1]:7070";
+              uriStyle = "host";
+            };
+          };
+        };
+        s3HostStyleDottedBucket = failing {
+          services.lsp.vss-server.regtest.backup = s3Backup // {
+            s3 = s3Backup.s3 // {
+              endpoint = "s3.example.test";
+              bucket = "vss.backups";
+              uriStyle = "host";
+            };
+          };
+        };
+      };
+      expected = {
+        posixMissingDir = [ "services.lsp.vss-server.regtest.backup.directory" ];
+        posixWithS3 = [ "services.lsp.vss-server.regtest.backup.s3" ];
+        s3WithDir = [ "services.lsp.vss-server.regtest.backup.directory" ];
+        s3MissingS3 = [ "services.lsp.vss-server.regtest.backup.s3" ];
+        s3WithoutEncryption = [ "services.lsp.vss-server.regtest.backup.encryption.enable" ];
+        encryptionMissingPassphrase = [
+          "services.lsp.vss-server.regtest.backup.encryption.passphraseFile"
+        ];
+        passphraseWithoutEncryption = [
+          "services.lsp.vss-server.regtest.backup.encryption.passphraseFile"
+        ];
+        validEncryptedPosix = [ ];
+        validS3 = [ ];
+        s3HostStyleValid = [ ];
+        s3HostStyleIpv4 = [ "services.lsp.vss-server.regtest.backup.s3.uriStyle" ];
+        s3HostStyleIpv6 = [ "services.lsp.vss-server.regtest.backup.s3.uriStyle" ];
+        s3HostStyleDottedBucket = [ "services.lsp.vss-server.regtest.backup.s3.uriStyle" ];
+      };
+    };
+    testBackupIsolationAndCredentials = {
+      expr =
+        let
+          units = [
+            "vss-regtest-postgresql"
+            "vss-regtest-postgresql-backup"
+            "vss-regtest-postgresql-backup-check"
+          ];
+          pSc = u: posixCfg.systemd.services.${u}.serviceConfig;
+          sSc = u: s3Cfg.systemd.services.${u}.serviceConfig;
+        in
+        {
+          posixPrivateNetwork = map (u: (pSc u).PrivateNetwork) units;
+          posixAddressFamilies = map (u: (pSc u).RestrictAddressFamilies) units;
+          posixCreds = map (u: (pSc u).LoadCredential) units;
+          posixJobWants = map (u: posixCfg.systemd.services.${u}.wants) (lib.tail units);
+          posixJobAfter = map (u: posixCfg.systemd.services.${u}.after) (lib.tail units);
+          s3HasPrivateNetwork = map (u: (sSc u) ? PrivateNetwork) units;
+          s3HasIpDeny = map (u: (sSc u) ? IPAddressDeny) units;
+          s3Inaccessible = map (u: (sSc u).InaccessiblePaths) units;
+          s3AddressFamilies = map (u: (sSc u).RestrictAddressFamilies) units;
+          s3Creds = map (u: (sSc u).LoadCredential) units;
+          s3JobWants = map (u: s3Cfg.systemd.services.${u}.wants) (lib.tail units);
+          s3JobAfter = map (u: s3Cfg.systemd.services.${u}.after) (lib.tail units);
+          s3PgNoListen = lib.hasInfix "-c listen_addresses=" (sSc "vss-regtest-postgresql").ExecStart;
+        };
+      expected = {
+        posixPrivateNetwork = [
+          true
+          true
+          true
+        ];
+        posixAddressFamilies = [
+          [ "AF_UNIX" ]
+          [ "AF_UNIX" ]
+          [ "AF_UNIX" ]
+        ];
+        posixCreds = [
+          [ "pgbackrest-cipher-pass:/run/secrets/pass" ]
+          [ "pgbackrest-cipher-pass:/run/secrets/pass" ]
+          [ "pgbackrest-cipher-pass:/run/secrets/pass" ]
+        ];
+        posixJobWants = [
+          [ ]
+          [ ]
+        ];
+        posixJobAfter = [
+          [ "vss-regtest-postgresql.service" ]
+          [ "vss-regtest-postgresql.service" ]
+        ];
+        s3HasPrivateNetwork = [
+          false
+          false
+          false
+        ];
+        s3HasIpDeny = [
+          false
+          false
+          false
+        ];
+        s3Inaccessible = [
+          [ "-/run/dbus" ]
+          [ "-/run/dbus" ]
+          [ "-/run/dbus" ]
+        ];
+        s3AddressFamilies = [
+          [
+            "AF_UNIX"
+            "AF_INET"
+            "AF_INET6"
+          ]
+          [
+            "AF_UNIX"
+            "AF_INET"
+            "AF_INET6"
+          ]
+          [
+            "AF_UNIX"
+            "AF_INET"
+            "AF_INET6"
+          ]
+        ];
+        s3Creds = [
+          [
+            "pgbackrest-cipher-pass:/run/secrets/pass"
+            "pgbackrest-s3-key:/run/secrets/key"
+            "pgbackrest-s3-key-secret:/run/secrets/secret"
+          ]
+          [
+            "pgbackrest-cipher-pass:/run/secrets/pass"
+            "pgbackrest-s3-key:/run/secrets/key"
+            "pgbackrest-s3-key-secret:/run/secrets/secret"
+          ]
+          [
+            "pgbackrest-cipher-pass:/run/secrets/pass"
+            "pgbackrest-s3-key:/run/secrets/key"
+            "pgbackrest-s3-key-secret:/run/secrets/secret"
+          ]
+        ];
+        s3JobWants = [
+          [ "network-online.target" ]
+          [ "network-online.target" ]
+        ];
+        s3JobAfter = [
+          [
+            "vss-regtest-postgresql.service"
+            "network-online.target"
+          ]
+          [
+            "vss-regtest-postgresql.service"
+            "network-online.target"
+          ]
+        ];
+        s3PgNoListen = true;
+      };
+    };
     testOldNameRemoved = {
       expr =
         let
@@ -375,7 +824,27 @@ let
 in
 pkgs.runCommand "vss-server-assertions" { } (
   if wrong == [ ] then
-    "touch $out"
+    ''
+      set -euo pipefail
+      posix_conf=$(grep -oE '/nix/store/[^ ]+-vss-regtest-postgresql-pgbackrest\.conf' ${posixWrapper}/bin/pgbackrest-vss-regtest-postgresql | head -1)
+      s3_conf=$(grep -oE '/nix/store/[^ ]+-vss-regtest-postgresql-pgbackrest\.conf' ${s3Wrapper}/bin/pgbackrest-vss-regtest-postgresql | head -1)
+      grep -qE '^cmd=/nix/store/.+-pgbackrest-vss-regtest-postgresql-cmd$' "$posix_conf"
+      grep -qxF 'repo1-path=/mnt/backup/vss' "$posix_conf"
+      grep -qxF 'repo1-symlink=n' "$posix_conf"
+      grep -qxF 'repo1-cipher-type=aes-256-cbc' "$posix_conf"
+      if grep -qE 'cipher-pass|s3-key|repo1-type=' "$posix_conf"; then exit 1; fi
+      grep -qE '^cmd=/nix/store/.+-pgbackrest-vss-regtest-postgresql-cmd$' "$s3_conf"
+      grep -qxF 'repo1-type=s3' "$s3_conf"
+      grep -qxF 'repo1-path=/lsp-vss' "$s3_conf"
+      grep -qxF 'repo1-s3-bucket=vss-backups' "$s3_conf"
+      grep -qxF 'repo1-s3-endpoint=s3.example.test:7070' "$s3_conf"
+      grep -qxF 'repo1-s3-region=us-east-1' "$s3_conf"
+      grep -qxF 'repo1-s3-uri-style=path' "$s3_conf"
+      grep -qxF 'repo1-cipher-type=aes-256-cbc' "$s3_conf"
+      grep -qxF 'repo1-storage-ca-file=/etc/ssl/certs/s3-ca.crt' "$s3_conf"
+      if grep -qE 'repo1-symlink|cipher-pass|s3-key' "$s3_conf"; then exit 1; fi
+      touch $out
+    ''
   else
     "echo ${lib.escapeShellArg (builtins.toJSON wrong)} >&2; exit 1"
 )
