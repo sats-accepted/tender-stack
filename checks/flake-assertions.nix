@@ -90,6 +90,7 @@ let
     ]).config;
 
   lsps2Terms = {
+    enable = true;
     openingFeePpm = 10000;
     minOpeningFeeMsat = 0;
     minPaymentSizeMsat = 1010102;

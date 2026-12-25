@@ -57,8 +57,7 @@ let
   octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
   ipv4 = "${octet}(\\.${octet}){3}";
 
-  # spec 05 fixes the LSP's admin API at 13536 on regtest; the forwarder and the export must follow it.
-  lspGrpc = 13536;
+  lspGrpc = lsp.grpc.port;
 
   ports = {
     lspGrpc = 13537;

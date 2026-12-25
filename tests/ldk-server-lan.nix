@@ -16,6 +16,7 @@
         firewall.interfaces = [ "eth1" ];
         rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
         lsps2 = {
+          enable = true;
           openingFeePpm = 10000;
           minOpeningFeeMsat = 0;
           minPaymentSizeMsat = 1010102;

@@ -22,6 +22,8 @@ let
   octet = "(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
   ipv4Re = "^${octet}\\.${octet}\\.${octet}\\.${octet}$";
   prefixRe = "^(0|[1-9][0-9]{0,2})$";
+  dnsLabel = "[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?";
+  dnsRe = "^${dnsLabel}(\\.${dnsLabel})*$";
 
   hexDigit = {
     "0" = 0;
@@ -247,6 +249,26 @@ let
       in
       "${left}::${right}";
 
+  # OpenSSL formats IPv6 SANs as 8 uncompressed hex groups without leading zeros (checked 2026-12-25).
+  expandIPv6 =
+    s:
+    let
+      groups = parseIPv6 s;
+    in
+    if groups == null then
+      throw "address.expandIPv6: invalid IPv6 address `${toString s}`"
+    else
+      concatStringsSep ":" (map toHexLower groups);
+
+  # RFC 1123/3696: reject all-numeric final label so mistyped IPv4 like 999.0.0.1 does not match DNS.
+  isDnsHostname =
+    s:
+    builtins.isString s
+    && builtins.stringLength s >= 1
+    && builtins.stringLength s <= 253
+    && match dnsRe s != null
+    && match "(^|.*\\.)[0-9]+$" s == null;
+
   isCIDR =
     s:
     if !builtins.isString s then
@@ -274,12 +296,18 @@ let
 in
 {
   inherit
+    expandIPv6
+    isDnsHostname
     isIPv4
     isIPv6
     isLoopback
     isWildcard
     normalizeIPv6
     ;
+
+  dnsHostnameType = types.addCheck types.str isDnsHostname // {
+    description = "DNS hostname (RFC 1123/3696, non-numeric final label)";
+  };
 
   ipType = types.addCheck types.str (s: isIPv4 s || (isIPv6 s && !isLinkLocal s)) // {
     description = "IPv4 or non-link-local IPv6 address (excluding ::ffff:0:0/96 and fe80::/10)";

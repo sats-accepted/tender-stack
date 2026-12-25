@@ -4,16 +4,18 @@
 
 The first caller is an ldk-node client using LSPS2 on the LAN: a wallet
 with one channel to its LSP, whose first receive opens that channel and
-whose later receives grow it. `nixosModules.ldk-server` runs the LSP's
-own Lightning node for it: LDK Server built from our fork, which serves
-LSPS2 (bLIP-52) JIT channels and, once a client has a channel, splices
-the LSP's funds into it instead of opening a second one. One instance
-runs per network: mutinynet (a custom signet), signet, testnet4 and
-regtest.
+whose later receives grow it. `nixosModules.ldk-server` runs an LDK
+Server Lightning node per network (mutinynet, signet, testnet4 and
+regtest): by default `packages.ldk-server-upstream` (a plain or routing
+node with `lsps2.enable = false`), and with `lsps2.enable = true` our
+fork (`packages.ldk-server`), which serves LSPS2 (bLIP-52) JIT channels
+and, once a client has a channel, splices the LSP's funds into it
+instead of opening a second one.
 
-The package is the fork's tag `tender-lsp-5` (7da514d, branch
-`wallet-0.3`, LDK 0.3), built with `experimental-lsps2-support`. Of the
-fork, only tagged revs are packaged.
+The LSPS2 package (`packages.ldk-server`) is the fork's tag
+`tender-lsp-5` (7da514d, branch `wallet-0.3`, LDK 0.3), built with
+`experimental-lsps2-support`. Of the fork, only tagged revs are
+packaged.
 
 `packages.ldk-server-upstream` is upstream LDK Server built without
 `experimental-lsps2-support`, for a node that serves no LSPS2: a
@@ -53,17 +55,27 @@ Rejected:
 - `services.lsp.ldk-server.<network>.enable` runs
   `ldk-server-<network>.service` as user `ldk-server-<network>`, and
   enables `services.lsp.bitcoind.<network>`.
-- `package` (default `packages.ldk-server`, or built from the host's
-  `pkgs` when `services.lsp.useVersionLockedPkgs` is `false`) is the
-  build the unit runs, as its `bin/ldk-server`, and the CLI wrapper as
-  its `bin/ldk-server-cli`. The CLI wrapper's `util-linux` (`runuser`)
-  always follows the host's `pkgs`. A package without `passthru.lsp`
-  counts as upstream's: neither LSPS2 service nor the fork's splice keys.
-- `lsps2.enable` defaults to the package's `lsps2Service`, and
-  evaluation fails if it differs, naming `lsps2.enable`: a build with
-  LSPS2 service refuses a config without `[liquidity.lsps2_service]`,
-  and one without it parses the section and ignores it. Off, the file
-  has no `[liquidity]` table and no other `lsps2` option is read.
+- `package` defaults to `packages.ldk-server` when `lsps2.enable` is on
+  and to `packages.ldk-server-upstream` when it is off (or built from
+  the host's `pkgs` when `services.lsp.useVersionLockedPkgs` is `false`).
+  It is the build the unit runs, as its `bin/ldk-server`, and the CLI
+  wrapper as its `bin/ldk-server-cli`. The CLI wrapper's `util-linux`
+  (`runuser`) always follows the host's `pkgs`. A package without
+  `passthru.lsp` counts as upstream's: neither LSPS2 service nor the
+  fork's splice keys.
+- `lsps2.enable` defaults to `false`, and evaluation fails if it
+  disagrees with `package`'s `lsps2Service`: a build with LSPS2 service
+  refuses a config without `[liquidity.lsps2_service]`, and one without
+  it parses the section and ignores it. Off, the file has no
+  `[liquidity]` table; a package declaring `lsps2Service` fails
+  evaluation (instructing `lsps2.enable = true` for an existing LSPS2
+  node and warning that switching an existing fork state directory to
+  `packages.ldk-server-upstream` is untested and unsafe), and setting
+  any other `lsps2.*` option (even explicitly to its default value,
+  detected via `highestPrio < mkOptionDefault.priority`) fails
+  evaluation (instructing `lsps2.enable = true` for an existing LSPS2
+  node, or removing the option if the node has never run the fork, with
+  the same state-directory warning).
 - `lsps2.inboundSpliceMinDepth` and `existingClientBuys` are the fork's
   keys. With a package that declares `lsps2Service` and `lsps2Splice`
   they default to the values below; otherwise to null, and evaluation
@@ -128,17 +140,36 @@ Rejected:
     keeps the LSP from locking a splice on the client's unconfirmed
     inputs: with a client that locks at once too, a double-spend of them
     would void the splice the channel then runs on (inferred, untested;
-    Evidence). `advertise_service` is false and no token is required.
+    Evidence). `lsps2.advertiseService` (default `false`) writes
+    `advertise_service`, and no token is required.
     Evaluation fails if `minPaymentSizeMsat` is above
     `maxPaymentSizeMsat`.
-  - `enable_zero_fee_commitments = true`: a channel with a peer that
-    supports zero-fee commitments uses them, others fall back to anchors.
+  - `enable_zero_fee_commitments` from `zeroFeeCommitments` (default
+    `true`): a channel with a peer that supports zero-fee commitments
+    uses them, others fall back to anchors.
   - `alias` (default unset) names the node in gossip, with
-    `announcement_addresses = []`, so its announcement carries no address
-    and the listening address never reaches gossip. Without an alias the
-    node announces neither itself nor a channel.
+    `announcement_addresses` from `announcementAddresses` (default `[]`,
+    so the announcement carries no address and the listening address
+    never reaches gossip; stricter than `SocketAddress::from_str`,
+    rejecting `_`, port 0, and numeric-TLD hostnames such as
+    `999.0.0.1:9735` across `ipv4:port`, `[ipv6]:port`, 56-char base32
+    v3 `.onion:port` and `hostname:port`). Evaluation fails if
+    `announcementAddresses` is non-empty without `alias`, or if it names
+    more than one DNS hostname (BOLT #7 forbids announcing more than one
+    `type 5` DNS hostname; IPv4, IPv6, and `.onion` v3 entries do not
+    count toward this cap). Without an alias the node announces neither
+    itself nor a channel.
   - `rgs_server_url` from `rgsServerUrl` (default unset).
-  - Logs go to the journal at `Info`, not to a file.
+  - Logs go to the journal at `logLevel` (`"Off"`, `"Error"`, `"Warn"`,
+    `"Info"`, `"Debug"` or `"Trace"`, default `"Info"`), not to a file.
+  - `tls.hosts` from `grpc.tlsHosts` (default `[]`, omitted when empty):
+    IPv4, non-link-local IPv6 (excluding `::ffff:0:0/96` and
+    `fe80::/10`), or RFC 1123/3696 DNS hostnames rejecting all-numeric
+    final labels. When non-empty and
+    `/var/lib/ldk-server-<network>/tls.crt` already exists, an
+    `ExecStartPre` guard (`ldk-server-<network>-tls-check`) checks every
+    configured host as a whole SAN token (case-insensitive DNS,
+    uncompressed 8-group IPv6 matching OpenSSL) before starting.
 - An LDK Node client that names the LSP finds LSPS2 over LSPS0 (bLIP-50
   `lsps0.list_protocols`, answered `[2]`). For a payment P within
   `minPaymentSizeMsat` and `maxPaymentSizeMsat` it gets a JIT invoice
@@ -206,9 +237,9 @@ Rejected:
   `bindAddress` is beyond loopback with `firewall.managed` on (default
   `true`) and `networking.firewall.enable` off, or if
   `firewall.interfaces` is set with `firewall.managed = false`.
-- The admin API (gRPC, TLS, macaroons) listens on 127.0.0.1 alone:
-  mutinynet 33536, testnet4 43536, signet 53536, regtest 13536.
-  `ldk-server-cli-<network>`, run as
+- The admin API (gRPC, TLS, macaroons) listens on 127.0.0.1 alone at
+  `grpc.port` (defaults: mutinynet 33536, testnet4 43536, signet 53536,
+  regtest 13536). `ldk-server-cli-<network>`, run as
   root, runs the CLI as the node's user with the node's configuration,
   so it finds the certificate and the admin macaroon.
 
@@ -351,6 +382,14 @@ does not own:
   while it was held (Evidence).
 - bitcoind is down when the node starts: the node fails to build and
   systemd retries every 30 s (inferred).
+- A host is added to `grpc.tlsHosts` while
+  `/var/lib/ldk-server-<network>/tls.crt` already exists: `ldk-server`
+  does not regenerate an existing certificate while both `tls.crt` and
+  `tls.key` exist (`ldk-server/src/util/tls.rs:59-61`),
+  so `ldk-server-<network>-tls-check` fails start naming the missing
+  SAN(s). Removing a host passes and leaves the old SAN in the
+  certificate. Stop `ldk-server-<network>.service`, remove `tls.crt` and
+  `tls.key`, and start the unit to regenerate.
 
 ## Constraints
 
@@ -360,10 +399,9 @@ does not own:
 - Default P2P ports 39735 (mutinynet), 49735 (testnet4) and 59735
   (signet), and gRPC ports 33536 (mutinynet), 43536 (testnet4) and
   53536 (signet), fall inside Linux's default ephemeral port range
-  (32768-60999, `net.ipv4.ip_local_port_range`). P2P ports can be
-  reserved in `net.ipv4.ip_local_reserved_ports` or overridden via
-  `port`; gRPC ports are fixed and use
-  `net.ipv4.ip_local_reserved_ports`.
+  (32768-60999, `net.ipv4.ip_local_port_range`). Both P2P (`port`) and
+  gRPC (`grpc.port`) ports can be reserved in
+  `net.ipv4.ip_local_reserved_ports` or overridden.
 - LSPS2 support is an experimental feature, upstream's, and the splice
   keys are the fork's; the fork's maintainer cuts the tags
   `packages.ldk-server` packages.
@@ -1145,6 +1183,34 @@ below at their new lines.
   default ports, rendered TOML `network` fields, and `mainnet`
   omission; `checks/flake-assertions.nix` verifies zero TCP port
   collisions across all enabled modules.
+- Checked 2026-12-25: nixpkgs `lib/modules.nix:1257,1324,1423,1630,1634`
+  exposes `highestPrio` on options (`9999` when undefined, `1500` for
+  `mkOptionDefault`, `100` for plain definitions). In `ldk-server`
+  (`7da514d` and upstream `fa329db`), `ldk-server/src/main.rs:323`
+  passes `storage_dir` to `get_or_generate_tls_config`
+  (`ldk-server/src/util/tls.rs:53-73,116-120,268-298`), which generates
+  `tls.crt`/`tls.key` only when missing;
+  `ldk-server/src/util/config.rs:246-252`, `:465-480`, `:563-572`,
+  `:779-791`, and `:835-850` parse `[tls]`, `announcement_addresses`,
+  `log.level` (`LevelFilter::from_str`), `enable_zero_fee_commitments`,
+  and `grpc_service_address`. Vendored `lightning` `0.3.0-rc5` parses
+  `SocketAddress` (`src/ln/msgs.rs:1285-1309,1344-1369`) and checks
+  hostnames with `Hostname::str_is_valid_hostname`
+  (`src/util/ser.rs:1768-1771`, allowing `_`). BOLT #7, "The
+  `node_announcement` Message", "Requirements" (checked 2026-12-25):
+  the origin node "MUST NOT create an address descriptor with `port`
+  equal to 0" and "MUST NOT announce more than one `type 5` DNS
+  hostname."; a receiving node, "if more than one `type 5` address is
+  announced: SHOULD ignore the additional data. MUST not forward the
+  `node_announcement`." `openssl x509 -noout -ext subjectAltName`
+  prints IPv6 SANs as eight uncompressed hex groups without leading
+  zeros (`FD00:0:0:0:0:0:0:1`, `0:0:0:0:0:0:0:1`).
+  `checks/address-tests.nix` pins `expandIPv6` and `dnsHostnameType`;
+  `tests/ldk-server-assertions.nix` pins the bare upstream default,
+  anti-downgrade assertions, `announcementAddresses`/`tlsHosts` types,
+  the BOLT #7 DNS cap, and rendered TOML keys; `tests/ldk-server.nix`
+  verifies the `bare` node and whole-token SAN-mismatch
+  refusal/regeneration on `tls`.
 
 ## Open questions
 

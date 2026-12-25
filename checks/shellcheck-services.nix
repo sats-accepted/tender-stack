@@ -36,7 +36,12 @@ let
           };
           ldk-server.mutinynet = {
             enable = true;
+            grpc.tlsHosts = [
+              "lsp.example.test"
+              "fd00::1"
+            ];
             lsps2 = {
+              enable = true;
               openingFeePpm = 10000;
               minOpeningFeeMsat = 0;
               minPaymentSizeMsat = 1010102;
@@ -144,6 +149,7 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-bitcoind-mutinynet-await-binds'
     '*-esplora-mutinynet-cookie'
     '*-rgs-mutinynet-freshness-check'
+    '*-ldk-server-mutinynet-tls-check'
     '*-ldk-server-mutinynet-start'
     '*-ldk-server-mutinynet-rpc-password'
     '*/bin/ldk-server-cli-mutinynet'

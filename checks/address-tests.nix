@@ -210,6 +210,45 @@ let
         "::1:60401"
       ];
     };
+    testExpandIPv6 = {
+      expr = map address.expandIPv6 [
+        "fd00::1"
+        "::1"
+        "::"
+        "2001:0db8:0000:0001::000a"
+      ];
+      expected = [
+        "fd00:0:0:0:0:0:0:1"
+        "0:0:0:0:0:0:0:1"
+        "0:0:0:0:0:0:0:0"
+        "2001:db8:0:1:0:0:0:a"
+      ];
+    };
+    testDnsHostnameType = {
+      expr = {
+        valid = map address.dnsHostnameType.check [
+          "localhost"
+          "Lsp.Example.Test"
+          "node1.example.com"
+          "a-b.c2"
+        ];
+        invalid = map address.dnsHostnameType.check [
+          "999.0.0.1"
+          "127.0.0.1"
+          "foo.123"
+          "12345"
+          ""
+          "-bad.com"
+          "bad-.com"
+          "bad host"
+          "foo..bar"
+        ];
+      };
+      expected = {
+        valid = lib.replicate 4 true;
+        invalid = lib.replicate 9 false;
+      };
+    };
   };
 in
 pkgs.runCommand "address-tests" { } (

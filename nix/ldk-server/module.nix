@@ -1,7 +1,8 @@
-# Spec 05: the LSP's Lightning node, LDK Server serving LSPS2 when its build does, one per network over services.lsp.bitcoind's RPC.
+# Spec 05: the LSP's Lightning node, LDK Server serving LSPS2 when lsps2.enable is on, one per network over services.lsp.bitcoind's RPC.
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }:
@@ -9,25 +10,34 @@ let
   inherit (lib)
     attrNames
     concatMap
+    concatStringsSep
+    escapeShellArg
     filter
     filterAttrs
     genAttrs
+    getExe
     getExe'
+    hasSuffix
     literalMD
     mapAttrs
     mapAttrs'
     mapAttrsToList
+    match
     mkEnableOption
     mkMerge
     mkOption
+    mkOptionDefault
     nameValuePair
     optionalAttrs
     optionals
+    toIntBase10
+    toLower
     types
     ;
 
   cfg = config.services.lsp.ldk-server;
   hardening = import ../hardening.nix;
+  address = import ../address.nix lib;
   listener = import ../listener.nix lib;
   # A capability the package declares in passthru.lsp; one without it counts as upstream's.
   has = name: capability: cfg.${name}.package.lsp.${capability} or false == true;
@@ -137,6 +147,110 @@ let
       "gettxout"
     ];
 
+  isPortNumber =
+    portStr:
+    let
+      p = toIntBase10 portStr;
+    in
+    p >= 1 && p <= 65535;
+  # Stricter than lightning SocketAddress::from_str (0.3.0-rc5 src/ln/msgs.rs:1285-1309, 1344-1369): rejects _, port 0, and numeric-TLD hostnames.
+  isSocketAddress =
+    s:
+    if !builtins.isString s then
+      false
+    else
+      let
+        v6 = match "^\\[([0-9a-fA-F:]+)]:([1-9][0-9]{0,4})$" s;
+        plain = match "^([^:]+):([1-9][0-9]{0,4})$" s;
+      in
+      if v6 != null then
+        let
+          host = builtins.elemAt v6 0;
+          port = builtins.elemAt v6 1;
+        in
+        address.isIPv6 host && address.ipType.check host && isPortNumber port
+      else if plain != null then
+        let
+          host = builtins.elemAt plain 0;
+          port = builtins.elemAt plain 1;
+        in
+        isPortNumber port
+        && (
+          address.isIPv4 host
+          || (
+            if hasSuffix ".onion" (toLower host) then
+              match "^[a-z2-7A-Z]{56}\\.onion$" host != null
+            else
+              address.isDnsHostname host
+          )
+        )
+      else
+        false;
+  socketAddressType = types.addCheck types.str isSocketAddress // {
+    description = "Lightning SocketAddress (ipv4:port, [ipv6]:port, v3 .onion:port, or hostname:port)";
+  };
+  isDnsSocketAddress =
+    s:
+    let
+      plain = match "^([^:]+):([1-9][0-9]{0,4})$" s;
+    in
+    plain != null
+    && (
+      let
+        host = builtins.elemAt plain 0;
+      in
+      !address.isIPv4 host && !(hasSuffix ".onion" (toLower host)) && address.isDnsHostname host
+    );
+
+  expectedSanToken =
+    h:
+    if address.isIPv4 h then
+      "ip address:${h}"
+    else if address.isIPv6 h then
+      "ip address:${address.expandIPv6 h}"
+    else
+      "dns:${toLower h}";
+
+  # ldk-server does not regenerate tls.crt while both tls.crt and tls.key exist (ldk-server/src/util/tls.rs:59-61).
+  checkTls =
+    name:
+    pkgs.writeShellScript "${user name}-tls-check" ''
+      set -euo pipefail
+      cert=${escapeShellArg "${stateDir name}/tls.crt"}
+      key=${escapeShellArg "${stateDir name}/tls.key"}
+      if [ ! -f "$cert" ]; then
+        exit 0
+      fi
+      ext=$(${getExe pkgs.openssl} x509 -in "$cert" -noout -ext subjectAltName)
+      declare -A have=()
+      while IFS= read -r line; do
+        case "$line" in
+          *"Subject Alternative Name"*) continue ;;
+        esac
+        IFS=',' read -r -a entries <<< "$line"
+        for entry in "''${entries[@]}"; do
+          tok="''${entry#"''${entry%%[![:space:]]*}"}"
+          tok="''${tok%"''${tok##*[![:space:]]}"}"
+          if [ -n "$tok" ]; then
+            have["''${tok,,}"]=1
+          fi
+        done
+      done <<< "$ext"
+      missing=()
+      ${concatStringsSep "\n" (
+        map (h: ''
+          if [ -z "''${have[${escapeShellArg (expectedSanToken h)}]:-}" ]; then
+            missing+=(${escapeShellArg h})
+          fi
+        '') cfg.${name}.grpc.tlsHosts
+      )}
+      if [ "''${#missing[@]}" -gt 0 ]; then
+        echo "${user name}: $cert is missing configured SAN(s): ''${missing[*]}" >&2
+        echo "Stop ${user name}.service, remove $cert and $key, and start ${user name}.service to regenerate." >&2
+        exit 1
+      fi
+    '';
+
   # The RPC password is absent: it arrives in the environment, from a credential.
   configFile =
     name: network:
@@ -149,18 +263,18 @@ let
         node = {
           network = network.lsNetwork;
           listening_addresses = [ (listener.hostPort c) ];
-          grpc_service_address = "127.0.0.1:${toString network.grpcPort}";
-          enable_zero_fee_commitments = true;
+          grpc_service_address = "127.0.0.1:${toString c.grpc.port}";
+          enable_zero_fee_commitments = c.zeroFeeCommitments;
         }
         # Otherwise ldk-node announces the listening address; without an alias it refuses the empty list.
         // optionalAttrs (c.alias != null) {
           inherit (c) alias;
-          announcement_addresses = [ ];
+          announcement_addresses = c.announcementAddresses;
         }
         // optionalAttrs (c.rgsServerUrl != null) { rgs_server_url = c.rgsServerUrl; };
         storage.disk.dir_path = stateDir name;
         log = {
-          level = "Info";
+          level = c.logLevel;
           log_to_file = false;
         };
         bitcoind = {
@@ -168,9 +282,12 @@ let
           rpc_user = user name;
         };
       }
+      // optionalAttrs (c.grpc.tlsHosts != [ ]) {
+        tls.hosts = c.grpc.tlsHosts;
+      }
       // optionalAttrs l.enable {
         liquidity.lsps2_service = {
-          advertise_service = false;
+          advertise_service = l.advertiseService;
           channel_opening_fee_ppm = l.openingFeePpm;
           min_channel_opening_fee_msat = l.minOpeningFeeMsat;
           min_payment_size_msat = l.minPaymentSizeMsat;
@@ -238,20 +355,64 @@ in
     }
   ];
 
-  options.services.lsp.ldk-server = mapAttrs (name: _: {
-    enable = mkEnableOption "the LSP's Lightning node for ${name}, serving LSPS2 JIT channels when its package does, over services.lsp.bitcoind.${name}'s RPC, which it enables";
+  options.services.lsp.ldk-server = mapAttrs (name: network: {
+    enable = mkEnableOption "the LSP's Lightning node for ${name}, defaulting to upstream LDK Server without LSPS2 unless `lsps2.enable` is true, over services.lsp.bitcoind.${name}'s RPC, which it enables";
 
     package = mkOption {
       type = types.package;
-      default = config.services.lsp.internal.packages.ldk-server;
-      defaultText = literalMD "this flake's `packages.ldk-server`, or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false";
-      description = "LDK Server for ${name}, run as its `bin/ldk-server` and `bin/ldk-server-cli`. The default is the fork's, built with LSPS2 service and taking the fork's splice keys, which upstream lacks; `packages.ldk-server-upstream` serves no LSPS2. A build declares both in `passthru.lsp.lsps2Service` and `passthru.lsp.lsps2Splice`, and one without them counts as upstream's without LSPS2.";
+      default =
+        if cfg.${name}.lsps2.enable then
+          config.services.lsp.internal.packages.ldk-server
+        else
+          config.services.lsp.internal.packages.ldk-server-upstream;
+      defaultText = literalMD "`packages.ldk-server` when `lsps2.enable` is true, else `packages.ldk-server-upstream` (or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false)";
+      description = "LDK Server for ${name}, run as its `bin/ldk-server` and `bin/ldk-server-cli`. Defaults to the LSPS2 fork build when `lsps2.enable` is true, and to `packages.ldk-server-upstream` otherwise. A build declares capabilities in `passthru.lsp.lsps2Service` and `passthru.lsp.lsps2Splice`; one without them counts as upstream's without LSPS2.";
     };
 
     alias = mkOption {
       type = types.nullOr (types.strMatching ".{1,32}");
       default = null;
       description = "Node alias in gossip. Without one the node cannot announce a channel.";
+    };
+
+    announcementAddresses = mkOption {
+      type = types.listOf socketAddressType;
+      default = [ ];
+      example = [ "203.0.113.10:9735" ];
+      description = "Public P2P socket addresses announced in gossip (`ipv4:port`, `[ipv6]:port`, v3 `.onion:port`, or `hostname:port`). Requires `alias`.";
+    };
+
+    zeroFeeCommitments = mkOption {
+      type = types.bool;
+      default = true;
+      description = "`node.enable_zero_fee_commitments`: negotiate zero-fee commitments with peers that support them.";
+    };
+
+    logLevel = mkOption {
+      type = types.enum [
+        "Off"
+        "Error"
+        "Warn"
+        "Info"
+        "Debug"
+        "Trace"
+      ];
+      default = "Info";
+      description = "`log.level`: log verbosity sent to the journal.";
+    };
+
+    grpc = {
+      port = mkOption {
+        type = types.port;
+        default = network.grpcPort;
+        description = "Loopback port for the gRPC admin API (`node.grpc_service_address`).";
+      };
+      tlsHosts = mkOption {
+        type = types.listOf (types.either address.ipType address.dnsHostnameType);
+        default = [ ];
+        example = [ "lsp.example.test" ];
+        description = "Extra DNS hostnames or IPv4/non-link-local IPv6 SANs for the generated gRPC TLS certificate (`tls.hosts`). Adding a host while `tls.crt` already exists fails start until `tls.crt` and `tls.key` are removed.";
+      };
     };
 
     rgsServerUrl = mkOption {
@@ -276,11 +437,11 @@ in
     };
 
     lsps2 = {
-      enable = mkOption {
+      enable = mkEnableOption "LSPS2 JIT channels, writing `[liquidity.lsps2_service]` and defaulting `package` to the LSPS2 fork build";
+      advertiseService = mkOption {
         type = types.bool;
-        default = has name "lsps2Service";
-        defaultText = literalMD "whether `package` declares `passthru.lsp.lsps2Service`";
-        description = "Serve LSPS2 JIT channels, writing `[liquidity.lsps2_service]`. It must match the package: a build with LSPS2 service refuses a config without the section, and one without it ignores the section. Off, no other `lsps2` option is read.";
+        default = false;
+        description = "`advertise_service`: advertise LSPS2 service support in node announcements.";
       };
       openingFeePpm = mkOption {
         type = u32;
@@ -343,24 +504,29 @@ in
           wantedBy = [ "multi-user.target" ];
           wants = [ "bitcoind-${name}.service" ];
           after = [ "bitcoind-${name}.service" ];
-          serviceConfig = hardening // {
-            Type = "notify";
-            ExecStart = start name network;
-            User = user name;
-            Group = user name;
-            StateDirectory = user name;
-            StateDirectoryMode = "0700";
-            LoadCredential = "rpc-password:${passwordFile name}";
-            Restart = "always";
-            RestartSec = 30;
-            PrivateUsers = true;
-            RestrictAddressFamilies = [
-              "AF_INET"
-              "AF_INET6"
-              "AF_UNIX"
-            ];
-            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
-          };
+          serviceConfig =
+            hardening
+            // {
+              Type = "notify";
+              ExecStart = start name network;
+              User = user name;
+              Group = user name;
+              StateDirectory = user name;
+              StateDirectoryMode = "0700";
+              LoadCredential = "rpc-password:${passwordFile name}";
+              Restart = "always";
+              RestartSec = 30;
+              PrivateUsers = true;
+              RestrictAddressFamilies = [
+                "AF_INET"
+                "AF_INET6"
+                "AF_UNIX"
+              ];
+              SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+            }
+            // optionalAttrs (cfg.${name}.grpc.tlsHosts != [ ]) {
+              ExecStartPre = checkTls name;
+            };
         }
       ) enabled)
       (mapAttrs' (
@@ -407,12 +573,20 @@ in
       }
       ++ [
         {
+          assertion = c.announcementAddresses == [ ] || c.alias != null;
+          message = "services.lsp.ldk-server.${name}.announcementAddresses requires alias to be set: ldk-node refuses announcement_addresses without an alias.";
+        }
+        {
+          assertion = builtins.length (filter isDnsSocketAddress c.announcementAddresses) <= 1;
+          message = "services.lsp.ldk-server.${name}.announcementAddresses names more than one DNS hostname: BOLT #7 forbids announcing more than one type 5 DNS hostname.";
+        }
+        {
           assertion = !c.lsps2.enable || has name "lsps2Service";
           message = "services.lsp.ldk-server.${name}.lsps2.enable is on, but package does not declare passthru.lsp.lsps2Service, and a build without LSPS2 ignores the section: use packages.ldk-server, or turn lsps2.enable off.";
         }
         {
           assertion = c.lsps2.enable || !has name "lsps2Service";
-          message = "services.lsp.ldk-server.${name}.lsps2.enable is off, but package serves LSPS2 (passthru.lsp.lsps2Service), and such a build refuses a config without [liquidity.lsps2_service]: turn lsps2.enable on with its schedule, or use packages.ldk-server-upstream.";
+          message = "services.lsp.ldk-server.${name}.lsps2.enable is off, but package serves LSPS2 (passthru.lsp.lsps2Service), and such a build refuses a config without [liquidity.lsps2_service]: set services.lsp.ldk-server.${name}.lsps2.enable = true for an existing LSPS2 node; switching an existing fork state directory to packages.ldk-server-upstream is untested and unsafe (specs/05-ldk-server.md).";
         }
         {
           assertion = !c.lsps2.enable || c.lsps2.minPaymentSizeMsat <= c.lsps2.maxPaymentSizeMsat;
@@ -428,6 +602,13 @@ in
           message = "services.lsp.ldk-server.${name}.lsps2.existingClientBuys is \"splice_or_fail\" with clientTrustsLsp on, which rules out every splice, so the build refuses it: set existingClientBuys to \"splice_or_open\" or \"open\", or turn clientTrustsLsp off.";
         }
       ]
+      ++ map (opt: {
+        assertion =
+          c.lsps2.enable
+          ||
+            options.services.lsp.ldk-server.${name}.lsps2.${opt}.highestPrio >= (mkOptionDefault null).priority;
+        message = "services.lsp.ldk-server.${name}.lsps2.${opt} is set while lsps2.enable is off: set services.lsp.ldk-server.${name}.lsps2.enable = true for an existing LSPS2 node, or remove it if this node has never run the fork; switching an existing fork state directory to packages.ldk-server-upstream is untested and unsafe (specs/05-ldk-server.md).";
+      }) (filter (k: k != "enable") (attrNames options.services.lsp.ldk-server.${name}.lsps2))
       ++ map (k: {
         assertion = !c.lsps2.enable || c.lsps2.${k.option} == null || splices name;
         message = "services.lsp.ldk-server.${name}.lsps2.${k.option} is set, but package does not declare passthru.lsp.lsps2Splice, and a build without the fork's splice keys refuses `${k.key}`: unset it, or use packages.ldk-server.";

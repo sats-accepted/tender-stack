@@ -8,6 +8,7 @@ let
       enable = true;
       rpc.passwordFile = lib.mkDefault "/run/secrets/ldk-server-regtest-rpc-password";
       lsps2 = {
+        enable = lib.mkDefault true;
         openingFeePpm = 10000;
         minOpeningFeeMsat = 0;
         minPaymentSizeMsat = lib.mkDefault 1010102;
@@ -17,6 +18,29 @@ let
     };
     system.stateVersion = lib.trivial.release;
   };
+
+  bareConfigWith =
+    settings:
+    (pkgs.nixos [
+      module
+      {
+        services.lsp.ldk-server.regtest = {
+          enable = true;
+          rpc.passwordFile = lib.mkDefault "/run/secrets/ldk-server-regtest-rpc-password";
+        };
+        system.stateVersion = lib.trivial.release;
+      }
+      settings
+    ]).config;
+
+  bareFailing =
+    settings:
+    lib.filter (
+      a: !a.assertion && lib.hasPrefix "services.lsp.ldk-server." a.message
+    ) (bareConfigWith settings).assertions;
+
+  bareFailingOpts =
+    settings: map (a: lib.head (lib.splitString " " a.message)) (bareFailing settings);
 
   configWith =
     settings:
@@ -106,10 +130,6 @@ let
       });
       expected = [ ];
     };
-    testForkLsps2 = {
-      expr = (lsps2Of { }).enable;
-      expected = true;
-    };
     testForkSplices = {
       expr = splices (lsps2Of { });
       expected = [
@@ -139,18 +159,107 @@ let
       expected = [ ];
     };
     testForkLsps2Off = {
-      expr = failing (regtest {
-        lsps2.enable = false;
-      });
-      expected = [ "services.lsp.ldk-server.regtest.lsps2.enable" ];
+      expr =
+        let
+          hits = bareFailing (regtest {
+            package = lsps2Only;
+          });
+          msg = (lib.head hits).message;
+        in
+        {
+          opts = map (a: lib.head (lib.splitString " " a.message)) hits;
+          instructsEnable = lib.hasInfix "lsps2.enable = true" msg;
+          warnsUpstream = lib.hasInfix "ldk-server-upstream" msg;
+        };
+      expected = {
+        opts = [ "services.lsp.ldk-server.regtest.lsps2.enable" ];
+        instructsEnable = true;
+        warnsUpstream = true;
+      };
     };
-    testUpstreamLsps2 = {
-      expr = (lsps2Of { package = upstream; }).enable;
-      expected = false;
+    testBareDefaultsToUpstream = {
+      expr =
+        let
+          cfg = bareConfigWith { };
+        in
+        {
+          failing = bareFailingOpts { };
+          lsps2 = cfg.services.lsp.ldk-server.regtest.lsps2.enable;
+          isUpstream =
+            cfg.services.lsp.ldk-server.regtest.package.drvPath
+            == cfg.services.lsp.internal.packages.ldk-server-upstream.drvPath;
+          splices = splices cfg.services.lsp.ldk-server.regtest.lsps2;
+        };
+      expected = {
+        failing = [ ];
+        lsps2 = false;
+        isUpstream = true;
+        splices = [
+          null
+          null
+        ];
+      };
+    };
+    testLsps2EnableDefaultsToFork = {
+      expr =
+        let
+          cfg = configWith { };
+        in
+        {
+          failing = failing { };
+          isFork =
+            cfg.services.lsp.ldk-server.regtest.package.drvPath
+            == cfg.services.lsp.internal.packages.ldk-server.drvPath;
+        };
+      expected = {
+        failing = [ ];
+        isFork = true;
+      };
+    };
+    testLsps2OptionWithoutEnableFails = {
+      expr =
+        let
+          hits = bareFailing (regtest {
+            lsps2.openingFeePpm = 10000;
+          });
+        in
+        {
+          opts = map (a: lib.head (lib.splitString " " a.message)) hits;
+          instructsEnable = lib.any (a: lib.hasInfix "lsps2.enable = true" a.message) hits;
+          offersRemove = lib.any (
+            a: lib.hasInfix "or remove it if this node has never run the fork" a.message
+          ) hits;
+          warnsUpstream = lib.any (a: lib.hasInfix "ldk-server-upstream" a.message) hits;
+        };
+      expected = {
+        opts = [ "services.lsp.ldk-server.regtest.lsps2.openingFeePpm" ];
+        instructsEnable = true;
+        offersRemove = true;
+        warnsUpstream = true;
+      };
+    };
+    testLsps2DefaultedOptionWithoutEnableFails = {
+      expr = [
+        (bareFailingOpts (regtest {
+          lsps2.minChannelLifetime = 4320;
+        }))
+        (bareFailingOpts (regtest {
+          lsps2.advertiseService = false;
+        }))
+        (bareFailingOpts (regtest {
+          lsps2.existingClientBuys = "open";
+        }))
+      ];
+      expected = [
+        [ "services.lsp.ldk-server.regtest.lsps2.minChannelLifetime" ]
+        [ "services.lsp.ldk-server.regtest.lsps2.advertiseService" ]
+        [ "services.lsp.ldk-server.regtest.lsps2.existingClientBuys" ]
+      ];
     };
     testUpstreamSplices = {
       expr = splices (lsps2Of {
         package = upstream;
+        lsps2.enable = lib.mkForce false;
       });
       expected = [
         null
@@ -160,9 +269,18 @@ let
     testUpstream = {
       expr = failing (regtest {
         package = upstream;
-        lsps2.minPaymentSizeMsat = 250000001;
+        lsps2 = {
+          enable = lib.mkForce false;
+          minPaymentSizeMsat = 250000001;
+        };
       });
-      expected = [ ];
+      expected = [
+        "services.lsp.ldk-server.regtest.lsps2.maxPaymentSizeMsat"
+        "services.lsp.ldk-server.regtest.lsps2.minOpeningFeeMsat"
+        "services.lsp.ldk-server.regtest.lsps2.minPaymentSizeMsat"
+        "services.lsp.ldk-server.regtest.lsps2.openingFeePpm"
+        "services.lsp.ldk-server.regtest.lsps2.overProvisioningPpm"
+      ];
     };
     testUpstreamLsps2On = {
       expr = failing (regtest {
@@ -174,33 +292,132 @@ let
     testUpstreamSplice = {
       expr = failing (regtest {
         package = upstream;
-        lsps2.existingClientBuys = "open";
+        lsps2 = {
+          enable = lib.mkForce false;
+          existingClientBuys = "open";
+        };
       });
-      expected = [ ];
+      expected = [
+        "services.lsp.ldk-server.regtest.lsps2.existingClientBuys"
+        "services.lsp.ldk-server.regtest.lsps2.maxPaymentSizeMsat"
+        "services.lsp.ldk-server.regtest.lsps2.minOpeningFeeMsat"
+        "services.lsp.ldk-server.regtest.lsps2.minPaymentSizeMsat"
+        "services.lsp.ldk-server.regtest.lsps2.openingFeePpm"
+        "services.lsp.ldk-server.regtest.lsps2.overProvisioningPpm"
+      ];
     };
-    # Neither the schedule nor anything else in lsps2 is defined: none may be read.
     testUpstreamWithoutSchedule = {
       expr =
         let
-          inherit
-            (pkgs.nixos [
-              module
-              {
-                services.lsp.ldk-server.regtest = {
-                  enable = true;
-                  package = upstream;
-                  rpc.passwordFile = "/run/secrets/ldk-server-regtest-rpc-password";
-                };
-                system.stateVersion = lib.trivial.release;
-              }
-            ])
-            config
-            ;
+          cfg = bareConfigWith (regtest {
+            package = upstream;
+          });
         in
-        builtins.seq config.systemd.services.ldk-server-regtest.serviceConfig.ExecStart.text (
-          lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.ldk-server." a.message) config.assertions
+        builtins.seq cfg.systemd.services.ldk-server-regtest.serviceConfig.ExecStart.text (
+          lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.ldk-server." a.message) cfg.assertions
         );
       expected = [ ];
+    };
+    testAnnouncementAddressesWithoutAliasFails = {
+      expr = bareFailingOpts (regtest {
+        announcementAddresses = [ "192.0.2.1:9735" ];
+      });
+      expected = [ "services.lsp.ldk-server.regtest.announcementAddresses" ];
+    };
+    testAnnouncementAddressesMultipleDnsFails = {
+      expr = [
+        (bareFailingOpts (regtest {
+          alias = "lsp";
+          announcementAddresses = [
+            "a.example.test:9735"
+            "b.example.test:9735"
+          ];
+        }))
+        (bareFailingOpts (regtest {
+          alias = "lsp";
+          announcementAddresses = [
+            "a.example.test:9735"
+            "192.0.2.1:9735"
+            "[2001:db8::1]:9735"
+            "${lib.strings.replicate 56 "a"}.onion:9735"
+          ];
+        }))
+      ];
+      expected = [
+        [ "services.lsp.ldk-server.regtest.announcementAddresses" ]
+        [ ]
+      ];
+    };
+    testAnnouncementAddressesTypes = {
+      expr =
+        let
+          admits =
+            v:
+            (builtins.tryEval (
+              let
+                x =
+                  (bareConfigWith (regtest {
+                    announcementAddresses = [ v ];
+                  })).services.lsp.ldk-server.regtest.announcementAddresses;
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        {
+          valid = map admits [
+            "192.0.2.1:9735"
+            "[2001:db8::1]:9735"
+            "${lib.strings.replicate 56 "a"}.onion:9735"
+            "lsp.example.test:9735"
+          ];
+          invalid = map admits [
+            "999.0.0.1:9735"
+            "192.0.2.1:0"
+            "192.0.2.1:65536"
+            "[fe80::1]:9735"
+            "short.onion:9735"
+            "not-a-socket"
+          ];
+        };
+      expected = {
+        valid = lib.replicate 4 true;
+        invalid = lib.replicate 6 false;
+      };
+    };
+    testGrpcTlsHostsTypes = {
+      expr =
+        let
+          admits =
+            v:
+            (builtins.tryEval (
+              let
+                x =
+                  (bareConfigWith (regtest {
+                    grpc.tlsHosts = [ v ];
+                  })).services.lsp.ldk-server.regtest.grpc.tlsHosts;
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        {
+          valid = map admits [
+            "Lsp.Example.Test"
+            "fd00::1"
+            "127.0.0.1"
+            "localhost"
+          ];
+          invalid = map admits [
+            "999.0.0.1"
+            "::ffff:127.0.0.1"
+            "fe80::1"
+            "bad host"
+            "foo.123"
+          ];
+        };
+      expected = {
+        valid = lib.replicate 4 true;
+        invalid = lib.replicate 5 false;
+      };
     };
     testLsps2WithoutExistingClientBuys = {
       expr = failing (regtest {
@@ -289,6 +506,7 @@ let
                 services.lsp.ldk-server.mutinynet = {
                   enable = true;
                   lsps2 = {
+                    enable = true;
                     openingFeePpm = 10000;
                     minOpeningFeeMsat = 0;
                     minPaymentSizeMsat = 1010102;
@@ -336,6 +554,7 @@ let
                   enable = true;
                   rpc.passwordFile = "/run/secrets/pw";
                   lsps2 = {
+                    enable = true;
                     openingFeePpm = 10000;
                     minOpeningFeeMsat = 0;
                     minPaymentSizeMsat = 1010102;
@@ -445,6 +664,28 @@ let
     (configWith (regtest {
       bindAddress = "::1";
     })).systemd.services.ldk-server-regtest.serviceConfig.ExecStart;
+  fullCfg = configWith (regtest {
+    alias = "public-lsp";
+    announcementAddresses = [
+      "192.0.2.1:9735"
+      "[2001:db8::1]:9735"
+    ];
+    lsps2.advertiseService = true;
+    zeroFeeCommitments = false;
+    logLevel = "Debug";
+    grpc = {
+      port = 13599;
+      tlsHosts = [
+        "Lsp.Example.Test"
+        "fd00::1"
+      ];
+    };
+  });
+  fullStart = fullCfg.systemd.services.ldk-server-regtest.serviceConfig.ExecStart;
+  fullPre = fullCfg.systemd.services.ldk-server-regtest.serviceConfig.ExecStartPre;
+  bareCfg = bareConfigWith { };
+  bareStart = bareCfg.systemd.services.ldk-server-regtest.serviceConfig.ExecStart;
+  bareHasPre = bareCfg.systemd.services.ldk-server-regtest.serviceConfig ? ExecStartPre;
 in
 pkgs.runCommand "ldk-server-assertions" { } (
   if wrong == [ ] then
@@ -459,6 +700,21 @@ pkgs.runCommand "ldk-server-assertions" { } (
       grep -qx 'network = "signet"' "$sgconf"
       grep -qx 'listening_addresses = \["127.0.0.1:59735"\]' "$sgconf"
       grep -qx 'grpc_service_address = "127.0.0.1:53536"' "$sgconf"
+      fconf=$(awk '/^exec / { print $NF }' ${fullStart})
+      grep -qx 'announcement_addresses = \["192.0.2.1:9735", "\[2001:db8::1\]:9735"\]' "$fconf"
+      grep -qx 'advertise_service = true' "$fconf"
+      grep -qx 'enable_zero_fee_commitments = false' "$fconf"
+      grep -qx 'level = "Debug"' "$fconf"
+      grep -qx 'grpc_service_address = "127.0.0.1:13599"' "$fconf"
+      grep -qx 'hosts = \["Lsp.Example.Test", "fd00::1"\]' "$fconf"
+      case "${fullPre}" in
+        *-ldk-server-regtest-tls-check) ;;
+        *) echo "unexpected ExecStartPre: ${fullPre}" >&2; exit 1 ;;
+      esac
+      bconf=$(awk '/^exec / { print $NF }' ${bareStart})
+      if grep -q '^\[tls\]' "$bconf"; then exit 1; fi
+      if grep -q '^\[liquidity' "$bconf"; then exit 1; fi
+      [ "${lib.boolToString bareHasPre}" = "false" ]
       touch $out
     ''
   else

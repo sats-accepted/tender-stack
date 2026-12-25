@@ -66,7 +66,8 @@ Rejected:
   19735, RGS 18011, the payer's P2P 29735, and the LSP's and payer's
   admin APIs at 13537 and 23537.
 - The admin APIs stay on loopback (spec 05); a forwarder unit per node
-  carries 13537 to the LSP's 13536 and 23537 to the payer's 23536. Each
+  carries 13537 to the LSP's `grpc.port` (default 13536) and 23537 to
+  the payer's 23536. Each
   forwarder (`regtest-*-grpc`) allows `AF_INET` and `AF_INET6` only
   (dropping `AF_UNIX`), so it needs no local resolver masking. All
   units inherit `ReadOnlyPaths = [ "/run" "/dev" "/dev/mqueue" ]`
@@ -163,9 +164,10 @@ Rejected:
   without `--keep` once for a fresh disk.
 - A kept disk restarts bitcoind with the client's wallet unloaded
   (spec 02): the client calls `loadwallet`.
-- The node certificates name `localhost` and 127.0.0.1 only (spec 05),
-  so a client calling an admin API by another address fails TLS
-  verification; it calls through a forward to 127.0.0.1.
+- The node certificates name `localhost` and 127.0.0.1 by default (plus
+  any `grpc.tlsHosts` set on the LSP, spec 05), so a client calling an
+  admin API by another address fails TLS verification; it calls through
+  a forward to 127.0.0.1.
 - RGS writes a snapshot at its start and then at each 3-hour step, so a
   channel announced after the start reaches clients only after a
   restart of `rgs-regtest` or the next step.
