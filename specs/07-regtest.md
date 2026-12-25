@@ -35,19 +35,16 @@ Rejected:
   ppm, no minimum fee, payments of 1010102 to 250000000 msat,
   over-provisioning 1000000 ppm, the module's other defaults and its
   splice defaults); `services.lsp.rgs.regtest`, taking gossip from the
-  LSP; and the payer, `regtest-payer`, an LDK Server node from the
-  LSP's package that serves no LSPS2 and announces no address. Runtime
-  helpers (`socat`, `curl`, `jq`, and `coreutils`) always follow the
-  host's `pkgs`; the other regtest services follow their own module
-  defaults under `services.lsp.useVersionLockedPkgs`.
-- The profile neither enables nor configures `services.lsp.vss-server`.
-  VSS is one per host and serves any network
-  (nix/vss-server/module.nix:65-73), so a profile that set it would set
-  the host's only VSS: opening the profile would add its interfaces to
-  that VSS's firewall, a host binding it elsewhere than the profile did
-  would fail evaluation on the conflicting `bindAddress`, and regtest
-  clients would write to the same store as any other. A host that wants
-  VSS beside the profile enables it itself; `regtest-vm` does.
+  LSP; `services.lsp.vss-server.regtest`; and the payer, `regtest-payer`,
+  an LDK Server node from the LSP's package that serves no LSPS2 and
+  announces no address. Runtime helpers (`socat`, `curl`, `jq`, and
+  `coreutils`) always follow the host's `pkgs`; the other regtest
+  services follow their own module defaults under
+  `services.lsp.useVersionLockedPkgs`.
+- Because `services.lsp.vss-server` is per-network, enabling the
+  profile enables `services.lsp.vss-server.regtest` (default port
+  `18080`, separate unit, user, socket, and `vss_regtest` database)
+  without colliding with a host's other networks' VSS instances.
 - The schedule is fixed, and `lsps2.enable` is on: a package without
   LSPS2 service fails evaluation (spec 05) instead of dropping it.
 - The LSP's seed is BIP39's test vector for 32 zero bytes, and its node
@@ -65,9 +62,9 @@ Rejected:
   loopback alone. Set, each listens on every IPv4 address, and those
   interfaces admit its port: bitcoind's RPC and REST 18443 (from
   `rpcAllowFrom` alone, which evaluation requires with it; REST takes
-  no credentials, spec 02), Esplora 3002, the LSP's P2P 19735, RGS
-  18011, the payer's P2P 29735, and the LSP's and payer's admin APIs at
-  13537 and 23537.
+  no credentials, spec 02), Esplora 3002, VSS 18080, the LSP's P2P
+  19735, RGS 18011, the payer's P2P 29735, and the LSP's and payer's
+  admin APIs at 13537 and 23537.
 - The admin APIs stay on loopback (spec 05); a forwarder unit per node
   carries 13537 to the LSP's 13536 and 23537 to the payer's 23536. Each
   forwarder (`regtest-*-grpc`) allows `AF_INET` and `AF_INET6` only
@@ -80,9 +77,9 @@ Rejected:
   `regtest-export` stays unmasked because it is a regtest-only oneshot
   running as root with `CAP_DAC_OVERRIDE` that polls local services to
   write credentials and node info.
-- `regtest-export` waits until bitcoind, Esplora, RGS's HTTP server and,
-  when the host enables it, VSS answer and both nodes report their node
-  info, first mining a block if bitcoind reports initial block download.
+- `regtest-export` waits until bitcoind, Esplora, RGS's HTTP server and
+  `vss-server-regtest` answer and both nodes report their node info,
+  first mining a block if bitcoind reports initial block download.
   It writes to `exportDirectory` (default `/run/regtest`) a directory
   per node, `lsp` and `payer`, each with `tls.crt`, `admin.macaroon`,
   `node-info.json` and `node-id`, and then `ready`, holding the time in
@@ -92,8 +89,9 @@ Rejected:
 `regtest-down`):
 - The guest has 2 GiB of memory, 2 cores and a 4 GiB qcow2 disk, reads
   the host's Nix store, and runs the profile open on its one interface
-  to QEMU's user network, whose gateway is `rpcAllowFrom`. It also runs
-  `services.lsp.vss-server`, open on that interface at 8080.
+  to QEMU's user network, whose gateway is `rpcAllowFrom`. It overrides
+  `services.lsp.vss-server.regtest.port` to `8080` to match
+  `regtest-vm`'s host port forward (`8080 + offset`).
 - `regtest-vm up` keeps its state in `--dir` (default
   `$XDG_STATE_HOME/lsp-regtest`). It starts on a new disk unless
   `--keep`, refuses to start while a guest from the same directory
@@ -156,6 +154,12 @@ Rejected:
 - A host port above 32767 lies in the range Linux gives outgoing
   connections by default, where one may hold it for a moment, so `up`
   refuses it rather than fail now and then.
+- A kept disk created before per-network VSS holds
+  `/var/lib/vss-postgresql`, which triggers the legacy orphan guard in
+  `vss-regtest-postgresql` (spec 01) and stalls `regtest-export` until
+  `regtest-vm up` hits its 300 s default timeout (before
+  `regtest-export`'s 10-minute start timeout). Run `regtest-vm up`
+  without `--keep` once for a fresh disk.
 - A kept disk restarts bitcoind with the client's wallet unloaded
   (spec 02): the client calls `loadwallet`.
 - The node certificates name `localhost` and 127.0.0.1 only (spec 05),
@@ -242,14 +246,17 @@ Rejected:
   `tests/regtest.nix` reads both node ids above from the export. Read
   2026-12-15.
 - `tests/regtest-assertions.nix` evaluates the profile, closed and
-  open, beside a host VSS bound to another address on another
-  interface, and beside mainnet and mutinynet bitcoind: none of the
-  profile's assertions fails, the VSS keeps its bind and interfaces,
-  `regtest-export` waits for it (and for no VSS without one), and
+  open, beside a host `services.lsp.vss-server.mainnet` bound to another
+  address on another interface, and beside mainnet and mutinynet
+  bitcoind: none of the profile's assertions fails, `vss-server.mainnet`
+  keeps its bind and interfaces, `regtest-export` waits for
+  `vss-server-regtest`, opening the profile opens port `18080`, and
   neither other network gains an RPC user, the fallback fee or the
   wallet.
-- `tests/regtest.nix` runs the profile, with VSS enabled beside it, and
-  a second machine as the client: it reads the export, funds through a
+- `tests/regtest.nix` runs the profile (which enables
+  `vss-server-regtest` itself) and a second machine as the client: it
+  checks `vss-server-regtest` answers `/metrics` and rejects unsigned
+  `/vss/getObject` with `401`, reads the export, funds through a
   bitcoind wallet as `harness`, has the payer open an announced channel
   to the LSP, buys a JIT channel from a client node of its own through
   the LSP, paid by the payer, and finds the channel in an RGS snapshot

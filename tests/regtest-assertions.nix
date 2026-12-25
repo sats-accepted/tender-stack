@@ -25,7 +25,7 @@ let
     mainnet.enable = true;
     mutinynet.enable = true;
   };
-  hostVss.services.lsp.vss-server = {
+  hostVss.services.lsp.vss-server.mainnet = {
     enable = true;
     bindAddress = "192.0.2.7";
     firewall.interfaces = [ "wan0" ];
@@ -80,9 +80,15 @@ let
         ];
       };
     };
-    testLeavesVss = {
-      expr = services.vss-server.enable;
-      expected = false;
+    testEnablesRegtestVss = {
+      expr = lib.mapAttrs (_: c: c.enable) services.vss-server;
+      expected = {
+        mainnet = false;
+        regtest = true;
+        mutinynet = false;
+        testnet4 = false;
+        signet = false;
+      };
     };
     testBesideHostVss = {
       expr =
@@ -96,10 +102,11 @@ let
             in
             {
               failing = failingWith settings;
-              inherit (config.services.lsp.vss-server) bindAddress;
-              vssInterfaces = config.services.lsp.vss-server.firewall.interfaces;
+              inherit (config.services.lsp.vss-server.mainnet) bindAddress;
+              vssInterfaces = config.services.lsp.vss-server.mainnet.firewall.interfaces;
               waits =
-                lib.elem "vss-server.service" export.after && lib.hasInfix "192.0.2.7:8080/metrics" export.script;
+                lib.elem "vss-server-regtest.service" export.after
+                && lib.hasInfix "127.0.0.1:18080/metrics" export.script;
             }
           )
           [
@@ -113,13 +120,14 @@ let
         waits = true;
       };
     };
-    testExportWithoutVss = {
+    testExportWaitsForRegtestVss = {
       expr =
         let
           export = defaults.systemd.services.regtest-export;
         in
-        lib.elem "vss-server.service" export.after || lib.hasInfix "/metrics" export.script;
-      expected = false;
+        lib.elem "vss-server-regtest.service" export.after
+        && lib.hasInfix "127.0.0.1:18080/metrics" export.script;
+      expected = true;
     };
     testInterfacesAlone = {
       expr = failingWith { services.lsp.regtest.firewall.interfaces = [ "eth1" ]; };
@@ -139,6 +147,7 @@ let
         3002
         13537
         18011
+        18080
         18443
         19735
         23537
@@ -203,8 +212,9 @@ let
         services.esplora.regtest
         services.ldk-server.regtest
         services.rgs.regtest
+        services.vss-server.regtest
       ];
-      expected = lib.replicate 3 "127.0.0.1";
+      expected = lib.replicate 4 "127.0.0.1";
     };
   };
 in

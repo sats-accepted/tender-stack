@@ -22,7 +22,7 @@ in
     { config, pkgs, ... }:
     {
       imports = [ module ];
-      services.lsp.vss-server = {
+      services.lsp.vss-server.regtest = {
         enable = true;
         backup = {
           enable = true;
@@ -45,18 +45,18 @@ in
           libraries = [ pkgs.python3Packages.coincurve ];
         } (builtins.readFile ./vss-call.py))
       ]
-      ++ config.systemd.services.vss-postgresql.path
+      ++ config.systemd.services.vss-regtest-postgresql.path
       ++ [ pkgs.zstd ];
     };
 
   testScript = ''
     import time
 
-    pgbackrest = "runuser -u vss-postgresql -- /run/current-system/sw/bin/pgbackrest-vss-postgresql"
-    psql = "runuser -u vss-postgresql -- psql --host=/run/vss-postgresql --dbname=postgres --tuples-only --no-align"
+    pgbackrest = "runuser -u vss-regtest-postgresql -- /run/current-system/sw/bin/pgbackrest-vss-regtest-postgresql"
+    psql = "runuser -u vss-regtest-postgresql -- psql --host=/run/vss-regtest-postgresql --dbname=postgres --tuples-only --no-align"
 
     def call(path, body):
-        status, _, response = server.succeed(f"vss-call http://127.0.0.1:8080/vss/{path} ${alice} {body}").strip().partition(" ")
+        status, _, response = server.succeed(f"vss-call http://127.0.0.1:18080/vss/{path} ${alice} {body}").strip().partition(" ")
         return int(status), response
 
     def after(cursor, unit, text):
@@ -73,16 +73,16 @@ in
         return server.succeed(f"{psql} --command='SELECT pg_walfile_name(pg_current_wal_lsn())'").strip()
 
     def archived(segment):
-        return f"ls ${repo}/archive/vss-postgresql/18-1/{segment[:16]}/{segment}-*.zst"
+        return f"ls ${repo}/archive/vss-regtest-postgresql/18-1/{segment[:16]}/{segment}-*.zst"
 
-    server.wait_for_unit("vss-server.service")
-    server.wait_for_open_port(8080)
+    server.wait_for_unit("vss-server-regtest.service")
+    server.wait_for_open_port(18080)
     assert server.succeed("findmnt -n -o SOURCE --target ${repo}").strip() == "/dev/vdb"
     assert call("putObjects", "${put1}")[0] == 200
 
     # The check timer's first run, a minute after boot, takes the first backup itself.
-    server.wait_until_succeeds("journalctl -u vss-postgresql-backup-check | grep -q 'backup command end: completed successfully'", timeout=180)
-    server.wait_until_succeeds("systemctl show -P Result vss-postgresql-backup-check | grep -qx success")
+    server.wait_until_succeeds("journalctl -u vss-regtest-postgresql-backup-check | grep -q 'backup command end: completed successfully'", timeout=180)
+    server.wait_until_succeeds("systemctl show -P Result vss-regtest-postgresql-backup-check | grep -qx success")
     status = info()
     assert status["status"]["code"] == 0 and [b["type"] for b in status["backup"]] == ["full"], status
 
@@ -97,51 +97,51 @@ in
     # The module's directory is owner-only; pgBackRest's neutral umask makes its files 0640 inside it.
     label = status["backup"][0]["label"]
     modes = server.succeed(
-        f"stat -c '%a %U' ${repo} ${repo}/archive/vss-postgresql ${repo}/archive/vss-postgresql/18-1/{segment[:16]}/{segment}-*.zst ${repo}/backup/vss-postgresql/{label}/backup.manifest"
+        f"stat -c '%a %U' ${repo} ${repo}/archive/vss-regtest-postgresql ${repo}/archive/vss-regtest-postgresql/18-1/{segment[:16]}/{segment}-*.zst ${repo}/backup/vss-regtest-postgresql/{label}/backup.manifest"
     ).split("\n")
-    assert modes[:4] == ["700 vss-postgresql", "750 vss-postgresql", "640 vss-postgresql", "640 vss-postgresql"], modes
+    assert modes[:4] == ["700 vss-regtest-postgresql", "750 vss-regtest-postgresql", "640 vss-regtest-postgresql", "640 vss-regtest-postgresql"], modes
 
     # The jobs never start the cluster: a timer firing mid-restore must not.
-    server.succeed("systemctl stop vss-server vss-postgresql")
+    server.succeed("systemctl stop vss-server-regtest vss-regtest-postgresql")
     c = cursor()
-    server.fail("systemctl start vss-postgresql-backup")
-    after(c, "vss-postgresql-backup", "Dependency failed for Full pgBackRest backup")
-    assert server.succeed("systemctl is-active vss-postgresql || true").strip() == "inactive"
+    server.fail("systemctl start vss-regtest-postgresql-backup")
+    after(c, "vss-regtest-postgresql-backup", "Dependency failed for Full pgBackRest backup")
+    assert server.succeed("systemctl is-active vss-regtest-postgresql || true").strip() == "inactive"
 
-    # Lose the cluster, restore it, and read both writes back through vss-server.
-    cluster = server.succeed("ls /var/lib/vss-postgresql | grep -vx pgbackrest").strip()
-    server.succeed(f"rm -rf /var/lib/vss-postgresql/{cluster}")
+    # Lose the cluster, restore it, and read both writes back through vss-server-regtest.
+    cluster = server.succeed("ls /var/lib/vss-regtest-postgresql | grep -vx pgbackrest").strip()
+    server.succeed(f"rm -rf /var/lib/vss-regtest-postgresql/{cluster}")
     server.succeed(f"{pgbackrest} restore")
-    server.succeed("systemctl start vss-postgresql vss-server")
-    server.wait_for_open_port(8080)
+    server.succeed("systemctl start vss-regtest-postgresql vss-server-regtest")
+    server.wait_for_open_port(18080)
     assert call("getObject", "${get1}") == (200, "${stored1}"), call("getObject", "${get1}")
     assert call("getObject", "${get2}") == (200, "${stored2}"), call("getObject", "${get2}")
 
     # Archiving resumes on the restored cluster's new timeline. Started together, as the timers can at midnight,
     # the backup and the check queue on one lock rather than fail on pgBackRest's.
     c = cursor()
-    server.succeed("systemctl start --no-block vss-postgresql-backup vss-postgresql-backup-check")
-    for unit in ["vss-postgresql-backup", "vss-postgresql-backup-check"]:
+    server.succeed("systemctl start --no-block vss-regtest-postgresql-backup vss-regtest-postgresql-backup-check")
+    for unit in ["vss-regtest-postgresql-backup", "vss-regtest-postgresql-backup-check"]:
         server.wait_until_succeeds(f"journalctl -u {unit} --after-cursor='{c}' | grep -q -e 'Finished' -e 'Failed'", timeout=120)
         after(c, unit, "Finished")
     assert len(info()["backup"]) == 2
 
     # A backup file whose content no longer matches its checksum: verify counts it, prints the report and exits 0.
     c = cursor()
-    server.succeed(f"echo 17 | zstd -q -c > ${repo}/backup/vss-postgresql/{label}/pg_data/PG_VERSION.zst")
-    server.fail("systemctl start vss-postgresql-backup")
-    after(c, "vss-postgresql-backup", "status: error")
+    server.succeed(f"echo 17 | zstd -q -c > ${repo}/backup/vss-regtest-postgresql/{label}/pg_data/PG_VERSION.zst")
+    server.fail("systemctl start vss-regtest-postgresql-backup")
+    after(c, "vss-regtest-postgresql-backup", "status: error")
 
     # A WAL segment it cannot parse: verify exits with an error instead.
-    first = server.succeed("ls ${repo}/archive/vss-postgresql/18-1/0000000100000000/*.zst | head -1").strip()
+    first = server.succeed("ls ${repo}/archive/vss-regtest-postgresql/18-1/0000000100000000/*.zst | head -1").strip()
     c = cursor()
     server.succeed(f"head -c 1048576 /dev/zero | zstd -q -c > {first}")
-    server.fail("systemctl start vss-postgresql-backup")
-    after(c, "vss-postgresql-backup", "ERROR: \\[029\\]: first page header in WAL file is expected to be in long format")
+    server.fail("systemctl start vss-regtest-postgresql-backup")
+    after(c, "vss-regtest-postgresql-backup", "ERROR: \\[029\\]: first page header in WAL file is expected to be in long format")
 
     # Right after a start, only archive_timeout can switch the segment k3 lands in.
-    server.succeed("systemctl restart vss-postgresql vss-server")
-    server.wait_for_open_port(8080)
+    server.succeed("systemctl restart vss-regtest-postgresql vss-server-regtest")
+    server.wait_for_open_port(18080)
     segment = walfile()
     assert call("putObjects", "${put3}")[0] == 200
     server.wait_until_succeeds(archived(segment), timeout=60)
@@ -149,29 +149,29 @@ in
     # The repository's disk fails to mount: PostgreSQL starts and VSS serves, archiving fails without writing a file to
     # the root disk, and the jobs fail on the mount.
     mount = server.succeed("systemd-escape -p --suffix=mount ${disk}").strip()
-    server.succeed(f"systemctl stop vss-server vss-postgresql {mount}")
+    server.succeed(f"systemctl stop vss-server-regtest vss-regtest-postgresql {mount}")
     server.succeed(f"mkdir -p /run/systemd/system/{mount}.d && printf '[Mount]\\nType=xfs\\n' > /run/systemd/system/{mount}.d/broken.conf && systemctl daemon-reload")
     c = cursor()
-    server.succeed("systemctl start vss-postgresql vss-server")
-    server.wait_for_open_port(8080)
+    server.succeed("systemctl start vss-regtest-postgresql vss-server-regtest")
+    server.wait_for_open_port(18080)
     server.fail("findmnt ${disk}")
     segment = walfile()
     assert call("putObjects", "${put4}")[0] == 200
-    server.wait_until_succeeds(f"journalctl -u vss-postgresql --after-cursor='{c}' | grep -q 'archive command failed with exit code'", timeout=60)
+    server.wait_until_succeeds(f"journalctl -u vss-regtest-postgresql --after-cursor='{c}' | grep -q 'archive command failed with exit code'", timeout=60)
     assert server.succeed("find ${disk} -type f").strip() == ""
-    server.fail("systemctl start vss-postgresql-backup-check")
-    after(c, "vss-postgresql-backup-check", "Dependency failed for Check")
+    server.fail("systemctl start vss-regtest-postgresql-backup-check")
+    after(c, "vss-regtest-postgresql-backup-check", "Dependency failed for Check")
 
     # The disk returns: k4's segment reaches it with no restart of PostgreSQL.
-    pid = server.succeed("systemctl show -P MainPID vss-postgresql").strip()
+    pid = server.succeed("systemctl show -P MainPID vss-regtest-postgresql").strip()
     server.succeed(f"rm -r /run/systemd/system/{mount}.d && systemctl daemon-reload && systemctl start {mount}")
     server.wait_until_succeeds(archived(segment), timeout=120)
-    assert server.succeed("systemctl show -P MainPID vss-postgresql").strip() == pid
-    server.succeed("systemctl start vss-postgresql-backup-check")
+    assert server.succeed("systemctl show -P MainPID vss-regtest-postgresql").strip() == pid
+    server.succeed("systemctl start vss-regtest-postgresql-backup-check")
 
     # systemd-analyze scores exposure in tenths: fail on any regression.
-    server.succeed("systemd-analyze security --no-pager --threshold=5 vss-postgresql.service")
-    server.succeed("systemd-analyze security --no-pager --threshold=5 vss-postgresql-backup.service")
-    server.succeed("systemd-analyze security --no-pager --threshold=5 vss-postgresql-backup-check.service")
+    server.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql.service")
+    server.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql-backup.service")
+    server.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql-backup-check.service")
   '';
 }

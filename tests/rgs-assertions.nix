@@ -166,7 +166,7 @@ let
               vss
               { system.stateVersion = lib.trivial.release; }
               {
-                services.lsp.vss-server = {
+                services.lsp.vss-server.mutinynet = {
                   enable = true;
                   backup = {
                     enable = true;
@@ -190,7 +190,7 @@ let
         );
       expected = [
         "services.lsp.rgs.mutinynet.backup.directory"
-        "services.lsp.vss-server.backup.directory"
+        "services.lsp.vss-server.mutinynet.backup.directory"
       ];
     };
     # Each network's cluster takes its own setting: mutinynet's on, mainnet's off.

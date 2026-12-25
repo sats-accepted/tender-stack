@@ -64,11 +64,11 @@ let
       {
         services = {
           lsp = {
-            vss-server = {
+            vss-server.mutinynet = {
               enable = true;
               backup = {
                 enable = true;
-                directory = "/mnt/backup/vss";
+                directory = "/mnt/backup/vss-mutinynet";
               };
             };
             rgs.mutinynet = {
@@ -96,14 +96,14 @@ let
       perNetwork = service: lib.mapAttrsToList (_: net: net.enable) lsp.${service};
     in
     [
-      lsp.vss-server.enable
       lsp.regtest.enable
     ]
     ++ perNetwork "bitcoind"
     ++ perNetwork "esplora"
     ++ perNetwork "fulcrum"
     ++ perNetwork "ldk-server"
-    ++ perNetwork "rgs";
+    ++ perNetwork "rgs"
+    ++ perNetwork "vss-server";
 
   wrong = lib.runTests {
     testCombinedOptionsExist = {
@@ -207,10 +207,12 @@ let
         let
           svcs = resolverMasked.systemd.services;
           maskedUnits = [
-            "vss-server"
-            "vss-postgresql"
-            "vss-postgresql-backup"
-            "vss-postgresql-backup-check"
+            "vss-server-mutinynet"
+            "vss-mutinynet-postgresql"
+            "vss-mutinynet-postgresql-backup"
+            "vss-mutinynet-postgresql-backup-check"
+            "vss-server-regtest"
+            "vss-regtest-postgresql"
             "rgs-mutinynet-postgresql"
             "rgs-mutinynet-postgresql-backup"
             "rgs-mutinynet-postgresql-backup-check"

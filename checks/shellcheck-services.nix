@@ -7,11 +7,11 @@ let
     {
       services = {
         lsp = {
-          vss-server = {
+          vss-server.mutinynet = {
             enable = true;
             backup = {
               enable = true;
-              directory = "/mnt/backup/vss";
+              directory = "/mnt/backup/vss-mutinynet";
             };
           };
           bitcoind.mutinynet = {
@@ -147,13 +147,14 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-ldk-server-mutinynet-start'
     '*-ldk-server-mutinynet-rpc-password'
     '*/bin/ldk-server-cli-mutinynet'
-    '*-vss-postgresql-init'
-    '*-vss-postgresql-ensure'
-    '*-vss-postgresql-checkpoint'
-    '*-vss-postgresql-backup'
-    '*-vss-postgresql-backup-check'
-    '*-vss-postgresql-verify'
-    '*/bin/pgbackrest-vss-postgresql'
+    '*-vss-mutinynet-postgresql-check-legacy'
+    '*-vss-mutinynet-postgresql-init'
+    '*-vss-mutinynet-postgresql-ensure'
+    '*-vss-mutinynet-postgresql-checkpoint'
+    '*-vss-mutinynet-postgresql-backup'
+    '*-vss-mutinynet-postgresql-backup-check'
+    '*-vss-mutinynet-postgresql-verify'
+    '*/bin/pgbackrest-vss-mutinynet-postgresql'
     '*-rgs-mutinynet-postgresql-backup'
     '*-rgs-mutinynet-postgresql-backup-check'
     '*-rgs-mutinynet-postgresql-verify'

@@ -20,7 +20,7 @@ in
         1
         2
       ];
-      services.lsp.vss-server = {
+      services.lsp.vss-server.mainnet = {
         enable = true;
         bindAddress = "0.0.0.0";
         firewall.interfaces = [ "eth1" ];
@@ -71,18 +71,18 @@ in
       status, _ = get("${bob}")
       assert status == 404, f"bob's get answered {status}"
 
-      server.succeed("systemctl restart vss-server")
+      server.succeed("systemctl restart vss-server-mainnet")
       server.wait_for_open_port(8080)
-      assert get("${alice}") == (200, "${stored}"), f"after a vss-server restart: {get('${alice}')}"
+      assert get("${alice}") == (200, "${stored}"), f"after a vss-server-mainnet restart: {get('${alice}')}"
 
       # A PostgreSQL crash: requests fail until systemd restarts it, then the same
-      # vss-server process serves them again.
-      pid = server.succeed("systemctl show -P MainPID vss-server")
-      server.succeed("systemctl kill --signal=KILL vss-postgresql")
+      # vss-server-mainnet process serves them again.
+      pid = server.succeed("systemctl show -P MainPID vss-server-mainnet")
+      server.succeed("systemctl kill --signal=KILL vss-mainnet-postgresql")
       status, _ = get("${alice}")
       assert status == 500, f"during the outage: {status}"
       retry(lambda _: get("${alice}") == (200, "${stored}"))
-      assert server.succeed("systemctl show -P MainPID vss-server") == pid, "vss-server restarted"
+      assert server.succeed("systemctl show -P MainPID vss-server-mainnet") == pid, "vss-server-mainnet restarted"
 
       # eth2 reaches the server but not the port.
       other.succeed("ping -c 1 -W 5 ${eth2}")

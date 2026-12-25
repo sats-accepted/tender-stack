@@ -31,8 +31,22 @@ Rejected:
 
 ## Behaviour
 
-- vss-server listens on `bindAddress:port`, loopback by default. The API
-  is under `/vss`; `/metrics` answers without auth.
+- Options live under `services.lsp.vss-server.<network>` for the fixed
+  set of networks, each with its own default HTTP port: `mainnet`
+  (`8080`), `regtest` (`18080`), `mutinynet` (`38080`), `testnet4`
+  (`48080`), and `signet` (`58080`). Default ports in `32768-60999`
+  fall inside Linux's default `ip_local_port_range` (spec 07); hosts
+  using them should reserve them in `net.ipv4.ip_local_reserved_ports`
+  or override `port`.
+- The removed top-level `services.vss-server` option fails evaluation
+  via `mkRemovedOptionModule` and points to
+  `services.lsp.vss-server.<network>` and this spec's migration steps.
+- `vss-server-<network>` listens on `bindAddress:port`, loopback by
+  default. The API is under `/vss`; `/metrics` answers without auth.
+- `maxRequestBodySize` (`types.nullOr (types.ints.between 1 1073741824)`,
+  default `null`) sets `VSS_MAX_REQUEST_BODY_SIZE` when non-null. Null
+  leaves the variable unset, using upstream's 1 GiB ceiling. Requests
+  whose body exceeds the limit return HTTP `413` after auth (Evidence).
 - `/vss/getObject`, `/vss/putObjects`, `/vss/deleteObject` and
   `/vss/listKeyVersions` need a signature-auth header; any other path but
   `/metrics` answers 400.
@@ -50,49 +64,63 @@ Rejected:
   guarantee as far as the declaration is true. The default declares it, built with the `sigs`
   feature alone, so no JWT key can switch its scheme.
 - A build with `jwt` too switches to JWT when `VSS_JWT_RSA_PEM` reaches
-  it. Evaluation fails, naming the route, if the unit's `environment`,
+  it. For each enabled network, evaluation fails, naming the route, if
+  `systemd.services.vss-server-<network>.environment`,
   `systemd.globalEnvironment` (a null in the unit's masks the global),
   `systemd.settings.Manager.DefaultEnvironment`, or the unit's
   `Environment=` or `PassEnvironment=` mentions it, or the unit has an
-  `EnvironmentFile=`, whose contents evaluation cannot see. The module
-  passes vss-server no config file, the key's other source. A key set
-  at runtime in the manager's environment (`systemctl
-  set-environment`) is beyond evaluation.
+  `EnvironmentFile=`, whose contents evaluation cannot see. Disabled
+  networks are not inspected. The module passes vss-server no config
+  file, the key's other source. A key set at runtime in the manager's
+  environment (`systemctl set-environment`) is beyond evaluation.
 - The firewall admits `port` only on the interfaces in
   `firewall.interfaces`. Naming an interface while `bindAddress` is on
   loopback fails evaluation, and so does a `bindAddress` beyond loopback
   while `networking.firewall.enable` is off, even on a host that runs
   firewalld alone.
-- PostgreSQL runs as `vss-postgresql.service`: no TCP listener, a private
-  network namespace, `pg_hba` with peer auth on the socket and TCP
-  rejected. vss-server connects through `/run/vss-postgresql` as role
-  `vss`, which owns database `vss`; each start creates both if missing.
-  Its dynamic shared memory is System V, set on the command line, so a
-  cluster whose `postgresql.conf` says otherwise still starts.
-- A cluster lives in `/var/lib/vss-postgresql/<major>`. While that
-  directory holds no cluster and another directory there does, PostgreSQL
-  refuses to start.
+- PostgreSQL runs as `vss-<network>-postgresql.service`: no TCP
+  listener, a private network namespace, `pg_hba` with peer auth on the
+  socket and TCP rejected. `vss-server-<network>` (user/group
+  `vss-<network>`) connects through `/run/vss-<network>-postgresql` as
+  role `vss-<network>`, which owns database `vss_<network>` (underscore,
+  because upstream runs unquoted `CREATE DATABASE {db_name};`); each
+  start creates both if missing. Its dynamic shared memory is System V,
+  set on the command line, so a cluster whose `postgresql.conf` says
+  otherwise still starts.
+- A cluster lives in `/var/lib/vss-<network>-postgresql/<major>`. While
+  that directory holds no cluster and another directory there does,
+  PostgreSQL refuses to start.
+- Legacy singleton orphan guard: before `makeRepo` and `initdb`, a
+  privileged `+` `ExecStartPre` with `HOME=/var/empty` checks whether
+  `/var/lib/vss-<network>-postgresql/<major>/PG_VERSION` is absent and
+  any `/var/lib/vss-postgresql/*/PG_VERSION` exists. If so, PostgreSQL
+  exits 1 naming `/var/lib/vss-postgresql` and `specs/01-vss.md`,
+  without chowning any backup directory or initializing an empty
+  cluster. `vss-server-<network>` keeps `wants` and `after` on its
+  PostgreSQL unit, so while PostgreSQL fails it cannot connect or bind
+  its TCP listener.
 - `/run` (outside a unit's own `RuntimeDirectory` and declared
   `ReadWritePaths`) and `/dev` (including `/dev/shm`, `/dev/mqueue` and
   `/dev/hugepages`) are read-only inside either unit, core dumps are
   off (`LimitCORE=0`), and its System V IPC and message queues live in
   a private IPC namespace. Privileged `+` `ExecStartPre` commands
-  (`makeRepo`) run with `HOME=/var/empty`.
-- While `vss-server` or any `rgs.<network>` is enabled,
+  (`check-legacy`, `makeRepo`) run with `HOME=/var/empty`.
+- While any `vss-server.<network>` or `rgs.<network>` is enabled,
   `nix/resolver-mask.nix` masks `/run/nscd`, `/run/systemd/resolve`,
   `/run/dbus` (and `/run/avahi-daemon` when `services.avahi.enable`)
-  with `InaccessiblePaths` inside `vss-server`, `vss-postgresql` and
-  its `-backup`/`-backup-check` units. Mount-point directories are
-  created with create-only `:` `tmpfiles.d(5)` prefixes so existing
-  `nscd` and `systemd-resolved` ownership is preserved; when
-  `services.nscd.enable`, `nscd` sets `RuntimeDirectoryPreserve=true`
-  (and removes `/run/nscd/nscd.pid` with `HOME=/var/empty` before start
-  when `!enableNsncd`). `vss-server` (like `rgs-<network>-http` in spec
-  04) keeps `AF_INET` and `AF_INET6` without `IPAddressDeny`, so
-  resolver masking blocks Unix-socket resolvers and D-Bus alone on those
-  HTTP units; direct IP DNS remains reachable on the network, whereas
-  PostgreSQL and its backup/check units run with `PrivateNetwork=true`
-  and `IPAddressDeny=any`. Importing `nixosModules.default` with zero
+  with `InaccessiblePaths` inside `vss-server-<network>`,
+  `vss-<network>-postgresql` and its `-backup`/`-backup-check` units.
+  Mount-point directories are created with create-only `:`
+  `tmpfiles.d(5)` prefixes so existing `nscd` and `systemd-resolved`
+  ownership is preserved; when `services.nscd.enable`, `nscd` sets
+  `RuntimeDirectoryPreserve=true` (and removes `/run/nscd/nscd.pid`
+  with `HOME=/var/empty` before start when `!enableNsncd`).
+  `vss-server-<network>` (like `rgs-<network>-http` in spec 04) keeps
+  `AF_INET` and `AF_INET6` without `IPAddressDeny`, so resolver masking
+  blocks Unix-socket resolvers and D-Bus alone on those HTTP units;
+  direct IP DNS remains reachable on the network, whereas PostgreSQL and
+  its backup/check units run with `PrivateNetwork=true` and
+  `IPAddressDeny=any`. Importing `nixosModules.default` with zero
   services enabled leaves host `tmpfiles` and `nscd` untouched.
 - Logs go to the journal alone, at `logLevel` (default `info`). A failed
   get, put or list appears only from `debug`, a failed delete only from
@@ -104,28 +132,28 @@ Rejected:
 - With `backup.enable` (default off), PostgreSQL archives every WAL
   segment through pgBackRest into the repository at `backup.directory`,
   zstd-compressed. The directory is 0700 and owned by
-  `vss-postgresql`; pgBackRest writes 0640 files and 0750 directories
-  inside it. A segment with writes is closed and archived after
-  `backup.archiveTimeout` seconds (default 60), so the repository trails
-  the cluster by at most that, from the moment PostgreSQL starts: the
-  module runs a `CHECKPOINT` after each start.
-- `vss-postgresql-backup.service`, on `backup.schedule` (default daily;
-  a run missed while the host was off starts at boot), takes a full
-  backup, keeps the newest `backup.retention` (default 7) and the WAL
-  back to the oldest of them, then verifies the repository and fails if
-  pgBackRest reports any damage.
-- `vss-postgresql-backup-check.service`, a minute after it is activated
-  and hourly, takes a full backup if the repository has none, forces a
-  WAL switch and waits for that segment to arrive, and fails unless
-  pgBackRest's status is ok.
+  `vss-<network>-postgresql`; pgBackRest writes 0640 files and 0750
+  directories inside it. A segment with writes is closed and archived
+  after `backup.archiveTimeout` seconds (default 60), so the repository
+  trails the cluster by at most that, from the moment PostgreSQL starts:
+  the module runs a `CHECKPOINT` after each start.
+- `vss-<network>-postgresql-backup.service`, on `backup.schedule`
+  (default daily; a run missed while the host was off starts at boot),
+  takes a full backup, keeps the newest `backup.retention` (default 7)
+  and the WAL back to the oldest of them, then verifies the repository
+  and fails if pgBackRest reports any damage.
+- `vss-<network>-postgresql-backup-check.service`, a minute after it is
+  activated and hourly, takes a full backup if the repository has none,
+  forces a WAL switch and waits for that segment to arrive, and fails
+  unless pgBackRest's status is ok.
 - Neither job starts PostgreSQL: while it is stopped, as during a
   restore, they fail. They never run at once: one waits for the other.
 - PostgreSQL starts without a mount that holds `backup.directory`, and
   orders itself after it at boot (from systemd's documentation; the VM
   test breaks the mount at runtime only); the backup and the check
   require that mount and fail without it.
-- `pgbackrest-vss-postgresql` runs pgBackRest with this cluster's config
-  and stanza, as user `vss-postgresql`.
+- `pgbackrest-vss-<network>-postgresql` runs pgBackRest with this
+  cluster's config and stanza, as user `vss-<network>-postgresql`.
 - A `backup.directory` that overlaps `/tmp`, `/var/tmp`, `/run`, the
   state of a PostgreSQL cluster or RGS instance this flake runs on the
   host, or another cluster's backup directory, or that has a `.` or
@@ -142,7 +170,7 @@ for its port. It does not own:
 - TLS, rate limiting and authentication beyond signatures;
 - anything beyond `backup.directory`: the host ships the repository
   off-site with a tool of its choice, reading as root or as
-  `vss-postgresql`, and the disk under it is the host's. The host
+  `vss-<network>-postgresql`, and the disk under it is the host's. The host
   declares its mount as a systemd mount unit (`fileSystems`) with
   `nofail`: without the unit the jobs' requirement binds only to the
   root mount, and without `nofail` a missing disk stops the boot at
@@ -191,14 +219,76 @@ stores what it is sent.
   procedure (an empty ChannelManager and no monitors, after the peer
   force-closes). A client cannot detect the rollback itself: ldk-node
   writes every key unconditionally.
-- Restore: `systemctl stop vss-server vss-postgresql`; move the damaged
-  `/var/lib/vss-postgresql/<major>` aside if it is still there; `runuser
-  -u vss-postgresql -- pgbackrest-vss-postgresql restore`, which takes
-  the newest backup and replays every archived segment; `systemctl
-  start vss-postgresql` and then `vss-postgresql-backup`, since the
-  restored cluster starts a new timeline. Start vss-server only once
-  every client that wrote after the restore point has been told not to
-  start its node.
+- Restore: `systemctl stop vss-server-<network> vss-<network>-postgresql`;
+  move the damaged `/var/lib/vss-<network>-postgresql/<major>` aside if
+  it is still there; `runuser -u vss-<network>-postgresql --
+  pgbackrest-vss-<network>-postgresql restore`, which takes the newest
+  backup and replays every archived segment; `systemctl start
+  vss-<network>-postgresql` and then `vss-<network>-postgresql-backup`,
+  since the restored cluster starts a new timeline. Start
+  `vss-server-<network>` only once every client that wrote after the
+  restore point has been told not to start its node.
+- Migrating from the legacy singleton (`vss-server` / `vss-postgresql`
+  at `/var/lib/vss-postgresql`) to `services.lsp.vss-server.<net>`
+  without serving an empty store:
+  1. Stop `vss-server.service`. Do not restart it on the old cluster.
+  2. While `vss-postgresql.service` is still running, dump with peer
+     auth (mode `0600`) using the running unit's PostgreSQL binary, and
+     confirm `pg_dump` exits 0 before continuing (a truncated dump can
+     still load cleanly):
+     `PG_BIN=$(dirname "$(readlink -f "/proc/$(systemctl show -P MainPID vss-postgresql)/exe")")`
+     `(umask 077; runuser -u vss-postgresql -- "$PG_BIN/pg_dump" --host=/run/vss-postgresql --dbname=vss --no-owner --no-privileges > /root/vss-migration.sql)`
+  3. Stop `vss-postgresql.service`. Leave `/var/lib/vss-postgresql` in
+     place through step 4 so the orphan guard prevents initializing an
+     empty cluster.
+  4. Update the NixOS config from `services.lsp.vss-server` to
+     `services.lsp.vss-server.<net>`. Carry over `port` (only `mainnet`
+     keeps `8080`; `regtest` defaults to `18080`, `mutinynet` to `38080`,
+     `testnet4` to `48080`, and `signet` to `58080`), `bindAddress`, and
+     `firewall`, and set a fresh `backup.directory` so the old backup
+     repository stays untouched until the first new backup completes.
+     Run `nixos-rebuild switch`; expect a non-zero exit because the
+     orphan guard intentionally fails `vss-<net>-postgresql.service`, so
+     `vss-server-<net>.service` never binds or serves an empty store.
+  5. Stop `vss-server-<net>.service` and `vss-<net>-postgresql.service`,
+     move `/var/lib/vss-postgresql` aside
+     (`mv /var/lib/vss-postgresql /root/vss-postgresql.pre-network.bak`),
+     reset start-limit counters on both units
+     (`systemctl reset-failed vss-<net>-postgresql.service vss-server-<net>.service`),
+     and start `vss-<net>-postgresql.service`.
+  6. Restore atomically as `vss-<net>` via peer auth before
+     `vss-server-<net>` creates `vss_db`:
+     `PG_BIN=$(dirname "$(readlink -f "/proc/$(systemctl show -P MainPID vss-<net>-postgresql)/exe")")`
+     `runuser -u vss-<net> -- "$PG_BIN/psql" --host=/run/vss-<net>-postgresql --dbname=vss_<net> --single-transaction --set=ON_ERROR_STOP=1 < /root/vss-migration.sql`
+  7. Only after step 6 exits 0, start `vss-server-<net>.service`, verify
+     reads, and run `systemctl start vss-<net>-postgresql-backup-check.service`
+     (do not wait for the hourly timer if its boot run already failed in
+     step 4) to confirm the first full backup completes before retiring
+     old backups.
+
+  Do not reboot or run `nixos-rebuild` anywhere between steps 1 and 7
+  (recovery below is inferred, untested):
+  - Between steps 1 and 4, the boot generation still enables the legacy
+    `vss-server.service`; if it starts at any point after step 2's dump,
+    clients may write newer rows, so stop `vss-server.service` and repeat
+    from step 2 before continuing.
+  - Between steps 5 and 7, once `/var/lib/vss-postgresql` is moved aside
+    and the new cluster initializes, a reboot or rebuild before step 6
+    finishes auto-starts `vss-server-<net>.service` on an empty database
+    and may let the backup check tie the fresh `backup.directory` to the
+    empty cluster's system identifier. If that happens, stop
+    `vss-server-<net>.service`, `vss-<net>-postgresql.service`, and both
+    backup timers/jobs (`vss-<net>-postgresql-backup.{timer,service}` and
+    `vss-<net>-postgresql-backup-check.{timer,service}`), remove the empty
+    `/var/lib/vss-<net>-postgresql`, move the contents of the new
+    `backup.directory` aside (never the legacy repository), and resume at
+    step 5's `reset-failed` (skipping the already-completed `mv`).
+  - If step 4 enables multiple networks that had clients on the
+    singleton, stop every enabled `vss-server-<net>.service` and
+    `vss-<net>-postgresql.service` first, move `/var/lib/vss-postgresql`
+    aside once, then run step 5's `reset-failed`/start and step 6 for
+    every such network before starting their `vss-server-<net>.service`
+    units in step 7.
 - Archiving fails (the directory unwritable or missing, its disk full):
   PostgreSQL keeps the segments in `pg_wal` and retries, VSS keeps
   serving, and the check fails within the hour. `pg_wal` grows on the
@@ -206,8 +296,8 @@ stores what it is sent.
 - The repository's disk is not mounted: PostgreSQL starts and VSS
   serves; archiving fails, leaving at most an empty directory on the
   disk beneath, since only the jobs, which require the mount, create a
-  repository (`pgbackrest-vss-postgresql stanza-create` run by hand
-  meanwhile would make one there); the check fails on its next run,
+  repository (`pgbackrest-vss-<network>-postgresql stanza-create` run by
+  hand meanwhile would make one there); the check fails on its next run,
   within the hour, with "Dependency failed". Once the disk is mounted,
   archiving catches up without a restart, but until PostgreSQL restarts
   the whole remounted disk is writable to it wherever file modes allow:
@@ -474,17 +564,44 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   read-only `/run`, `/dev/shm`, `/dev/mqueue` and `/dev/hugepages`
   (when present), mode `0` and empty listings for `/run/nscd`,
   `/run/systemd/resolve` and `/run/dbus` inside `nsenter -t <pid> -m`,
-  `Permission denied` for `runuser -u vss -- ls /run/nscd`, preserved
+  `Permission denied` for `runuser -u vss-regtest -- ls /run/nscd`, preserved
   `/run/systemd/resolve` ownership after `systemd-tmpfiles --create`,
   waits for `nscd.service`, restarts `nscd` and `systemd-resolved`
   unconditionally, and verifies preserved `/run/nscd` and
   `/run/systemd/resolve` masks across `nscd`, `systemd-resolved` and
-  `vss-server` restarts. `checks/flake-assertions.nix` checks
-  `InaccessiblePaths` on `vss-server`, `vss-postgresql`,
-  `rgs-mutinynet-postgresql`, their `-backup` and `-backup-check`
-  units, and `rgs-mutinynet-http`, and checks that zero enabled services
-  leave `tmpfiles` and `nscd` untouched. Hardening patterns adapted from
+  `vss-server-regtest` restarts. `checks/flake-assertions.nix` (updated
+  2026-12-25) checks `InaccessiblePaths` on `vss-server-mutinynet`,
+  `vss-mutinynet-postgresql`, their `-backup` and `-backup-check` units,
+  `vss-server-regtest`, `vss-regtest-postgresql`,
+  `rgs-mutinynet-postgresql`, its `-backup` and `-backup-check` units,
+  and `rgs-mutinynet-http`, and checks that zero enabled services leave
+  `tmpfiles` and `nscd` untouched. Hardening patterns adapted from
   `bitcoinix/bitcoinix` `85ad9aa4` (MIT).
+- Read 2026-12-25, vss-server at 406370659b56:
+  `VSS_MAX_REQUEST_BODY_SIZE` is declared at
+  `server/src/util/config.rs:6`; `MAXIMUM_REQUEST_BODY_SIZE` is
+  `1024 * 1024 * 1024` (1 GiB), validated and defaulted at
+  `server/src/vss_service.rs:25,35-51`; request bodies are read under
+  `Limited::new(body, maximum_request_body_size)` after auth and
+  rejected with `StatusCode::PAYLOAD_TOO_LARGE` (`413`) and
+  `"Request body too large"` at `server/src/vss_service.rs:219-233`.
+  `init_database` runs unquoted `format!("{} {};", INIT_DB_CMD, db_name)`
+  (`CREATE DATABASE {db_name};`) at `impls/src/postgres_store.rs:191`,
+  so database names use underscores (`vss_<network>`) rather than
+  hyphens.
+- `tests/vss-server.nix` (2026-12-25) verifies coexistence of
+  `vss-server-regtest` (`18080`, `vss_regtest`) and `vss-server-mainnet`
+  (`8080`, `vss_mainnet`), authenticated `putObjects` over `1024` bytes
+  returning HTTP `413` on `mainnet` and `200` on `regtest`, and the
+  7-step live-switch migration from `/var/lib/vss-postgresql/18` via a
+  NixOS `specialisation`: switching with `/var/lib/vss-postgresql` in
+  place exits non-zero, leaves `/var/lib/vss-regtest-postgresql/18/PG_VERSION`
+  and the fresh `/var/backups/vss-regtest` absent, leaves the legacy
+  backup directory ownership untouched, and keeps port `8080` unbound;
+  steps 5 to 7 restore the row, serve it from `vss-server-regtest` on
+  port `8080`, pass `vss-regtest-postgresql-backup-check.service` with
+  a valid full backup in `/var/backups/vss-regtest`, and leave the
+  legacy backup directory owner and marker unchanged.
 
 ## Open questions
 

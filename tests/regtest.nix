@@ -18,13 +18,10 @@ in
           # electrs' and PostgreSQL's files outgrow the default 1 GiB.
           diskSize = 4096;
         };
-        services.lsp = {
-          vss-server.enable = true;
-          regtest = {
-            enable = true;
-            firewall.interfaces = [ "eth1" ];
-            rpcAllowFrom = [ nodes.client.networking.primaryIPAddress ];
-          };
+        services.lsp.regtest = {
+          enable = true;
+          firewall.interfaces = [ "eth1" ];
+          rpcAllowFrom = [ nodes.client.networking.primaryIPAddress ];
         };
       };
 
@@ -184,6 +181,12 @@ in
           [received] = call(own, "list-payments")["list"]
           # Staging's 1% fee on the payment.
           assert received["kind"]["kind"]["bolt11"]["counterparty_skimmed_fee_msat"] == 10102, received
+
+      with subtest("vss-server-regtest starts with the profile and answers on 18080"):
+          network.wait_for_unit("vss-server-regtest.service")
+          client.succeed("curl -sf http://${address}:18080/metrics > /dev/null")
+          status = client.succeed("curl -s -o /dev/null -w '%{http_code}' -X POST http://${address}:18080/vss/getObject")
+          assert status == "401", f"unsigned getObject answered {status}"
 
       with subtest("RGS serves the announced channel after a restart"):
           network.succeed("systemctl restart rgs-regtest")

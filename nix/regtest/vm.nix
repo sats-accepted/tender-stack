@@ -15,12 +15,8 @@
         exportDirectory = "/export";
       };
 
-      # The profile leaves VSS to its host (spec 07), which this guest is.
-      vss-server = {
-        enable = true;
-        bindAddress = "0.0.0.0";
-        firewall.interfaces = [ "eth0" ];
-      };
+      # launcher.sh forwards guest port 8080 for VSS.
+      vss-server.regtest.port = 8080;
     };
 
     openssh = {

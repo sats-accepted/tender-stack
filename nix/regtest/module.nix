@@ -14,7 +14,6 @@ let
     mkEnableOption
     mkIf
     mkOption
-    optional
     optionalString
     replicate
     types
@@ -23,8 +22,7 @@ let
   cfg = config.services.lsp.regtest;
   hardening = import ../hardening.nix;
   lsp = config.services.lsp.ldk-server.regtest;
-  # Read, never set: VSS is the host's, one for every network (spec 07); regtest-export waits for it when it runs.
-  vss = config.services.lsp.vss-server;
+  vss = config.services.lsp.vss-server.regtest;
   vssHost = if vss.bindAddress == "0.0.0.0" then "127.0.0.1" else vss.bindAddress;
   bitcoind = config.services.bitcoind.regtest;
   inherit (config.services.lsp.bitcoind.regtest) rpc;
@@ -158,7 +156,7 @@ let
 in
 {
   options.services.lsp.regtest = {
-    enable = mkEnableOption "a regtest network from the modules: bitcoind with its wallet, Esplora, the LSP's LDK Server on spec 05's LSPS2 schedule, a payer LDK Server and RGS, with fixed public seeds and a fixed public RPC password. It leaves `services.lsp.vss-server`, one per host, to the host";
+    enable = mkEnableOption "a regtest network from the modules: bitcoind with its wallet, Esplora, the LSP's LDK Server on spec 05's LSPS2 schedule, a payer LDK Server, RGS and VSS, with fixed public seeds and a fixed public RPC password";
 
     firewall.interfaces = mkOption {
       type = types.listOf types.str;
@@ -249,6 +247,10 @@ in
         enable = true;
         peers = [ "${lspId}@127.0.0.1:${toString lsp.port}" ];
       };
+
+      vss-server.regtest = listener // {
+        enable = true;
+      };
     };
 
     networking.firewall.interfaces = lib.genAttrs cfg.firewall.interfaces (_: {
@@ -305,8 +307,8 @@ in
             "ldk-server-regtest.service"
             "regtest-payer.service"
             "rgs-regtest-http.service"
-          ]
-          ++ optional vss.enable "vss-server.service";
+            "vss-server-regtest.service"
+          ];
           path = [
             pkgs.curl
             pkgs.jq
@@ -337,7 +339,7 @@ in
               ${bitcoinCli} generatetodescriptor 1 'raw(51)' > /dev/null
             fi
             until curl -sf http://127.0.0.1:${toString config.services.lsp.esplora.regtest.port}/blocks/tip/height > /dev/null; do sleep 0.2; done
-            ${optionalString vss.enable "until curl -sf -o /dev/null http://${vssHost}:${toString vss.port}/metrics; do sleep 0.2; done"}
+            until curl -sf -o /dev/null http://${vssHost}:${toString vss.port}/metrics; do sleep 0.2; done
             until curl -s -o /dev/null http://127.0.0.1:${toString config.services.lsp.rgs.regtest.port}/; do sleep 0.2; done
             for node in lsp:/var/lib/ldk-server-regtest:${toString lspGrpc} payer:${payerDir}:${toString ports.payerGrpc}; do
               IFS=: read -r name dir port <<< "$node"

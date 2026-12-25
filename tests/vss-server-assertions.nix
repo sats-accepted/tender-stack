@@ -8,7 +8,7 @@ let
     (pkgs.nixos [
       module
       {
-        services.lsp.vss-server.enable = true;
+        services.lsp.vss-server.regtest.enable = true;
         system.stateVersion = lib.trivial.release;
       }
       settings
@@ -24,7 +24,7 @@ let
         !a.assertion
         && (
           lib.hasPrefix "services.lsp.vss-server." a.message
-          || lib.hasPrefix "systemd.services.vss-server." a.message
+          || lib.hasPrefix "systemd.services.vss-server-" a.message
           || lib.hasPrefix "systemd.globalEnvironment " a.message
           || lib.hasPrefix "systemd.settings.Manager." a.message
         )
@@ -38,7 +38,7 @@ let
   signing = stand-in.overrideAttrs { passthru.lsp.signatureAuth = true; };
 
   backupIn = directory: {
-    services.lsp.vss-server.backup = {
+    services.lsp.vss-server.regtest.backup = {
       enable = true;
       inherit directory;
     };
@@ -57,87 +57,167 @@ let
         config
         ;
     in
-    (builtins.tryEval config.services.lsp.vss-server.backup.directory).success;
+    (builtins.tryEval config.services.lsp.vss-server.regtest.backup.directory).success;
+
+  bodySizeAdmitted =
+    size:
+    let
+      inherit
+        (pkgs.nixos [
+          module
+          {
+            system.stateVersion = lib.trivial.release;
+            services.lsp.vss-server.regtest.maxRequestBodySize = size;
+          }
+        ])
+        config
+        ;
+    in
+    (builtins.tryEval config.services.lsp.vss-server.regtest.maxRequestBodySize).success;
 
   wrong = lib.runTests {
+    testDefaultPorts = {
+      expr = lib.mapAttrs (_: c: c.port) (configWith { }).services.lsp.vss-server;
+      expected = {
+        mainnet = 8080;
+        regtest = 18080;
+        mutinynet = 38080;
+        testnet4 = 48080;
+        signet = 58080;
+      };
+    };
+    testDatabaseNameUnderscore = {
+      expr =
+        let
+          env = (configWith { }).systemd.services.vss-server-regtest.environment;
+        in
+        {
+          inherit (env) VSS_PSQL_USERNAME VSS_PSQL_DEFAULT_DB VSS_PSQL_VSS_DB;
+        };
+      expected = {
+        VSS_PSQL_USERNAME = "vss-regtest";
+        VSS_PSQL_DEFAULT_DB = "vss_regtest";
+        VSS_PSQL_VSS_DB = "vss_regtest";
+      };
+    };
     testExecStart = {
       expr =
-        (configWith { services.lsp.vss-server.package = signing; })
-        .systemd.services.vss-server.serviceConfig.ExecStart;
+        (configWith { services.lsp.vss-server.regtest.package = signing; })
+        .systemd.services.vss-server-regtest.serviceConfig.ExecStart;
       expected = "${signing}/bin/vss-server";
     };
     testUndeclaredPackage = {
-      expr = failing { services.lsp.vss-server.package = stand-in; };
-      expected = [ "services.lsp.vss-server.package" ];
+      expr = failing { services.lsp.vss-server.regtest.package = stand-in; };
+      expected = [ "services.lsp.vss-server.regtest.package" ];
     };
     testDeclaredPackage = {
-      expr = failing { services.lsp.vss-server.package = signing; };
+      expr = failing { services.lsp.vss-server.regtest.package = signing; };
       expected = [ ];
     };
     testJwtKey = {
       expr = map failing [
-        { systemd.services.vss-server.environment.VSS_JWT_RSA_PEM = "key"; }
+        { systemd.services.vss-server-regtest.environment.VSS_JWT_RSA_PEM = "key"; }
         { systemd.globalEnvironment.VSS_JWT_RSA_PEM = "key"; }
-        { systemd.services.vss-server.serviceConfig.Environment = [ "VSS_JWT_RSA_PEM=key" ]; }
-        { systemd.services.vss-server.serviceConfig.PassEnvironment = "VSS_JWT_RSA_PEM"; }
-        { systemd.services.vss-server.serviceConfig.EnvironmentFile = "/run/secrets/vss"; }
+        { systemd.services.vss-server-regtest.serviceConfig.Environment = [ "VSS_JWT_RSA_PEM=key" ]; }
+        { systemd.services.vss-server-regtest.serviceConfig.PassEnvironment = "VSS_JWT_RSA_PEM"; }
+        { systemd.services.vss-server-regtest.serviceConfig.EnvironmentFile = "/run/secrets/vss"; }
         { systemd.settings.Manager.DefaultEnvironment = "VSS_JWT_RSA_PEM=key"; }
       ];
       expected = [
-        [ "systemd.services.vss-server.environment" ]
+        [ "systemd.services.vss-server-regtest.environment" ]
         [ "systemd.globalEnvironment" ]
-        [ "systemd.services.vss-server.serviceConfig.Environment" ]
-        [ "systemd.services.vss-server.serviceConfig.PassEnvironment" ]
-        [ "systemd.services.vss-server.serviceConfig.EnvironmentFile" ]
+        [ "systemd.services.vss-server-regtest.serviceConfig.Environment" ]
+        [ "systemd.services.vss-server-regtest.serviceConfig.PassEnvironment" ]
+        [ "systemd.services.vss-server-regtest.serviceConfig.EnvironmentFile" ]
         [ "systemd.settings.Manager.DefaultEnvironment" ]
       ];
     };
+    testJwtDisabledNetworkIgnored = {
+      expr = failing {
+        systemd.services.vss-server-mainnet.environment.VSS_JWT_RSA_PEM = "key";
+      };
+      expected = [ ];
+    };
+    testJwtSecondNetwork = {
+      expr = failing {
+        services.lsp.vss-server.mainnet.enable = true;
+        systemd.services.vss-server-mainnet.environment.VSS_JWT_RSA_PEM = "key";
+      };
+      expected = [ "systemd.services.vss-server-mainnet.environment" ];
+    };
     testOtherEnvironment = {
-      expr = failing { systemd.services.vss-server.environment.RUST_BACKTRACE = "1"; };
+      expr = failing { systemd.services.vss-server-regtest.environment.RUST_BACKTRACE = "1"; };
       expected = [ ];
     };
     # A null value is dropped from the unit, so it masks the global one.
     testMaskedJwtKey = {
       expr = failing {
         systemd.globalEnvironment.VSS_JWT_RSA_PEM = "key";
-        systemd.services.vss-server.environment.VSS_JWT_RSA_PEM = null;
+        systemd.services.vss-server-regtest.environment.VSS_JWT_RSA_PEM = null;
       };
       expected = [ ];
     };
+    testMaxRequestBodySize = {
+      expr = {
+        unset =
+          (configWith { }).systemd.services.vss-server-regtest.environment ? VSS_MAX_REQUEST_BODY_SIZE;
+        set =
+          (configWith { services.lsp.vss-server.regtest.maxRequestBodySize = 1024; })
+          .systemd.services.vss-server-regtest.environment.VSS_MAX_REQUEST_BODY_SIZE;
+        bounds = map bodySizeAdmitted [
+          null
+          0
+          1
+          1073741824
+          1073741825
+        ];
+      };
+      expected = {
+        unset = false;
+        set = "1024";
+        bounds = [
+          true
+          false
+          true
+          true
+          false
+        ];
+      };
+    };
     testLoopbackWithoutFirewall = {
       expr = failing {
-        services.lsp.vss-server.bindAddress = "127.0.0.2";
+        services.lsp.vss-server.regtest.bindAddress = "127.0.0.2";
         networking.firewall.enable = false;
       };
       expected = [ ];
     };
     testBeyondLoopbackWithFirewall = {
-      expr = failing { services.lsp.vss-server.bindAddress = "0.0.0.0"; };
+      expr = failing { services.lsp.vss-server.regtest.bindAddress = "0.0.0.0"; };
       expected = [ ];
     };
     testBeyondLoopbackWithoutFirewall = {
       expr = failing {
         # RFC 5737's documentation range: any address outside 127/8 counts.
-        services.lsp.vss-server.bindAddress = "192.0.2.1";
+        services.lsp.vss-server.regtest.bindAddress = "192.0.2.1";
         networking.firewall.enable = false;
       };
-      expected = [ "services.lsp.vss-server.bindAddress" ];
+      expected = [ "services.lsp.vss-server.regtest.bindAddress" ];
     };
     testBeyondLoopbackWithFirewalldAlone = {
       expr = failing {
-        services.lsp.vss-server.bindAddress = "0.0.0.0";
+        services.lsp.vss-server.regtest.bindAddress = "0.0.0.0";
         networking.firewall.enable = false;
         services.firewalld.enable = true;
       };
-      expected = [ "services.lsp.vss-server.bindAddress" ];
+      expected = [ "services.lsp.vss-server.regtest.bindAddress" ];
     };
     testInterfaceOnLoopback = {
-      expr = failing { services.lsp.vss-server.firewall.interfaces = [ "eth1" ]; };
-      expected = [ "services.lsp.vss-server.firewall.interfaces" ];
+      expr = failing { services.lsp.vss-server.regtest.firewall.interfaces = [ "eth1" ]; };
+      expected = [ "services.lsp.vss-server.regtest.firewall.interfaces" ];
     };
     testInterfaceBeyondLoopback = {
       expr = failing {
-        services.lsp.vss-server = {
+        services.lsp.vss-server.regtest = {
           bindAddress = "0.0.0.0";
           firewall.interfaces = [ "eth1" ];
         };
@@ -149,27 +229,58 @@ let
       expected = [ ];
     };
     testBackupInState = {
-      expr = failing (backupIn "/var/lib/vss-postgresql/backup");
-      expected = [ "services.lsp.vss-server.backup.directory" ];
+      expr = failing (backupIn "/var/lib/vss-regtest-postgresql/backup");
+      expected = [ "services.lsp.vss-server.regtest.backup.directory" ];
     };
     testBackupAboveState = {
       expr = failing (backupIn "/var/lib");
-      expected = [ "services.lsp.vss-server.backup.directory" ];
+      expected = [ "services.lsp.vss-server.regtest.backup.directory" ];
     };
     # Each unit has its own /tmp, and /run's directories go at stop.
     testBackupInTmp = {
       expr = failing (backupIn "/tmp/vss");
-      expected = [ "services.lsp.vss-server.backup.directory" ];
+      expected = [ "services.lsp.vss-server.regtest.backup.directory" ];
     };
     testBackupInRun = {
       expr = failing (backupIn "/run/vss");
-      expected = [ "services.lsp.vss-server.backup.directory" ];
+      expected = [ "services.lsp.vss-server.regtest.backup.directory" ];
+    };
+    testBackupsShareDirectoryAcrossNetworks = {
+      expr = failing {
+        services.lsp.vss-server.regtest.backup = {
+          enable = true;
+          directory = "/mnt/backup/vss";
+        };
+        services.lsp.vss-server.mainnet = {
+          enable = true;
+          backup = {
+            enable = true;
+            directory = "/mnt/backup/vss/mainnet";
+          };
+        };
+      };
+      expected = [
+        "services.lsp.vss-server.mainnet.backup.directory"
+        "services.lsp.vss-server.regtest.backup.directory"
+      ];
+    };
+    testBackupInOtherNetworkState = {
+      expr = failing {
+        services.lsp.vss-server.mainnet = {
+          enable = true;
+          backup = {
+            enable = true;
+            directory = "/var/lib/vss-regtest-postgresql/backup";
+          };
+        };
+      };
+      expected = [ "services.lsp.vss-server.mainnet.backup.directory" ];
     };
     testBackupTypes = {
       expr = map admitted [
         "/mnt/backup/vss"
         "/mnt/backup/vss/"
-        "/mnt/../var/lib/vss-postgresql"
+        "/mnt/../var/lib/vss-regtest-postgresql"
         "/mnt/./vss"
         "relative/vss"
         "/mnt/back up"
@@ -183,9 +294,18 @@ let
         false
       ];
     };
-    testOldNameReachesOption = {
-      expr = failing { services.vss-server.firewall.interfaces = [ "eth1" ]; };
-      expected = [ "services.lsp.vss-server.firewall.interfaces" ];
+    testOldNameRemoved = {
+      expr =
+        let
+          msgs = map (a: a.message) (
+            lib.filter (a: !a.assertion)
+              (configWith { services.vss-server.firewall.interfaces = [ "eth1" ]; }).assertions
+          );
+        in
+        lib.any (
+          m: lib.hasInfix "services.vss-server" m && lib.hasInfix "services.lsp.vss-server.<network>" m
+        ) msgs;
+      expected = true;
     };
   };
 in

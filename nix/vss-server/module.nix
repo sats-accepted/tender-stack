@@ -1,4 +1,4 @@
-# Spec 01: VSS, the vss-server module and its own PostgreSQL.
+# Spec 01: VSS, one vss-server instance per network with its own PostgreSQL.
 {
   config,
   lib,
@@ -7,12 +7,22 @@
 }:
 let
   inherit (lib)
+    attrNames
+    attrValues
+    concatMap
+    filterAttrs
     genAttrs
     literalMD
+    mapAttrs
+    mapAttrs'
+    mapAttrsToList
     mkEnableOption
     mkIf
+    mkMerge
     mkOption
-    mkRenamedOptionModule
+    mkRemovedOptionModule
+    nameValuePair
+    optionalAttrs
     types
     ;
 
@@ -21,69 +31,100 @@ let
   hardening = import ../hardening.nix;
   restartSec = 5;
 
+  networks = {
+    mainnet = 8080;
+    regtest = 18080;
+    mutinynet = 38080;
+    testnet4 = 48080;
+    signet = 58080;
+  };
+
+  enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
+
   # With the jwt feature, this key switches vss-server from signatures to JWT (spec 01).
   jwtKey = "VSS_JWT_RSA_PEM";
-  unit = config.systemd.services.vss-server;
   mentions = values: lib.any (v: lib.hasInfix jwtKey (toString v)) (lib.toList values);
   # NixOS drops a null value from the unit (nixos/lib/systemd-lib.nix:792-797, nixpkgs 3457b69a).
   sets = env: env.${jwtKey} or null != null;
-  jwtRoutes = {
-    "systemd.services.vss-server.environment" = sets unit.environment;
-    "systemd.globalEnvironment" =
-      sets config.systemd.globalEnvironment
-      && sets (config.systemd.globalEnvironment // unit.environment);
-    "systemd.settings.Manager.DefaultEnvironment" = mentions (
-      config.systemd.settings.Manager.DefaultEnvironment or [ ]
-    );
-    "systemd.services.vss-server.serviceConfig.Environment" = mentions (
-      unit.serviceConfig.Environment or [ ]
-    );
-    "systemd.services.vss-server.serviceConfig.PassEnvironment" = mentions (
-      unit.serviceConfig.PassEnvironment or [ ]
-    );
-    "systemd.services.vss-server.serviceConfig.EnvironmentFile" =
-      lib.toList (unit.serviceConfig.EnvironmentFile or [ ]) != [ ];
-  };
+  jwtRoutes =
+    name:
+    let
+      unitName = "vss-server-${name}";
+      unit = config.systemd.services.${unitName};
+    in
+    {
+      "systemd.services.${unitName}.environment" = sets unit.environment;
+      "systemd.globalEnvironment" =
+        sets config.systemd.globalEnvironment
+        && sets (config.systemd.globalEnvironment // unit.environment);
+      "systemd.settings.Manager.DefaultEnvironment" = mentions (
+        config.systemd.settings.Manager.DefaultEnvironment or [ ]
+      );
+      "systemd.services.${unitName}.serviceConfig.Environment" = mentions (
+        unit.serviceConfig.Environment or [ ]
+      );
+      "systemd.services.${unitName}.serviceConfig.PassEnvironment" = mentions (
+        unit.serviceConfig.PassEnvironment or [ ]
+      );
+      "systemd.services.${unitName}.serviceConfig.EnvironmentFile" =
+        lib.toList (unit.serviceConfig.EnvironmentFile or [ ]) != [ ];
+    };
 
   postgresql = import ../postgresql.nix {
     inherit lib pkgs hardening;
     inaccessiblePaths = config.services.lsp.internal.localResolverPaths;
   };
-  postgres = postgresql.cluster {
-    name = "vss-postgresql";
-    description = "PostgreSQL for vss-server";
-    role = "vss";
-    inherit restartSec;
-    inherit (cfg) backup;
-    backupOption = "services.lsp.vss-server.backup";
-  };
+
+  postgres = mapAttrs (
+    name: _:
+    postgresql.cluster {
+      name = "vss-${name}-postgresql";
+      description = "PostgreSQL for vss-server-${name}";
+      role = "vss-${name}";
+      # Unquoted CREATE DATABASE in impls/src/postgres_store.rs:191 rejects hyphens.
+      database = "vss_${name}";
+      legacyStateDir = "/var/lib/vss-postgresql";
+      inherit restartSec;
+      inherit (cfg.${name}) backup;
+      backupOption = "services.lsp.vss-server.${name}.backup";
+    }
+  ) enabled;
+
+  users = concatMap (name: [
+    "vss-${name}"
+    "vss-${name}-postgresql"
+  ]) (attrNames enabled);
 in
 {
   imports = [
     ../backups.nix
     ../resolver-mask.nix
-    # The name hosts used before services.lsp; setting it warns.
-    (mkRenamedOptionModule [ "services" "vss-server" ] [ "services" "lsp" "vss-server" ])
+    (mkRemovedOptionModule [ "services" "vss-server" ]
+      "Use services.lsp.vss-server.<network> (mainnet, regtest, mutinynet, testnet4, or signet) instead; see specs/01-vss.md for migrating an existing cluster."
+    )
     {
-      options.services.lsp.vss-server = listener.options {
-        bindAddress = "IPv4 address vss-server listens on.";
-        port = {
-          default = 8080;
-          description = "Port vss-server listens on; the endpoint is `http://<address>:<port>/vss`.";
-        };
-        interfaces = "Interfaces whose firewall admits `port`. Signature auth admits any key, so these are its gatekeeper.";
-      };
+      options.services.lsp.vss-server = mapAttrs (
+        name: defaultPort:
+        listener.options {
+          bindAddress = "IPv4 address vss-server for ${name} listens on.";
+          port = {
+            default = defaultPort;
+            description = "Port vss-server for ${name} listens on; the endpoint is `http://<address>:<port>/vss`.";
+          };
+          interfaces = "Interfaces whose firewall admits `port` for ${name}. Signature auth admits any key, so these are its gatekeeper.";
+        }
+      ) networks;
     }
   ];
 
-  options.services.lsp.vss-server = {
-    enable = mkEnableOption "vss-server, LDK's Versioned Storage Service, with signature auth and its own PostgreSQL";
+  options.services.lsp.vss-server = mapAttrs (name: _: {
+    enable = mkEnableOption "vss-server for ${name}, LDK's Versioned Storage Service, with signature auth and its own PostgreSQL";
 
     package = mkOption {
       type = types.package;
       default = config.services.lsp.internal.packages.vss-server;
       defaultText = literalMD "this flake's `packages.vss-server`, or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false";
-      description = "vss-server, run as its `bin/vss-server`. The default is upstream's, built with the `sigs` feature alone. Evaluation fails for a package that does not declare `passthru.lsp.signatureAuth`, the claim that it is built with `sigs`: under `--cfg noop_authorizer` a build without it and without a JWT key serves every request unauthenticated. A build with `jwt` too keeps signatures while no `VSS_JWT_RSA_PEM` reaches the unit, which evaluation checks.";
+      description = "vss-server for ${name}, run as its `bin/vss-server`. The default is upstream's, built with the `sigs` feature alone. Evaluation fails for a package that does not declare `passthru.lsp.signatureAuth`, the claim that it is built with `sigs`: under `--cfg noop_authorizer` a build without it and without a JWT key serves every request unauthenticated. A build with `jwt` too keeps signatures while no `VSS_JWT_RSA_PEM` reaches the unit, which evaluation checks.";
     };
 
     logLevel = mkOption {
@@ -95,85 +136,117 @@ in
         "trace"
       ];
       default = "info";
-      description = "Log level for vss-server and every crate it links. A failed get, put or list appears only from `debug`, a failed delete only from `trace`; `debug` also logs each PostgreSQL statement with its parameters.";
+      description = "Log level for vss-server (${name}) and every crate it links. A failed get, put or list appears only from `debug`, a failed delete only from `trace`; `debug` also logs each PostgreSQL statement with its parameters.";
     };
 
-    backup = postgresql.backupOptions "vss-postgresql";
-  };
+    maxRequestBodySize = mkOption {
+      # Upstream rejects values above 1 GiB (server/src/vss_service.rs:25,35-51).
+      type = types.nullOr (types.ints.between 1 1073741824);
+      default = null;
+      description = "Maximum HTTP request body size in bytes (`VSS_MAX_REQUEST_BODY_SIZE`), from 1 to 1073741824 (1 GiB). Null leaves the variable unset, using upstream's 1 GiB default.";
+    };
 
-  config = mkIf cfg.enable {
-    systemd.timers = postgres.timers;
+    backup = postgresql.backupOptions "vss-${name}-postgresql";
+  }) networks;
+
+  config = {
+    systemd.timers = mkMerge (map (p: p.timers) (attrValues postgres));
 
     services.lsp.internal = {
-      maskLocalResolvers = true;
-      inherit (postgres) backupDirectories stateDirectories;
+      maskLocalResolvers = mkIf (enabled != { }) true;
+      backupDirectories = mkMerge (map (p: p.backupDirectories) (attrValues postgres));
+      stateDirectories = concatMap (p: p.stateDirectories) (attrValues postgres);
     };
 
-    environment.systemPackages = postgres.packages;
+    environment.systemPackages = concatMap (p: p.packages) (attrValues postgres);
 
-    systemd.services = postgres.services // {
-      vss-server = {
-        description = "vss-server, LDK's Versioned Storage Service";
-        wantedBy = [ "multi-user.target" ];
-        startLimitIntervalSec = 60;
-        startLimitBurst = 5;
-        wants = [ "vss-postgresql.service" ];
-        after = [ "vss-postgresql.service" ];
-        environment = {
-          VSS_BIND_ADDRESS = "${cfg.bindAddress}:${toString cfg.port}";
-          VSS_PSQL_USERNAME = "vss";
-          VSS_PSQL_PASSWORD = "";
-          # Percent-encoded, as the URL host it becomes; `%%` escapes systemd's specifiers.
-          VSS_PSQL_ADDRESS = builtins.replaceStrings [ "%" ] [ "%%" ] (lib.escapeURL postgres.socketDir);
-          VSS_PSQL_DEFAULT_DB = "vss";
-          VSS_PSQL_VSS_DB = "vss";
-          VSS_LOG_LEVEL = cfg.logLevel;
-          VSS_LOG_FILE = "/dev/null";
-        };
-        serviceConfig = hardening // {
-          User = "vss";
-          SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
-          ExecStart = "${cfg.package}/bin/vss-server";
-          # Not for PostgreSQL: its peer auth would see this uid as nobody.
-          PrivateUsers = true;
-          Restart = "on-failure";
-          RestartSec = restartSec;
-          RestrictAddressFamilies = [
-            "AF_INET"
-            "AF_INET6"
-            "AF_UNIX"
-          ];
-          InaccessiblePaths = config.services.lsp.internal.localResolverPaths;
-        };
-      };
-    };
+    systemd.services = mkMerge [
+      (mkMerge (map (p: p.services) (attrValues postgres)))
 
-    assertions =
+      (mapAttrs' (
+        name: _:
+        let
+          c = cfg.${name};
+          unit = "vss-server-${name}";
+          user = "vss-${name}";
+          pgUnit = "vss-${name}-postgresql.service";
+          dbName = "vss_${name}";
+        in
+        nameValuePair unit {
+          description = "vss-server for ${name}, LDK's Versioned Storage Service";
+          wantedBy = [ "multi-user.target" ];
+          startLimitIntervalSec = 60;
+          startLimitBurst = 5;
+          wants = [ pgUnit ];
+          after = [ pgUnit ];
+          environment = {
+            VSS_BIND_ADDRESS = "${c.bindAddress}:${toString c.port}";
+            VSS_PSQL_USERNAME = user;
+            VSS_PSQL_PASSWORD = "";
+            # Percent-encoded, as the URL host it becomes; `%%` escapes systemd's specifiers.
+            VSS_PSQL_ADDRESS = builtins.replaceStrings [ "%" ] [ "%%" ] (
+              lib.escapeURL postgres.${name}.socketDir
+            );
+            VSS_PSQL_DEFAULT_DB = dbName;
+            VSS_PSQL_VSS_DB = dbName;
+            VSS_LOG_LEVEL = c.logLevel;
+            VSS_LOG_FILE = "/dev/null";
+          }
+          // optionalAttrs (c.maxRequestBodySize != null) {
+            VSS_MAX_REQUEST_BODY_SIZE = toString c.maxRequestBodySize;
+          };
+          serviceConfig = hardening // {
+            User = user;
+            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+            ExecStart = "${c.package}/bin/vss-server";
+            # Not for PostgreSQL: its peer auth would see this uid as nobody.
+            PrivateUsers = true;
+            Restart = "on-failure";
+            RestartSec = restartSec;
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+              "AF_UNIX"
+            ];
+            InaccessiblePaths = config.services.lsp.internal.localResolverPaths;
+          };
+        }
+      ) enabled)
+    ];
+
+    assertions = concatMap (
+      name:
+      let
+        c = cfg.${name};
+      in
       listener.assertions {
-        inherit cfg;
+        cfg = c;
         firewallEnabled = config.networking.firewall.enable;
-        path = "services.lsp.vss-server";
-        server = "vss-server";
+        path = "services.lsp.vss-server.${name}";
+        server = "vss-server-${name}";
       }
       ++ [
         {
-          assertion = cfg.package.lsp.signatureAuth or false == true;
-          message = "services.lsp.vss-server.package does not declare passthru.lsp.signatureAuth = true, and a build without sigs either exits or, under --cfg noop_authorizer, serves every client's store without auth: use packages.vss-server, or a build with sigs that declares it.";
+          assertion = c.package.lsp.signatureAuth or false == true;
+          message = "services.lsp.vss-server.${name}.package does not declare passthru.lsp.signatureAuth = true, and a build without sigs either exits or, under --cfg noop_authorizer, serves every client's store without auth: use packages.vss-server, or a build with sigs that declares it.";
         }
       ]
-      ++ lib.mapAttrsToList (route: sets: {
+      ++ mapAttrsToList (route: sets: {
         assertion = !sets;
         message = "${route} can set ${jwtKey}, which switches a vss-server built with jwt from signature auth to JWT: remove it.";
-      }) jwtRoutes;
+      }) (jwtRoutes name)
+    ) (attrNames enabled);
 
     users = {
-      users = genAttrs [ "vss" "vss-postgresql" ] (name: {
+      users = genAttrs users (name: {
         isSystemUser = true;
         group = name;
       });
-      groups = genAttrs [ "vss" "vss-postgresql" ] (_: { });
+      groups = genAttrs users (_: { });
     };
 
-    networking.firewall.interfaces = listener.rules cfg;
+    networking.firewall.interfaces = mkMerge (
+      mapAttrsToList (name: _: listener.rules cfg.${name}) enabled
+    );
   };
 }

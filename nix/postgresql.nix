@@ -57,8 +57,11 @@ in
       # Unit, user, state and runtime directory name.
       name,
       description,
-      # Role and the database it owns, both created at each start if missing.
+      # Role created at each start if missing, and the database it owns.
       role,
+      database ? role,
+      # Optional legacy singleton state directory that blocks empty initdb until migrated.
+      legacyStateDir ? null,
       restartSec,
       # A value of backupOptions, and where the module declares it, for messages.
       backup ? {
@@ -70,6 +73,17 @@ in
       socketDir = "/run/${name}";
       stateDir = "/var/lib/${name}";
       dataDir = "${stateDir}/${postgresql.psqlSchema}";
+
+      checkLegacy = pkgs.writeShellScript "${name}-check-legacy" ''
+        set -euo pipefail
+        [ -e ${dataDir}/PG_VERSION ] && exit 0
+        for old in ${legacyStateDir}/*/PG_VERSION; do
+          if [ -e "$old" ]; then
+            echo "${name}: $old holds a legacy singleton cluster from ${legacyStateDir}; migrate it per specs/01-vss.md before starting ${name}" >&2
+            exit 1
+          fi
+        done
+      '';
 
       initdb = pkgs.writeShellScript "${name}-init" ''
         set -euo pipefail
@@ -91,7 +105,7 @@ in
       ensureDatabase = pkgs.writeShellScript "${name}-ensure" ''
         psql --host=${socketDir} --dbname=postgres --no-psqlrc --set=ON_ERROR_STOP=1 <<'SQL'
         SELECT 'CREATE ROLE "${role}" LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${role}') \gexec
-        SELECT 'CREATE DATABASE "${role}" OWNER "${role}"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${role}') \gexec
+        SELECT 'CREATE DATABASE "${database}" OWNER "${role}"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${database}') \gexec
         SQL
       '';
 
@@ -219,7 +233,12 @@ in
               KillSignal = "SIGINT";
               KillMode = "mixed";
               TimeoutSec = postgresTimeout;
-              ExecStartPre = optionals backup.enable [ makeRepo ] ++ [ initdb ];
+              ExecStartPre =
+                optionals (legacyStateDir != null) [
+                  "+${getExe' pkgs.coreutils "env"} HOME=/var/empty ${checkLegacy}"
+                ]
+                ++ optionals backup.enable [ makeRepo ]
+                ++ [ initdb ];
               # /dev/shm is read-only, so a cluster whose initdb chose posix shared memory would not start.
               ExecStart =
                 if backup.enable then
@@ -230,7 +249,7 @@ in
               ExecStartPost = [ ensureDatabase ] ++ optionals backup.enable [ "-${wakeCheckpointer}" ];
             }
             // optionalAttrs backup.enable {
-              # `-`: makeRepo, the first command, creates it.
+              # `-`: makeRepo creates it.
               ReadWritePaths = [ "-${backup.directory}" ];
             };
           # Waits for the repository's disk at boot but serves without it; archiving retries until it is back.
