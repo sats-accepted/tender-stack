@@ -3,10 +3,12 @@
   lib,
   pkgs,
   hardening,
+  inaccessiblePaths ? [ ],
 }:
 let
   inherit (lib)
     getExe
+    getExe'
     mkEnableOption
     mkOption
     optionalAttrs
@@ -160,7 +162,7 @@ in
       '';
 
       # The repository and lock directories, made by root before any unit that writes them.
-      makeRepo = "+${pkgs.coreutils}/bin/install -d -m 0700 -o ${name} -g ${name} ${backup.directory} ${lockDir}";
+      makeRepo = "+${getExe' pkgs.coreutils "env"} HOME=/var/empty ${getExe' pkgs.coreutils "install"} -d -m 0700 -o ${name} -g ${name} ${backup.directory} ${lockDir}";
 
       jobConfig = description: script: {
         inherit description;
@@ -175,6 +177,7 @@ in
           IPAddressDeny = "any";
           PrivateNetwork = true;
           RestrictAddressFamilies = [ "AF_UNIX" ];
+          InaccessiblePaths = inaccessiblePaths;
           # `-`: makeRepo creates them, and systemd sets up the namespace before each command, makeRepo's too.
           ReadWritePaths = [
             "-${backup.directory}"
@@ -208,6 +211,7 @@ in
               IPAddressDeny = "any";
               PrivateNetwork = true;
               RestrictAddressFamilies = [ "AF_UNIX" ];
+              InaccessiblePaths = inaccessiblePaths;
               Restart = "always";
               RestartSec = restartSec;
               Type = "notify";

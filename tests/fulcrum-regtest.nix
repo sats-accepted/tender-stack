@@ -60,6 +60,13 @@
       listeners = server.succeed(f"ss -Hltnp | grep 'pid={pid},' | awk '{{print $4}}'").split()
       assert listeners == ["127.0.0.1:${toString port}"], listeners
 
+      assert server.succeed("systemctl show -P LimitCORE fulcrum-regtest").strip() == "0"
+      for d in ["/run", "/dev/shm", "/dev/mqueue", "/dev/hugepages"]:
+          if d == "/dev/hugepages" and server.execute(f"nsenter -t {pid} -m test -d {d}")[0] != 0:
+              continue
+          status, out = server.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
+          assert status != 0 and "Read-only file system" in out, (d, out)
+
       server.succeed("systemd-analyze security --threshold=11 fulcrum-regtest.service")
     '';
 }

@@ -45,7 +45,10 @@ let
       lib.toList (unit.serviceConfig.EnvironmentFile or [ ]) != [ ];
   };
 
-  postgresql = import ../postgresql.nix { inherit lib pkgs hardening; };
+  postgresql = import ../postgresql.nix {
+    inherit lib pkgs hardening;
+    inaccessiblePaths = config.services.lsp.internal.localResolverPaths;
+  };
   postgres = postgresql.cluster {
     name = "vss-postgresql";
     description = "PostgreSQL for vss-server";
@@ -58,6 +61,7 @@ in
 {
   imports = [
     ../backups.nix
+    ../resolver-mask.nix
     # The name hosts used before services.lsp; setting it warns.
     (mkRenamedOptionModule [ "services" "vss-server" ] [ "services" "lsp" "vss-server" ])
     {
@@ -101,6 +105,7 @@ in
     systemd.timers = postgres.timers;
 
     services.lsp.internal = {
+      maskLocalResolvers = true;
       inherit (postgres) backupDirectories stateDirectories;
     };
 
@@ -138,6 +143,7 @@ in
             "AF_INET6"
             "AF_UNIX"
           ];
+          InaccessiblePaths = config.services.lsp.internal.localResolverPaths;
         };
       };
     };

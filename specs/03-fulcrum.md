@@ -52,9 +52,11 @@ Rejected:
   `firewall.interfaces`. Naming an interface while `bindAddress` is on
   loopback fails evaluation, and so does a `bindAddress` beyond loopback
   while `networking.firewall.enable` is off, as in spec 01.
-- Neither the host's `/dev/shm` nor its `/dev/mqueue` is writable inside
-  the unit, and its System V IPC and message queues live in a private
-  IPC namespace.
+- Neither `/run` nor `/dev` (including `/dev/shm`, `/dev/mqueue` and
+  `/dev/hugepages`) is writable inside the unit, core dumps are off
+  (`LimitCORE=0`), and its System V IPC and message queues live in a
+  private IPC namespace. Local resolver socket directories are not
+  masked because the unit already denies `AF_UNIX`.
 - The unit's exposure under `systemd-analyze security` stays at or below
   1.1.
 
@@ -199,6 +201,9 @@ Read 2026-11-24 and 2026-11-25; Fulcrum at v2.1.4 (02e22da9).
   in `ReadOnlyPaths`, and `PrivateIPC=` covers System V IPC and message
   queues: spec 01's Evidence, 2026-11-25. `tests/fulcrum-lan.nix` tries to
   write both inside the unit and sees "Read-only file system".
+  `tests/fulcrum-regtest.nix` (2026-12-25) verifies `LimitCORE == 0`
+  and `"Read-only file system"` on `/run`, `/dev/shm`, `/dev/mqueue`
+  and `/dev/hugepages` (when present) via `nsenter`.
 - Without `db_mem`, Fulcrum sets its cache to the smaller of 2 GiB and a
   quarter of total RAM, and no less than 512 MiB: src/App.cpp:1328-1333.
   Total RAM comes from `/proc/meminfo`, and when the file cannot be

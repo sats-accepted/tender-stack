@@ -159,10 +159,18 @@ in
     assert listeners == "", f"PostgreSQL listens on TCP: {listeners!r}"
 
     for unit in ["rgs-regtest", "rgs-regtest-postgresql", "rgs-regtest-http"]:
+        assert server.succeed(f"systemctl show -P LimitCORE {unit}").strip() == "0", unit
         pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()
-        for d in ["/dev/shm", "/dev/mqueue"]:
+        for d in ["/run", "/dev/shm", "/dev/mqueue", "/dev/hugepages"]:
+            if d == "/dev/hugepages" and server.execute(f"nsenter -t {pid} -m test -d {d}")[0] != 0:
+                continue
             status, out = server.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
-            assert status != 0 and "Read-only file system" in out, (d, out)
+            assert status != 0 and "Read-only file system" in out, (unit, d, out)
+        if unit in ("rgs-regtest-postgresql", "rgs-regtest-http"):
+            for p in ["/run/nscd", "/run/systemd/resolve", "/run/dbus"]:
+                assert server.succeed(f"nsenter -t {pid} -m stat -c %a {p}").strip() == "0", (unit, p)
+                assert server.succeed(f"nsenter -t {pid} -m ls -A {p}").strip() == "", (unit, p)
+    assert server.succeed("systemctl show -P LimitCORE rgs-regtest-freshness-check").strip() == "0"
 
     def fc_journal(cursor):
         server.succeed("journalctl --sync")

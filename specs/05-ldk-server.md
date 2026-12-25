@@ -162,7 +162,11 @@ Rejected:
   background SQLite transaction per batch with removals queued
   mid-batch going into the next batch (transaction batching and
   next-batch queueing inferred from source, untested; Evidence).
-- Core dumps are off (`LimitCORE=0`): one would hold the seed.
+- Neither `/run` nor `/dev` (including `/dev/shm`, `/dev/mqueue` and
+  `/dev/hugepages`) is writable inside the unit, and core dumps are off
+  (`LimitCORE=0`, inherited from `nix/hardening.nix`): one would hold
+  the seed. Local resolver socket directories are not masked because the
+  node resolves peer addresses.
 - P2P listens on `bindAddress` (default 127.0.0.1) and `port` (mutinynet
   39735, regtest 19735). The module opens `port` on
   `firewall.interfaces` alone (default none). Evaluation fails if
@@ -970,6 +974,11 @@ below at their new lines.
     had 17 rows (`101..=117`) and
     `d0c0cb80dad4d490a4e891be7943ca8077b7abcddb054a0eb87030af0c961b21_0`
     had 15 rows (`101..=115`), showing `0..=100` were pruned.
+- `tests/ldk-server.nix`, 2026-12-25: verifies `LimitCORE == 0` and
+  `"Read-only file system"` on `/run`, `/dev/shm`, `/dev/mqueue` and
+  `/dev/hugepages` (when present) inside `ldk-server-regtest`'s mount
+  namespace via `nsenter`. Hardening pattern adapted from
+  `bitcoinix/bitcoinix` `85ad9aa4` (`pkgs/lib.nix:27-32`, MIT).
 
 ## Open questions
 

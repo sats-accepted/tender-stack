@@ -193,6 +193,15 @@
           server.succeed("test -d /var/lib/private/esplora-regtest/light/regtest")
           server.fail("test -e /var/lib/private/esplora-regtest/full")
 
+      with subtest("hardening"):
+          assert server.succeed("systemctl show -P LimitCORE esplora-regtest").strip() == "0"
+          pid = server.succeed("systemctl show -P MainPID esplora-regtest").strip()
+          for d in ["/run", "/dev/shm", "/dev/mqueue", "/dev/hugepages"]:
+              if d == "/dev/hugepages" and server.execute(f"nsenter -t {pid} -m test -d {d}")[0] != 0:
+                  continue
+              status, out = server.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
+              assert status != 0 and "Read-only file system" in out, (d, out)
+
       server.succeed("systemd-analyze security --threshold=11 esplora-regtest.service")
     '';
 }

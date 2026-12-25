@@ -92,6 +92,7 @@ let
     in
     pkgs.writeShellScript "bitcoind-${name}-rpcauth" ''
       set -euo pipefail
+      export HOME=/var/empty
       umask 077
       tmp=${escapeShellArg "${authFile name}.new"}
       : >"$tmp"
@@ -144,6 +145,7 @@ let
   awaitBinds =
     name: addresses:
     pkgs.writeShellScript "bitcoind-${name}-await-binds" ''
+      export HOME=/var/empty
       deadline=$((SECONDS + 60))
       for address in ${escapeShellArgs addresses}; do
         until [ -n "$(${getExe' pkgs.iproute2 "ip"} -o addr show to "$address")" ]; do

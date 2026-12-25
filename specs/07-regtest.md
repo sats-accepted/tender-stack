@@ -69,7 +69,17 @@ Rejected:
   18011, the payer's P2P 29735, and the LSP's and payer's admin APIs at
   13537 and 23537.
 - The admin APIs stay on loopback (spec 05); a forwarder unit per node
-  carries 13537 to the LSP's 13536 and 23537 to the payer's 23536.
+  carries 13537 to the LSP's 13536 and 23537 to the payer's 23536. Each
+  forwarder (`regtest-*-grpc`) allows `AF_INET` and `AF_INET6` only
+  (dropping `AF_UNIX`), so it needs no local resolver masking. All
+  units inherit `ReadOnlyPaths = [ "/run" "/dev" "/dev/mqueue" ]`
+  (leaving each unit's declared `ReadWritePaths`, such as
+  `exportDirectory` `/run/regtest` on `regtest-export`, writable) and
+  `LimitCORE=0` from `nix/hardening.nix`, and `regtest-export`'s
+  privileged `+` `ExecStartPre` (`mkdir`) runs with `HOME=/var/empty`.
+  `regtest-export` stays unmasked because it is a regtest-only oneshot
+  running as root with `CAP_DAC_OVERRIDE` that polls local services to
+  write credentials and node info.
 - `regtest-export` waits until bitcoind, Esplora, RGS's HTTP server and,
   when the host enables it, VSS answer and both nodes report their node
   info, first mining a block if bitcoind reports initial block download.
@@ -293,6 +303,10 @@ Rejected:
   `Some` (:2737-2768), and broadcasts the node's own channel
   announcements whatever the handler answers (:3371-3383). Read
   2026-12-15.
+- `checks/flake-assertions.nix`, 2026-12-25: asserts `regtest-lsp-grpc`
+  and `regtest-payer-grpc` set `RestrictAddressFamilies = [ "AF_INET"
+  "AF_INET6" ]` with no `InaccessiblePaths`, and `ldk-server-regtest`,
+  `regtest-payer` and `regtest-export` carry no `InaccessiblePaths`.
 
 ## Open questions
 

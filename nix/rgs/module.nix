@@ -19,6 +19,7 @@ let
     mapAttrs'
     mapAttrsToList
     mkEnableOption
+    mkIf
     mkMerge
     mkOption
     nameValuePair
@@ -72,7 +73,10 @@ let
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
 
-  postgresql = import ../postgresql.nix { inherit lib pkgs hardening; };
+  postgresql = import ../postgresql.nix {
+    inherit lib pkgs hardening;
+    inaccessiblePaths = config.services.lsp.internal.localResolverPaths;
+  };
 
   postgres = mapAttrs (
     name: _:
@@ -178,6 +182,7 @@ in
 {
   imports = [
     ../backups.nix
+    ../resolver-mask.nix
     {
       options.services.lsp.rgs = mapAttrs (
         _: network:
@@ -305,6 +310,7 @@ in
               "AF_INET6"
               "AF_UNIX"
             ];
+            InaccessiblePaths = config.services.lsp.internal.localResolverPaths;
             SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
           };
         }
@@ -356,6 +362,7 @@ in
     ];
 
     services.lsp.internal = {
+      maskLocalResolvers = mkIf (enabled != { }) true;
       backupDirectories = mkMerge (map (p: p.backupDirectories) (attrValues postgres));
       # RGS's state is 0750 to rgs-<network>, which no cluster's user can traverse.
       stateDirectories =

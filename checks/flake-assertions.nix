@@ -58,6 +58,37 @@ let
     ]
   );
 
+  resolverMasked =
+    (pkgs.nixos [
+      self.nixosModules.default
+      {
+        services = {
+          lsp = {
+            vss-server = {
+              enable = true;
+              backup = {
+                enable = true;
+                directory = "/mnt/backup/vss";
+              };
+            };
+            rgs.mutinynet = {
+              enable = true;
+              backup = {
+                enable = true;
+                directory = "/mnt/backup/rgs-mutinynet";
+              };
+            };
+            esplora.mutinynet.enable = true;
+            fulcrum.mutinynet.enable = true;
+            regtest.enable = true;
+          };
+          nscd.enableNsncd = false;
+          resolved.enable = true;
+        };
+        system.stateVersion = lib.trivial.release;
+      }
+    ]).config;
+
   enabledFlags =
     cfg:
     let
@@ -154,6 +185,92 @@ let
         name: builtins.isString self.packages.aarch64-linux.${name}.drvPath
       ) servicePackages;
       expected = true;
+    };
+    testDefaultLeavesHostResolverUntouched = {
+      expr = {
+        mask = combined.config.services.lsp.internal.maskLocalResolvers;
+        tmpfiles = lib.any (
+          r: lib.hasInfix "/run/nscd" r || lib.hasInfix "/run/systemd/resolve" r || lib.hasInfix "/run/dbus" r
+        ) combined.config.systemd.tmpfiles.rules;
+        hasPreserve = combined.config.systemd.services.nscd.serviceConfig ? RuntimeDirectoryPreserve;
+        hasPre = combined.config.systemd.services.nscd.serviceConfig ? ExecStartPre;
+      };
+      expected = {
+        mask = false;
+        tmpfiles = false;
+        hasPreserve = false;
+        hasPre = false;
+      };
+    };
+    testResolverMaskingScoped = {
+      expr =
+        let
+          svcs = resolverMasked.systemd.services;
+          maskedUnits = [
+            "vss-server"
+            "vss-postgresql"
+            "vss-postgresql-backup"
+            "vss-postgresql-backup-check"
+            "rgs-mutinynet-postgresql"
+            "rgs-mutinynet-postgresql-backup"
+            "rgs-mutinynet-postgresql-backup-check"
+            "rgs-mutinynet-http"
+          ];
+          unmaskedUnits = [
+            "bitcoind-mutinynet"
+            "esplora-mutinynet"
+            "fulcrum-mutinynet"
+            "rgs-mutinynet"
+            "rgs-mutinynet-freshness-check"
+            "ldk-server-regtest"
+            "regtest-payer"
+            "regtest-lsp-grpc"
+            "regtest-payer-grpc"
+            "regtest-export"
+          ];
+          expectedPaths = [
+            "/run/nscd"
+            "/run/systemd/resolve"
+            "/run/dbus"
+          ];
+          nscdPre = svcs.nscd.serviceConfig.ExecStartPre;
+        in
+        {
+          mask = resolverMasked.services.lsp.internal.maskLocalResolvers;
+          rules = lib.all (r: lib.elem r resolverMasked.systemd.tmpfiles.rules) [
+            "d /run/nscd :0755 :nscd :nscd -"
+            "d /run/systemd/resolve :0755 :systemd-resolve :systemd-resolve -"
+            "d /run/dbus :0755 :root :root -"
+          ];
+          preserve = svcs.nscd.serviceConfig.RuntimeDirectoryPreserve;
+          nscdPre = lib.any (
+            cmd: lib.hasInfix "HOME=/var/empty" cmd && lib.hasInfix "rm -f /run/nscd/nscd.pid" cmd
+          ) nscdPre;
+          masked = lib.all (u: svcs.${u}.serviceConfig.InaccessiblePaths == expectedPaths) maskedUnits;
+          unmasked = lib.all (u: !(svcs.${u}.serviceConfig ? InaccessiblePaths)) unmaskedUnits;
+          grpcFamilies = map (u: svcs.${u}.serviceConfig.RestrictAddressFamilies) [
+            "regtest-lsp-grpc"
+            "regtest-payer-grpc"
+          ];
+        };
+      expected = {
+        mask = true;
+        rules = true;
+        preserve = true;
+        nscdPre = true;
+        masked = true;
+        unmasked = true;
+        grpcFamilies = [
+          [
+            "AF_INET"
+            "AF_INET6"
+          ]
+          [
+            "AF_INET"
+            "AF_INET6"
+          ]
+        ];
+      };
     };
   };
 in

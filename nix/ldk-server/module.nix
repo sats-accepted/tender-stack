@@ -309,8 +309,6 @@ in
           LoadCredential = "rpc-password:${cfg.${name}.rpc.passwordFile}";
           Restart = "always";
           RestartSec = 30;
-          # A core dump would hold the seed.
-          LimitCORE = 0;
           PrivateUsers = true;
           RestrictAddressFamilies = [
             "AF_INET"

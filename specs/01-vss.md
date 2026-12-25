@@ -72,9 +72,28 @@ Rejected:
 - A cluster lives in `/var/lib/vss-postgresql/<major>`. While that
   directory holds no cluster and another directory there does, PostgreSQL
   refuses to start.
-- Neither the host's `/dev/shm` nor its `/dev/mqueue` is writable inside
-  either unit, and its System V IPC and message queues live in a private
-  IPC namespace.
+- `/run` (outside a unit's own `RuntimeDirectory` and declared
+  `ReadWritePaths`) and `/dev` (including `/dev/shm`, `/dev/mqueue` and
+  `/dev/hugepages`) are read-only inside either unit, core dumps are
+  off (`LimitCORE=0`), and its System V IPC and message queues live in
+  a private IPC namespace. Privileged `+` `ExecStartPre` commands
+  (`makeRepo`) run with `HOME=/var/empty`.
+- While `vss-server` or any `rgs.<network>` is enabled,
+  `nix/resolver-mask.nix` masks `/run/nscd`, `/run/systemd/resolve`,
+  `/run/dbus` (and `/run/avahi-daemon` when `services.avahi.enable`)
+  with `InaccessiblePaths` inside `vss-server`, `vss-postgresql` and
+  its `-backup`/`-backup-check` units. Mount-point directories are
+  created with create-only `:` `tmpfiles.d(5)` prefixes so existing
+  `nscd` and `systemd-resolved` ownership is preserved; when
+  `services.nscd.enable`, `nscd` sets `RuntimeDirectoryPreserve=true`
+  (and removes `/run/nscd/nscd.pid` with `HOME=/var/empty` before start
+  when `!enableNsncd`). `vss-server` (like `rgs-<network>-http` in spec
+  04) keeps `AF_INET` and `AF_INET6` without `IPAddressDeny`, so
+  resolver masking blocks Unix-socket resolvers and D-Bus alone on those
+  HTTP units; direct IP DNS remains reachable on the network, whereas
+  PostgreSQL and its backup/check units run with `PrivateNetwork=true`
+  and `IPAddressDeny=any`. Importing `nixosModules.default` with zero
+  services enabled leaves host `tmpfiles` and `nscd` untouched.
 - Logs go to the journal alone, at `logLevel` (default `info`). A failed
   get, put or list appears only from `debug`, a failed delete only from
   `trace`.
@@ -437,6 +456,35 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   PostgreSQL 18.7.
 - `tests/vss-server-backup.nix`, 2026-12-06: an archived segment
   decompresses to 1,048,576 bytes.
+- Read 2026-12-25 on systemd 262.2: `systemd.exec(5)` documents
+  `ProtectSystem=strict` as mounting the hierarchy read-only except
+  `/dev`, `/proc` and `/sys`, so `/run` is already read-only and listing
+  it in `ReadOnlyPaths` is explicit (matching `bitcoinix`), while
+  widening `ReadOnlyPaths` to `/dev` closes `/dev/hugepages`.
+  `tmpfiles.d(5)` `:` prefixes on
+  mode, user and group create missing directories without resetting
+  existing ownership. In `src/core/namespace.c:1072-1081,2228-2230,
+  2490-2496,2961-2971`, `ReadOnlyPaths=/dev` merges with
+  `MOUNT_PRIVATE_DEV` and recursively remounts `/dev`, `/dev/shm` and
+  `/dev/hugepages`, while `PrivateIPC=true` adds a separate
+  `MOUNT_MQUEUEFS` entry at `/dev/mqueue` that sits in `deny_list` and
+  stays writable unless `/dev/mqueue` is also listed in `ReadOnlyPaths`.
+  `tests/vss-server.nix` (with
+  `services.resolved.enable = true`) verifies `LimitCORE == 0`,
+  read-only `/run`, `/dev/shm`, `/dev/mqueue` and `/dev/hugepages`
+  (when present), mode `0` and empty listings for `/run/nscd`,
+  `/run/systemd/resolve` and `/run/dbus` inside `nsenter -t <pid> -m`,
+  `Permission denied` for `runuser -u vss -- ls /run/nscd`, preserved
+  `/run/systemd/resolve` ownership after `systemd-tmpfiles --create`,
+  waits for `nscd.service`, restarts `nscd` and `systemd-resolved`
+  unconditionally, and verifies preserved `/run/nscd` and
+  `/run/systemd/resolve` masks across `nscd`, `systemd-resolved` and
+  `vss-server` restarts. `checks/flake-assertions.nix` checks
+  `InaccessiblePaths` on `vss-server`, `vss-postgresql`,
+  `rgs-mutinynet-postgresql`, their `-backup` and `-backup-check`
+  units, and `rgs-mutinynet-http`, and checks that zero enabled services
+  leave `tmpfiles` and `nscd` untouched. Hardening patterns adapted from
+  `bitcoinix/bitcoinix` `85ad9aa4` (MIT).
 
 ## Open questions
 

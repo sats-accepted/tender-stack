@@ -111,9 +111,14 @@ Rejected:
 - The unit is `Type=notify`: active once bitcoind has loaded its chain
   state, not when the process starts. It has no start timeout and ten
   minutes to stop.
-- Neither the host's `/dev/shm` nor its `/dev/mqueue` is writable inside
-  the unit, and its System V IPC and message queues live in a private
-  IPC namespace.
+- `/run` (outside the unit's declared `ReadWritePaths`, namely the
+  cookie directory) and `/dev` (including `/dev/shm`, `/dev/mqueue` and
+  `/dev/hugepages`) are read-only inside the unit, core dumps are off
+  (`LimitCORE=0`), and its System V IPC and message queues live in a
+  private IPC namespace. Privileged `+` `ExecStartPre` commands
+  (`awaitBinds` and `writeAuth`) export `HOME=/var/empty`. Local
+  resolver socket directories are not masked because bitcoind performs
+  DNS and peer resolution.
 - The unit's exposure under `systemd-analyze security` stays at or below
   1.4.
 
@@ -405,8 +410,12 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
 - A unit under `PrivateDevices=true` and `ProtectSystem=strict` still
   writes the host's `/dev/shm` and `/dev/mqueue` unless they are listed
   in `ReadOnlyPaths`, and `PrivateIPC=` covers System V IPC and message
-  queues: spec 01's Evidence, 2026-11-25. `tests/bitcoind.nix` tries to
-  write both inside the unit and sees "Read-only file system".
+  queues: spec 01's Evidence, 2026-11-25. `tests/bitcoind.nix` verifies
+  `LimitCORE == 0` and `"Read-only file system"` on `/run`, `/dev/shm`,
+  `/dev/mqueue` and `/dev/hugepages` (when present) inside each
+  instance's mount namespace (2026-12-25; `ReadOnlyPaths` and
+  `HOME=/var/empty` adapted from `bitcoinix/bitcoinix` `85ad9aa4`
+  `pkgs/lib.nix:27-32,235-238`, MIT).
 - Measured on a host's first mutinynet sync: `getblockchaininfo`
   reported `size_on_disk` 11,722,524,429 bytes (block and undo files) at
   height 3,622,486 on 2026-11-26, and `du -sh` of the data directory,

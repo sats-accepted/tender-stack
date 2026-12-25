@@ -1,6 +1,7 @@
-# Specs 01-03: the systemd hardening every unit here starts from; each adds what its service tolerates.
+# Specs 01-07: the systemd hardening every unit here starts from; each adds what its service tolerates.
 {
   CapabilityBoundingSet = "";
+  LimitCORE = 0;
   LockPersonality = true;
   MemoryDenyWriteExecute = true;
   NoNewPrivileges = true;
@@ -17,10 +18,11 @@
   ProtectKernelTunables = true;
   ProtectProc = "invisible";
   ProtectSystem = "strict";
-  # PrivateDevices still bind-mounts the host's world-writable /dev/shm and /dev/mqueue.
+  # /dev/mqueue stays explicit: PrivateIPC's MOUNT_MQUEUEFS skips /dev's remount (systemd 262.2 src/core/namespace.c:2490-2496,2961-2971).
   ReadOnlyPaths = [
+    "/run"
+    "/dev"
     "/dev/mqueue"
-    "/dev/shm"
   ];
   RemoveIPC = true;
   RestrictNamespaces = true;

@@ -116,7 +116,20 @@ Rejected:
   none). Evaluation fails if interfaces are named while `bindAddress`
   is on loopback, or if `bindAddress` is beyond loopback with
   `networking.firewall.enable` off.
-- No unit can write the host's `/dev/shm` or `/dev/mqueue`.
+- `/run` (outside each unit's own `RuntimeDirectory`) and `/dev`
+  (including `/dev/shm`, `/dev/mqueue` and `/dev/hugepages`) are
+  read-only inside every unit, and core dumps are off (`LimitCORE=0`).
+  Privileged `+` `ExecStartPre` commands (`makeRepo`) run with
+  `HOME=/var/empty`.
+- `rgs-<network>-http`, `rgs-<network>-postgresql` and its
+  `-backup`/`-backup-check` units mask local resolver socket directories
+  with `InaccessiblePaths` through `nix/resolver-mask.nix` (spec 01).
+  `rgs-<network>-http` keeps `AF_INET` and `AF_INET6` without
+  `IPAddressDeny`, so resolver masking blocks Unix-socket resolvers and
+  D-Bus alone on it; direct IP DNS remains reachable on the network.
+  `rgs-<network>` is not masked because it resolves peers, and
+  `rgs-<network>-freshness-check` is not masked because it already
+  denies `AF_UNIX`.
 
 ## Boundaries
 
@@ -441,6 +454,16 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   `update_time.txt` (`t2 > t1`), keeps `symlinks/v2/0.bin` valid and
   served over HTTP, and passes
   `rgs-regtest-freshness-check.service`.
+- `tests/rgs.nix`, 2026-12-25: verifies `LimitCORE == 0` on
+  `rgs-regtest`, `rgs-regtest-postgresql`, `rgs-regtest-http` and
+  `rgs-regtest-freshness-check`; read-only `/run`, `/dev/shm`,
+  `/dev/mqueue` and `/dev/hugepages` (when present) on the first three;
+  mode `0` and empty listings for `/run/nscd`, `/run/systemd/resolve`
+  and `/run/dbus` inside `rgs-regtest-postgresql` and
+  `rgs-regtest-http`; and nginx `/dev/log` syslog logging for
+  `GET /snapshot/v2/0`. Hardening patterns adapted from
+  `bitcoinix/bitcoinix` `85ad9aa4` (`pkgs/lib.nix:27-32,72-86,235-238`,
+  `modules/security.nix:39-59`, MIT).
 
 ## Open questions
 

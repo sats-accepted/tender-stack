@@ -126,8 +126,11 @@ in
           listeners = machine.succeed(f"ss -Hltnp | grep 'pid={pid},' | awk '{{print $4}}'").split()
           assert sorted(listeners) == [f"127.0.0.1:{n['port']}", f"[::1]:{n['port']}"], (name, listeners)
 
-          # The host's shared-memory directories are read-only inside the unit.
-          for d in ["/dev/shm", "/dev/mqueue"]:
+          # /run and /dev are read-only inside the unit, and core dumps are disabled.
+          assert machine.succeed(f"systemctl show -P LimitCORE {unit}").strip() == "0", name
+          for d in ["/run", "/dev/shm", "/dev/mqueue", "/dev/hugepages"]:
+              if d == "/dev/hugepages" and machine.execute(f"nsenter -t {pid} -m test -d {d}")[0] != 0:
+                  continue
               status, out = machine.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
               assert status != 0 and "Read-only file system" in out, (name, d, out)
 

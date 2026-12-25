@@ -102,6 +102,11 @@ in
 
     with subtest("P2P and gRPC on loopback alone"):
         pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()
+        for d in ["/run", "/dev/shm", "/dev/mqueue", "/dev/hugepages"]:
+            if d == "/dev/hugepages" and server.execute(f"nsenter -t {pid} -m test -d {d}")[0] != 0:
+                continue
+            status, out = server.execute(f"nsenter -t {pid} -m touch {d}/probe 2>&1")
+            assert status != 0 and "Read-only file system" in out, (d, out)
         listeners = server.succeed(f"ss -Hltnp | grep 'pid={pid},' | awk '{{print $4}}'").split()
         assert sorted(listeners) == ["127.0.0.1:13536", "127.0.0.1:19735"], listeners
         # systemd-analyze scores exposure in tenths: fail on any regression.

@@ -87,6 +87,11 @@ Rejected:
   `firewall.interfaces`. Naming an interface while `bindAddress` is on
   loopback fails evaluation, and so does a `bindAddress` beyond loopback
   while `networking.firewall.enable` is off, as in spec 01.
+- `/run` (outside the unit's own `RuntimeDirectory`) and `/dev`
+  (including `/dev/shm`, `/dev/mqueue` and `/dev/hugepages`) are
+  read-only inside the unit, and core dumps are off (`LimitCORE=0`).
+  Local resolver socket directories are not masked because the unit
+  already denies `AF_UNIX`.
 - The unit's exposure under `systemd-analyze security` stays at or below
   1.1.
 
@@ -346,6 +351,11 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
     `/fee-estimates` that refreshed the cache opened 3 to 5 new
     connections to bitcoind in the same second and answered within
     8 ms.
+- `tests/esplora-regtest.nix`, 2026-12-25: verifies `LimitCORE == 0`
+  and `"Read-only file system"` on `/run`, `/dev/shm`, `/dev/mqueue`
+  and `/dev/hugepages` (when present) inside `esplora-regtest`'s mount
+  namespace via `nsenter`. Hardening pattern adapted from
+  `bitcoinix/bitcoinix` `85ad9aa4` (`pkgs/lib.nix:27-32`, MIT).
 
 ## Open questions
 

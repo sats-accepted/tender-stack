@@ -22,14 +22,6 @@ let
 
   cfg = config.services.lsp.regtest;
   hardening = import ../hardening.nix;
-  network = {
-    PrivateUsers = true;
-    RestrictAddressFamilies = [
-      "AF_INET"
-      "AF_INET6"
-      "AF_UNIX"
-    ];
-  };
   lsp = config.services.lsp.ldk-server.regtest;
   # Read, never set: VSS is the host's, one for every network (spec 07); regtest-export waits for it when it runs.
   vss = config.services.lsp.vss-server;
@@ -148,14 +140,16 @@ let
     "regtest-${name}-grpc" = {
       description = "Forwarder to the ${name}'s admin API";
       wantedBy = [ "multi-user.target" ];
-      serviceConfig =
-        hardening
-        // network
-        // {
-          ExecStart = "${getExe pkgs.socat} TCP-LISTEN:${toString listen},bind=${listener.bindAddress},fork,reuseaddr TCP:127.0.0.1:${toString target}";
-          DynamicUser = true;
-          Restart = "always";
-        };
+      serviceConfig = hardening // {
+        ExecStart = "${getExe pkgs.socat} TCP-LISTEN:${toString listen},bind=${listener.bindAddress},fork,reuseaddr TCP:127.0.0.1:${toString target}";
+        DynamicUser = true;
+        Restart = "always";
+        PrivateUsers = true;
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+        ];
+      };
     };
   };
 
@@ -284,20 +278,22 @@ in
           preStart = ''
             [ -e keys_mnemonic ] || printf '%s\n' '${mnemonics.payer}' > keys_mnemonic
           '';
-          serviceConfig =
-            hardening
-            // network
-            // {
-              Type = "notify";
-              ExecStart = "${getExe' lsp.package "ldk-server"} ${payerConfig}";
-              DynamicUser = true;
-              StateDirectory = "regtest-payer";
-              WorkingDirectory = payerDir;
-              Restart = "always";
-              RestartSec = 5;
-              LimitCORE = 0;
-              SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
-            };
+          serviceConfig = hardening // {
+            Type = "notify";
+            ExecStart = "${getExe' lsp.package "ldk-server"} ${payerConfig}";
+            DynamicUser = true;
+            StateDirectory = "regtest-payer";
+            WorkingDirectory = payerDir;
+            Restart = "always";
+            RestartSec = 5;
+            PrivateUsers = true;
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+              "AF_UNIX"
+            ];
+            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+          };
         };
 
         regtest-export = {
@@ -323,7 +319,7 @@ in
             UMask = "0022";
             # Root, to read both nodes' 0700 state and to write a directory a host may share in.
             CapabilityBoundingSet = [ "CAP_DAC_OVERRIDE" ];
-            ExecStartPre = "+${getExe' pkgs.coreutils "mkdir"} -p ${escapeShellArg cfg.exportDirectory}";
+            ExecStartPre = "+${getExe' pkgs.coreutils "env"} HOME=/var/empty ${getExe' pkgs.coreutils "mkdir"} -p ${escapeShellArg cfg.exportDirectory}";
             ReadWritePaths = [ "-${cfg.exportDirectory}" ];
             RestrictAddressFamilies = [
               "AF_INET"
