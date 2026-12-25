@@ -36,8 +36,10 @@ Rejected:
 
 - `services.lsp.esplora.<network>.enable` runs `esplora-<network>` from
   `package` and turns on `services.lsp.bitcoind.<network>`. It needs no
-  txindex. `package` defaults to `packages.blockstream-electrs`; the
-  unit runs the package's `bin/electrs`.
+  txindex. `package` defaults to `packages.blockstream-electrs` and
+  always comes from this flake's `electrs` input regardless of
+  `services.lsp.useVersionLockedPkgs`, so its crate and linked RocksDB
+  stay matched; the unit runs the package's `bin/electrs`.
 - electrs serves the Esplora REST API over plain HTTP on
   `bindAddress:port`, loopback by default, port 3000 for mainnet, 3003
   for mutinynet and 3002 for regtest. It answers every path an

@@ -28,14 +28,18 @@ Rejected:
 ## Behaviour
 
 - `services.lsp.regtest.enable` turns on, all on regtest:
-  `services.lsp.bitcoind.regtest` with `wallet` and nixpkgs' `bitcoind`;
+  `services.lsp.bitcoind.regtest` with `wallet` and the host's
+  `pkgs.bitcoind` (regardless of `services.lsp.useVersionLockedPkgs`);
   `services.lsp.esplora.regtest`; `services.lsp.ldk-server.regtest`
   with alias `regtest-lsp` and spec 05's schedule (opening fee 10000
   ppm, no minimum fee, payments of 1010102 to 250000000 msat,
   over-provisioning 1000000 ppm, the module's other defaults and its
   splice defaults); `services.lsp.rgs.regtest`, taking gossip from the
   LSP; and the payer, `regtest-payer`, an LDK Server node from the
-  LSP's package that serves no LSPS2 and announces no address.
+  LSP's package that serves no LSPS2 and announces no address. Runtime
+  helpers (`socat`, `curl`, `jq`, and `coreutils`) always follow the
+  host's `pkgs`; the other regtest services follow their own module
+  defaults under `services.lsp.useVersionLockedPkgs`.
 - The profile neither enables nor configures `services.lsp.vss-server`.
   VSS is one per host and serves any network
   (nix/vss-server/module.nix:65-73), so a profile that set it would set

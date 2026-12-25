@@ -35,7 +35,11 @@ Rejected:
 - `services.lsp.bitcoind.<network>.package` is the build each network
   runs: by default `packages.bitcoind`, stock Core, for mainnet and
   regtest, and `packages.bitcoind-mutinynet`, Core with
-  `-signetblocktime`, for mutinynet.
+  `-signetblocktime`, for mutinynet. When
+  `services.lsp.useVersionLockedPkgs` is `false`, both defaults build
+  from the host's `pkgs`; mutinynet's Core 32.1 assertion is evaluated
+  lazily, only when mutinynet's package is forced. Runtime helpers
+  (`openssl` and `iproute2`) always follow the host's `pkgs`.
 - While mutinynet is enabled, its package must declare
   `passthru.lsp.signetBlockTime`: evaluation fails for one that does
   not, naming the option, since Core without the patch refuses the flag

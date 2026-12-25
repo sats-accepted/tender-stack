@@ -47,7 +47,25 @@
     }:
     let
       inherit (nixpkgs) lib;
-      forAllSystems = lib.genAttrs [ "x86_64-linux" ];
+      forAllSystems = lib.genAttrs [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      mkPackages = import ./nix/packages.nix {
+        sources = {
+          inherit
+            electrs
+            ldk-server
+            ldk-server-upstream
+            rgs
+            vss-server
+            ;
+        };
+      };
+      packagesOption = import ./nix/packages-option.nix {
+        lockedPackages = self.packages;
+        inherit mkPackages;
+      };
     in
     {
       checks = forAllSystems (
@@ -139,6 +157,10 @@
           esplora-assertions = import ./tests/esplora-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.esplora;
+          };
+
+          flake-assertions = import ./checks/flake-assertions.nix {
+            inherit self pkgs;
           };
 
           esplora-regtest = pkgs.testers.runNixOSTest (
@@ -506,49 +528,79 @@
         }
       );
 
+      overlays.default = _final: prev: {
+        lsp = mkPackages prev;
+      };
+
       nixosModules = {
+        default = {
+          _file = ./flake.nix;
+          key = "lsp#default";
+          imports = [
+            self.nixosModules.bitcoind
+            self.nixosModules.esplora
+            self.nixosModules.fulcrum
+            self.nixosModules.ldk-server
+            self.nixosModules.rgs
+            self.nixosModules.regtest
+            self.nixosModules.vss-server
+          ];
+        };
+
         bitcoind = {
           _file = ./nix/bitcoind/module.nix;
-          # Imported by nixosModules.fulcrum too, so a host importing both loads it once.
-          key = toString ./nix/bitcoind/module.nix;
-          imports = [ (import ./nix/bitcoind/module.nix self.packages) ];
+          key = "lsp#bitcoind";
+          imports = [
+            packagesOption
+            ./nix/bitcoind/module.nix
+          ];
         };
 
         esplora = {
           _file = ./nix/esplora/module.nix;
+          key = "lsp#esplora";
           imports = [
+            packagesOption
             self.nixosModules.bitcoind
-            (import ./nix/esplora/module.nix self.packages)
+            ./nix/esplora/module.nix
           ];
         };
 
         fulcrum = {
           _file = ./nix/fulcrum/module.nix;
+          key = "lsp#fulcrum";
           imports = [
+            packagesOption
             self.nixosModules.bitcoind
-            (import ./nix/fulcrum/module.nix self.packages)
+            ./nix/fulcrum/module.nix
           ];
         };
 
         ldk-server = {
           _file = ./nix/ldk-server/module.nix;
+          key = "lsp#ldk-server";
           imports = [
+            packagesOption
             self.nixosModules.bitcoind
-            (import ./nix/ldk-server/module.nix self.packages)
+            ./nix/ldk-server/module.nix
           ];
         };
 
         rgs = {
           _file = ./nix/rgs/module.nix;
+          key = "lsp#rgs";
           imports = [
+            packagesOption
             self.nixosModules.bitcoind
-            (import ./nix/rgs/module.nix self.packages)
+            ./nix/rgs/module.nix
           ];
         };
 
         regtest = {
           _file = ./nix/regtest/module.nix;
+          key = "lsp#regtest";
           imports = [
+            packagesOption
             self.nixosModules.esplora
             self.nixosModules.ldk-server
             self.nixosModules.rgs
@@ -559,7 +611,11 @@
 
         vss-server = {
           _file = ./nix/vss-server/module.nix;
-          imports = [ (import ./nix/vss-server/module.nix self.packages) ];
+          key = "lsp#vss-server";
+          imports = [
+            packagesOption
+            ./nix/vss-server/module.nix
+          ];
         };
       };
 
@@ -568,38 +624,8 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
         in
-        {
-          # Spec 02: stock Core, for mainnet.
-          bitcoind = (pkgs.bitcoind.override { withWallet = false; }).overrideAttrs (
-            finalAttrs: old: {
-              passthru = old.passthru // {
-                lsp.noWallet = import ./nix/bitcoind/no-wallet.nix lib finalAttrs.cmakeFlags;
-              };
-            }
-          );
-          bitcoind-mutinynet = pkgs.callPackage ./nix/bitcoind/package.nix { };
-          # 13 parallel tests/electrum.rs bitcoinds saturate disk fsyncs past corepc-client's 60 s RPC timeout.
-          blockstream-electrs = electrs.packages.${system}.bin.overrideAttrs {
-            RUST_TEST_THREADS = "2";
-          };
-          inherit (pkgs) fulcrum;
-          ldk-server = pkgs.callPackage ./nix/ldk-server/package.nix {
-            src = ldk-server;
-            version = "0.1.0-unstable-2026-12-24";
-            cargoHash = "sha256-M//IycUIsk+g9r1HILXMQdn+GOs4xaRUor61VbmGvC0=";
-            homepage = "https://github.com/amackillop/ldk-server";
-            lsps2Service = true;
-            lsps2Splice = true;
-          };
-          ldk-server-upstream = pkgs.callPackage ./nix/ldk-server/package.nix {
-            src = ldk-server-upstream;
-            version = "0.1.0-unstable-2026-12-09";
-            cargoHash = "sha256-zfVhj7L85DWvzjzStNGHxEabQpLYhwL+fLWCBxXNczQ=";
-            homepage = "https://github.com/lightningdevkit/ldk-server";
-            lsps2Service = false;
-            lsps2Splice = false;
-          };
-          rapid-gossip-sync-server = pkgs.callPackage ./nix/rgs/package.nix { src = rgs; };
+        mkPackages pkgs
+        // {
           regtest-vm = pkgs.writeShellApplication {
             name = "regtest-vm";
             runtimeInputs = [
@@ -621,7 +647,6 @@
             ''
             + builtins.readFile ./nix/regtest/launcher.sh;
           };
-          vss-server = pkgs.callPackage ./nix/vss-server/package.nix { src = vss-server; };
         }
       );
 

@@ -16,6 +16,34 @@ configuration.
 | Esplora | [Blockstream/electrs](https://github.com/Blockstream/electrs), new-index | `nixosModules.esplora` | [06](specs/06-esplora.md) | Esplora clients on the LAN (ldk-node) |
 | Regtest network | the modules above, on regtest | `nixosModules.regtest` | [07](specs/07-regtest.md) | a client's end-to-end tests |
 
+## Flake outputs
+
+- `nixosModules.default` imports all seven modules without enabling any
+  service. Every exported module carries a deduplicating `key`, so
+  `nixosModules.default` may be imported alongside individual
+  `nixosModules.*`.
+- `overlays.default` adds `pkgs.lsp` with the eight service packages
+  (`bitcoind`, `bitcoind-mutinynet`, `blockstream-electrs`, `fulcrum`,
+  `ldk-server`, `ldk-server-upstream`, `rapid-gossip-sync-server`, and
+  `vss-server`) without shadowing `pkgs.bitcoind` or `pkgs.fulcrum`. Put
+  `overlays.default` before any overlay that references `final.lsp.*`.
+  Do not combine an overlay that replaces `pkgs.bitcoind` with
+  `final.lsp.bitcoind-mutinynet` with `services.lsp.useVersionLockedPkgs = false`:
+  `mkPackages` would then receive the already-patched `pkgs.bitcoind`.
+- `services.lsp.useVersionLockedPkgs` defaults to `true`, picking this
+  flake's pinned `packages.<system>` as each module's default `package`.
+  Set it to `false` to build default service packages from the host's
+  `pkgs`, with two exceptions that always stay fixed:
+  `blockstream-electrs` comes from this flake's `electrs` input (so the
+  crate and its linked RocksDB stay matched), and runtime helpers
+  (`postgresql_18`, `nginx`, `pgbackrest`, `coreutils`, `openssl`,
+  `iproute2`, `util-linux`, `jq`, and regtest's `bitcoind`, `socat`, and
+  `curl`) always follow the host's `pkgs`.
+- Flake outputs target `x86_64-linux` and `aarch64-linux`. On
+  `x86_64-linux`, `just check` evaluates `aarch64-linux` derivations for
+  the eight service packages without building or VM-testing them on
+  `aarch64-linux`.
+
 ## A regtest network for end-to-end tests
 
 `nixosModules.regtest` runs these modules as one regtest network: bitcoind

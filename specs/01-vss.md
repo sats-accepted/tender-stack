@@ -36,8 +36,12 @@ Rejected:
 - `/vss/getObject`, `/vss/putObjects`, `/vss/deleteObject` and
   `/vss/listKeyVersions` need a signature-auth header; any other path but
   `/metrics` answers 400.
-- `package` (default `packages.vss-server`) is the build the unit runs,
-  as its `bin/vss-server`. It must declare `passthru.lsp.signatureAuth`:
+- `package` (default `packages.vss-server`, or built from the host's
+  `pkgs` when `services.lsp.useVersionLockedPkgs` is `false`) is the
+  build the unit runs, as its `bin/vss-server`. Runtime helpers
+  (`postgresql_18`, `pgbackrest`, `coreutils`, `util-linux`, and `jq`)
+  always follow the host's `pkgs`. It must declare
+  `passthru.lsp.signatureAuth`:
   evaluation fails, naming `package`, for one that does not. The
   declaration says the build has `sigs`. A build without it exits at
   start, unless it is built with `--cfg noop_authorizer`: then, with no

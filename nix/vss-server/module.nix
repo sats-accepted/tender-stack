@@ -1,5 +1,4 @@
 # Spec 01: VSS, the vss-server module and its own PostgreSQL.
-packages:
 {
   config,
   lib,
@@ -78,8 +77,8 @@ in
 
     package = mkOption {
       type = types.package;
-      default = packages.${pkgs.stdenv.hostPlatform.system}.vss-server;
-      defaultText = literalMD "this flake's `packages.vss-server`";
+      default = config.services.lsp.internal.packages.vss-server;
+      defaultText = literalMD "this flake's `packages.vss-server`, or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false";
       description = "vss-server, run as its `bin/vss-server`. The default is upstream's, built with the `sigs` feature alone. Evaluation fails for a package that does not declare `passthru.lsp.signatureAuth`, the claim that it is built with `sigs`: under `--cfg noop_authorizer` a build without it and without a JWT key serves every request unauthenticated. A build with `jwt` too keeps signatures while no `VSS_JWT_RSA_PEM` reaches the unit, which evaluation checks.";
     };
 

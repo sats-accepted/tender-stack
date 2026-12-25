@@ -1,5 +1,4 @@
 # Spec 03: Fulcrum, one Electrum server per network over services.lsp.bitcoind.
-packages:
 {
   config,
   lib,
@@ -80,8 +79,8 @@ in
 
     package = mkOption {
       type = types.package;
-      default = packages.${pkgs.stdenv.hostPlatform.system}.fulcrum;
-      defaultText = literalMD "this flake's `packages.fulcrum`";
+      default = config.services.lsp.internal.packages.fulcrum;
+      defaultText = literalMD "this flake's `packages.fulcrum`, or `pkgs.fulcrum` when `services.lsp.useVersionLockedPkgs` is false";
       description = "Fulcrum for ${name}, run as its `bin/Fulcrum`. The default speaks Electrum protocol 1.6, the first with the package broadcast a client on zero-fee commitments needs. A build that does not know one of the keys the module writes ignores it, `peering = false` included.";
     };
 

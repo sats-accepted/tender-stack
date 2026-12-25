@@ -1,5 +1,4 @@
 # Spec 04: RGS, one rapid gossip sync server per network over services.lsp.bitcoind's REST, its v2 snapshots served by nginx.
-packages:
 {
   config,
   lib,
@@ -201,8 +200,8 @@ in
 
     package = mkOption {
       type = types.package;
-      default = packages.${pkgs.stdenv.hostPlatform.system}.rapid-gossip-sync-server;
-      defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`";
+      default = config.services.lsp.internal.packages.rapid-gossip-sync-server;
+      defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`, or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false";
       description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), which links each snapshot's reference timestamp for v2 too, and the cached-graph restart catch-up fix (7958856), which lets a restart from `network_graph.bin` resume snapshotting without waiting for a new channel announcement.";
     };
 

@@ -39,8 +39,11 @@ Rejected:
 - `services.lsp.rgs.<network>.enable` runs `rgs-<network>.service` and
   its own `rgs-<network>-postgresql.service`, and enables
   `services.lsp.bitcoind.<network>` with `rest.enable`.
-- `package` (default `packages.rapid-gossip-sync-server`) is the build
-  the unit runs, as its `bin/rapid-gossip-sync-server`.
+- `package` (default `packages.rapid-gossip-sync-server`, or built from
+  the host's `pkgs` when `services.lsp.useVersionLockedPkgs` is `false`)
+  is the build the unit runs, as its `bin/rapid-gossip-sync-server`.
+  Runtime helpers (`postgresql_18`, `nginx`, `pgbackrest`, `coreutils`,
+  `util-linux`, and `jq`) always follow the host's `pkgs`.
 - RGS reads blocks over bitcoind's REST on loopback, at the RPC port,
   to verify each channel announcement's funding output.
 - RGS takes gossip from `peers`, as `<node id>@<host>:<port>`. Mainnet

@@ -1,5 +1,4 @@
 # Spec 02: bitcoind, one instance per network on nixpkgs' services.bitcoind.
-packages:
 {
   config,
   lib,
@@ -163,8 +162,8 @@ in
 
     package = mkOption {
       type = types.package;
-      default = packages.${pkgs.stdenv.hostPlatform.system}.${network.package};
-      defaultText = literalMD "this flake's `packages.${network.package}`";
+      default = config.services.lsp.internal.packages.${network.package};
+      defaultText = literalMD "this flake's `packages.${network.package}`, or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false";
       description = concatStringsSep " " (
         [
           "Bitcoin Core for ${name}. The default is ${network.carries}. Unless a package declares `passthru.lsp.noWallet` or `wallet` is on, the unit passes `-disablewallet`, so Core loads no wallet and serves no wallet RPC."

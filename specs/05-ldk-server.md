@@ -52,10 +52,12 @@ Rejected:
 - `services.lsp.ldk-server.<network>.enable` runs
   `ldk-server-<network>.service` as user `ldk-server-<network>`, and
   enables `services.lsp.bitcoind.<network>`.
-- `package` (default `packages.ldk-server`) is the build the unit runs,
-  as its `bin/ldk-server`, and the CLI wrapper as its
-  `bin/ldk-server-cli`. A package without `passthru.lsp` counts as
-  upstream's: neither LSPS2 service nor the fork's splice keys.
+- `package` (default `packages.ldk-server`, or built from the host's
+  `pkgs` when `services.lsp.useVersionLockedPkgs` is `false`) is the
+  build the unit runs, as its `bin/ldk-server`, and the CLI wrapper as
+  its `bin/ldk-server-cli`. The CLI wrapper's `util-linux` (`runuser`)
+  always follows the host's `pkgs`. A package without `passthru.lsp`
+  counts as upstream's: neither LSPS2 service nor the fork's splice keys.
 - `lsps2.enable` defaults to the package's `lsps2Service`, and
   evaluation fails if it differs, naming `lsps2.enable`: a build with
   LSPS2 service refuses a config without `[liquidity.lsps2_service]`,

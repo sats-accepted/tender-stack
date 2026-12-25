@@ -1,5 +1,4 @@
 # Spec 06: Esplora, one Blockstream electrs per network over services.lsp.bitcoind's RPC.
-packages:
 {
   config,
   lib,
@@ -105,7 +104,7 @@ in
 
     package = mkOption {
       type = types.package;
-      default = packages.${pkgs.stdenv.hostPlatform.system}.blockstream-electrs;
+      default = config.services.lsp.internal.packages.blockstream-electrs;
       defaultText = literalMD "this flake's `packages.blockstream-electrs`";
       description = "electrs for ${name}, run as its `bin/electrs`. The default is Blockstream's new-index, linked against the RocksDB its crate was built for; its script history pages hold at most 25 confirmed entries after the mempool's, as ldk-node's wallet sync expects.";
     };

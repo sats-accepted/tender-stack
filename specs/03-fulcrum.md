@@ -28,7 +28,9 @@ Rejected:
 - `services.lsp.fulcrum.<network>.enable` runs `fulcrum-<network>` from
   `package` and turns on `services.lsp.bitcoind.<network>` with
   `txindex`. `package` defaults to `packages.fulcrum`, 2.1.4, which
-  speaks protocol 1.4 to 1.6. A package a deployment sets serves its
+  speaks protocol 1.4 to 1.6 (or the host's `pkgs.fulcrum` when
+  `services.lsp.useVersionLockedPkgs` is `false`). A package a deployment
+  sets serves its
   own version's range; the module checks neither its version nor its
   range. The unit runs the package's `bin/Fulcrum`.
 - Fulcrum serves Electrum over plain TCP on `bindAddress:port`,

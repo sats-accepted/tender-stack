@@ -1,0 +1,40 @@
+{ sources }:
+pkgs: {
+  # Spec 02: stock Core, for mainnet.
+  bitcoind = (pkgs.bitcoind.override { withWallet = false; }).overrideAttrs (
+    finalAttrs: old: {
+      passthru = old.passthru // {
+        lsp.noWallet = import ./bitcoind/no-wallet.nix pkgs.lib finalAttrs.cmakeFlags;
+      };
+    }
+  );
+  # Explicit bitcoind keeps prev.callPackage from resolving bitcoind from final in overlays.
+  bitcoind-mutinynet = pkgs.callPackage ./bitcoind/package.nix {
+    inherit (pkgs) bitcoind;
+  };
+  # 13 parallel tests/electrum.rs bitcoinds saturate disk fsyncs past corepc-client's 60 s RPC timeout.
+  blockstream-electrs =
+    sources.electrs.packages.${pkgs.stdenv.hostPlatform.system}.bin.overrideAttrs
+      {
+        RUST_TEST_THREADS = "2";
+      };
+  inherit (pkgs) fulcrum;
+  ldk-server = pkgs.callPackage ./ldk-server/package.nix {
+    src = sources.ldk-server;
+    version = "0.1.0-unstable-2026-12-24";
+    cargoHash = "sha256-M//IycUIsk+g9r1HILXMQdn+GOs4xaRUor61VbmGvC0=";
+    homepage = "https://github.com/amackillop/ldk-server";
+    lsps2Service = true;
+    lsps2Splice = true;
+  };
+  ldk-server-upstream = pkgs.callPackage ./ldk-server/package.nix {
+    src = sources.ldk-server-upstream;
+    version = "0.1.0-unstable-2026-12-09";
+    cargoHash = "sha256-zfVhj7L85DWvzjzStNGHxEabQpLYhwL+fLWCBxXNczQ=";
+    homepage = "https://github.com/lightningdevkit/ldk-server";
+    lsps2Service = false;
+    lsps2Splice = false;
+  };
+  rapid-gossip-sync-server = pkgs.callPackage ./rgs/package.nix { src = sources.rgs; };
+  vss-server = pkgs.callPackage ./vss-server/package.nix { src = sources.vss-server; };
+}

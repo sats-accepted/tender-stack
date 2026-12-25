@@ -1,5 +1,4 @@
 # Spec 05: the LSP's Lightning node, LDK Server serving LSPS2 when its build does, one per network over services.lsp.bitcoind's RPC.
-packages:
 {
   config,
   lib,
@@ -204,8 +203,8 @@ in
 
     package = mkOption {
       type = types.package;
-      default = packages.${pkgs.stdenv.hostPlatform.system}.ldk-server;
-      defaultText = literalMD "this flake's `packages.ldk-server`";
+      default = config.services.lsp.internal.packages.ldk-server;
+      defaultText = literalMD "this flake's `packages.ldk-server`, or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false";
       description = "LDK Server for ${name}, run as its `bin/ldk-server` and `bin/ldk-server-cli`. The default is the fork's, built with LSPS2 service and taking the fork's splice keys, which upstream lacks; `packages.ldk-server-upstream` serves no LSPS2. A build declares both in `passthru.lsp.lsps2Service` and `passthru.lsp.lsps2Splice`, and one without them counts as upstream's without LSPS2.";
     };
 
