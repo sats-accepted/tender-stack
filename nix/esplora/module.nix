@@ -12,8 +12,10 @@ let
     attrValues
     concatMap
     concatStringsSep
+    filter
     filterAttrs
     hasPrefix
+    head
     literalMD
     mapAttrs
     mapAttrs'
@@ -74,6 +76,9 @@ let
 
   args =
     name: network:
+    let
+      c = cfg.${name};
+    in
     [
       "--network=${network.electrsNetwork}"
       # electrs reads blk*.dat with default signet's magic alone (a5e1bd6 src/chain.rs:49-51), and mutinynet's differs.
@@ -83,12 +88,21 @@ let
       # Below Core's 30 s -rpcservertimeout (v32.1 src/httpserver.h:42): a socket bitcoind closed costs a request 3 s (a5e1bd6 src/daemon.rs:1415-1419).
       "--daemon-rpc-conn-max-age=20"
       "--db-dir=/var/lib/${stateDir name}/${mode name}"
-      "--http-addr=${listener.hostPort cfg.${name}}"
-      # Both always start (a5e1bd6 src/bin/electrs.rs:67,181-188); port 0 keeps them off every port a client knows.
+      "--http-addr=${listener.hostPort c}"
+      # Both always start (a5e1bd6 src/bin/electrs.rs:67,181-188); port 0 keeps unused ones off known ports.
       "--electrum-rpc-addr=127.0.0.1:0"
-      "--monitoring-addr=127.0.0.1:0"
+      "--monitoring-addr=127.0.0.1:${if c.monitoringPort != null then toString c.monitoringPort else "0"}"
     ]
-    ++ optional cfg.${name}.lightMode "--lightmode";
+    ++ optional c.lightMode "--lightmode"
+    ++ optional (c.dbBlockCacheMb != null) "--db-block-cache-mb=${toString c.dbBlockCacheMb}"
+    ++ optional (
+      c.dbWriteBufferSizeMb != null
+    ) "--db-write-buffer-size-mb=${toString c.dbWriteBufferSizeMb}"
+    ++ optional (c.dbParallelism != null) "--db-parallelism=${toString c.dbParallelism}"
+    ++ optional c.cacheIndexFilterBlocks "--cache-index-filter-blocks"
+    ++ optional (
+      c.initialSyncBatchSize != null
+    ) "--initial-sync-batch-size=${toString c.initialSyncBatchSize}";
 in
 {
   imports = [
@@ -121,6 +135,44 @@ in
       type = types.bool;
       default = true;
       description = "Run electrs' `--lightmode`: about half the disk, with raw transactions and block metadata fetched from bitcoind on demand. Each mode keeps its index in its own directory under the state directory, so a switch builds a new index from the start beside the old one, which stays until deleted by hand.";
+    };
+
+    monitoringPort = mkOption {
+      # electrs runs unprivileged, so it cannot bind below 1024.
+      type = types.nullOr (types.ints.between 1024 65535);
+      default = null;
+      description = "Loopback TCP port (`127.0.0.1:<port>`) for electrs' Prometheus metrics listener. Never opened in the firewall. When `null`, binds an ephemeral port (`127.0.0.1:0`).";
+    };
+
+    dbBlockCacheMb = mkOption {
+      type = types.nullOr types.ints.positive;
+      default = null;
+      description = "RocksDB shared LRU block cache size in MiB across all three databases (`--db-block-cache-mb`). When `null`, leaves electrs' default (24 MiB).";
+    };
+
+    dbWriteBufferSizeMb = mkOption {
+      type = types.nullOr types.ints.positive;
+      default = null;
+      description = "RocksDB write buffer size in MiB per database (`--db-write-buffer-size-mb`; RAM usage scales with `size * 2 * 3`). When `null`, leaves electrs' default (256 MiB).";
+    };
+
+    dbParallelism = mkOption {
+      # electrs converts db_parallelism to i32 with try_into().expect(...) (a5e1bd6 src/new_index/db.rs:111-114).
+      type = types.nullOr (types.ints.between 1 2147483647);
+      default = null;
+      description = "RocksDB background thread and subcompaction count (`--db-parallelism`). When `null`, leaves electrs' default (2).";
+    };
+
+    cacheIndexFilterBlocks = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Pass `--cache-index-filter-blocks` so RocksDB stores SST index and filter blocks in the shared block cache (pinning L0) rather than unbounded on the heap.";
+    };
+
+    initialSyncBatchSize = mkOption {
+      type = types.nullOr types.ints.positive;
+      default = null;
+      description = "Blocks indexed per batch during initial sync (`--initial-sync-batch-size`). When `null`, leaves electrs' default (250).";
     };
   }) networks;
 
@@ -166,6 +218,12 @@ in
 
     assertions = concatMap (
       name:
+      let
+        mPort = cfg.${name}.monitoringPort;
+        enabledNames = attrNames enabled;
+        portColliders = filter (other: cfg.${other}.port == mPort) enabledNames;
+        monColliders = filter (other: other > name && cfg.${other}.monitoringPort == mPort) enabledNames;
+      in
       listener.assertions {
         cfg = cfg.${name};
         firewallEnabled = config.networking.firewall.enable;
@@ -176,6 +234,14 @@ in
         {
           assertion = config.services.lsp.bitcoind.${name}.prune == null;
           message = "services.lsp.esplora.${name} requires an unpruned bitcoind (electrs refuses pruned nodes): unset services.lsp.bitcoind.${name}.prune.";
+        }
+        {
+          assertion = mPort == null || portColliders == [ ];
+          message = "services.lsp.esplora.${name}.monitoringPort (${toString mPort}) collides with services.lsp.esplora.${head portColliders}.port (${toString mPort}): pick distinct ports.";
+        }
+        {
+          assertion = mPort == null || monColliders == [ ];
+          message = "services.lsp.esplora.${name}.monitoringPort (${toString mPort}) collides with services.lsp.esplora.${head monColliders}.monitoringPort: pick distinct ports.";
         }
         {
           # DynamicUser keeps the first a symlink; a mount below the second escapes RequiresMountsFor and, for a mode's directory, a mode switch.

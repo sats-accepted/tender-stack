@@ -4,15 +4,26 @@
   name = "esplora-regtest";
 
   nodes = {
-    server = {
-      imports = [ module ];
-      virtualisation.vlans = [ 1 ];
-      services.lsp.esplora.regtest = {
-        enable = true;
-        bindAddress = "0.0.0.0";
-        firewall.interfaces = [ "eth1" ];
+    server =
+      { pkgs, ... }:
+      {
+        imports = [ module ];
+        virtualisation.vlans = [ 1 ];
+        environment.systemPackages = [ pkgs.curl ];
+        services.lsp.esplora.regtest = {
+          enable = true;
+          bindAddress = "0.0.0.0";
+          firewall.interfaces = [ "eth1" ];
+        };
+        specialisation.tuned.configuration.services.lsp.esplora.regtest = {
+          monitoringPort = 4224;
+          dbBlockCacheMb = 16;
+          dbWriteBufferSizeMb = 32;
+          dbParallelism = 1;
+          cacheIndexFilterBlocks = true;
+          initialSyncBatchSize = 50;
+        };
       };
-    };
 
     lan =
       { pkgs, ... }:
@@ -203,5 +214,32 @@
               assert status != 0 and "Read-only file system" in out, (d, out)
 
       server.succeed("systemd-analyze security --threshold=11 esplora-regtest.service")
+
+      with subtest("monitoringPort and tuning flags"):
+          server.succeed("/run/current-system/specialisation/tuned/bin/switch-to-configuration switch")
+          server.wait_for_unit("esplora-regtest.service")
+          server.wait_for_open_port(4224)
+          server.wait_for_open_port(${toString port})
+          pid = server.succeed("systemctl show -P MainPID esplora-regtest").strip()
+          cmdline = server.succeed(f"tr '\\0' ' ' < /proc/{pid}/cmdline")
+          for flag in [
+              "--monitoring-addr=127.0.0.1:4224",
+              "--db-block-cache-mb=16",
+              "--db-write-buffer-size-mb=32",
+              "--db-parallelism=1",
+              "--cache-index-filter-blocks",
+              "--initial-sync-batch-size=50",
+          ]:
+              assert flag in cmdline, (flag, cmdline)
+          listeners = server.succeed(f"ss -Hltnp | grep 'pid={pid},' | awk '{{print $4}}'").split()
+          assert "0.0.0.0:${toString port}" in listeners, listeners
+          assert "127.0.0.1:4224" in listeners, listeners
+          others = [a for a in listeners if a not in ("0.0.0.0:${toString port}", "127.0.0.1:4224")]
+          assert len(others) == 1 and others[0].startswith("127.0.0.1:"), listeners
+          retry(lambda _: "tip_height 111" in server.succeed("curl -sSf http://127.0.0.1:4224/"))
+          metrics = server.succeed("curl -sSf http://127.0.0.1:4224/")
+          assert "process_memory_rss" in metrics, metrics
+          lan.fail("curl -sSf --connect-timeout 3 http://${nodes.server.networking.primaryIPAddress}:4224/")
+          assert get("/blocks/tip/height") == "111"
     '';
 }

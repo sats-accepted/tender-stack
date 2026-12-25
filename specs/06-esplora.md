@@ -56,9 +56,22 @@ Rejected:
 - A script's history comes in pages: the first holds up to 50 mempool
   entries and then up to 25 confirmed ones, and each page after it up
   to 25 confirmed ones older than the txid it names.
-- electrs' Electrum and Prometheus listeners cannot be turned off; the
-  module binds both to an ephemeral port on 127.0.0.1, so they take no
-  port a client or another service knows.
+- electrs' Electrum and Prometheus listeners cannot be turned off.
+  The Electrum listener always binds an ephemeral port on 127.0.0.1.
+  The Prometheus listener binds `127.0.0.1:0` when `monitoringPort` is
+  `null` (default), or `127.0.0.1:<monitoringPort>` (`1024-65535`) when
+  set. `monitoringPort` stays on loopback and is never opened in the
+  firewall; evaluation fails if it collides with any enabled network's
+  `port` or `monitoringPort`.
+- Five optional RocksDB and initial-sync options default to `null` or
+  `false`, leaving electrs' upstream defaults when unset:
+  `dbBlockCacheMb` (shared LRU block cache across all three databases,
+  upstream 24 MiB), `dbWriteBufferSizeMb` (per database, upstream
+  256 MiB), `dbParallelism` (1 to `2147483647`, upstream 2),
+  `cacheIndexFilterBlocks` (boolean flag, upstream off; places SST index
+  and filter blocks in the shared block cache, pinning L0, rather than
+  keeping them unbounded on the heap), and `initialSyncBatchSize`
+  (upstream 250 blocks).
 - It imports blocks from bitcoind over JSON-RPC on 127.0.0.1 with the
   cookie at bitcoind's `rpc.cookieFile`, as a member of `rpc.group`,
   through a link the unit makes at each start in its runtime
@@ -138,6 +151,9 @@ rule for its port. It does not own:
   HTTP listener, after its first indexing pass, which on a first start
   can be hours or days after the unit started; it then restarts every
   30 s, each time over the index it has, until the port is free.
+  `monitoringPort` binds at startup before opening the database or
+  indexing, so a taken `monitoringPort` panics immediately and
+  `Restart=on-failure` retries every 30 s (inferred).
 - The index is lost, or `lightMode` changes: electrs indexes the chain
   again from bitcoind, which takes as long as the first start.
 - The host runs out of memory during electrs' first pass: the kernel's
@@ -233,12 +249,17 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
   left out of `/fee-estimates` (src/daemon.rs:1829-1849). ldk-node falls
   back to 1 sat/vB where no estimate fits a target, and refuses an
   empty answer on mainnet: ldk-node 09dc294 src/chain/esplora.rs:381-400.
-- RocksDB memory knobs, all left at their defaults by the module:
+- Re-checked 2026-12-25: RocksDB memory and sync knobs, all left at
+  their upstream defaults when unset by the module:
   `--db-write-buffer-size-mb` (256, "RAM usage = size *
   max_write_buffers(2) * 3_databases"), `--db-block-cache-mb` (24,
-  shared), `--cache-index-filter-blocks` (off: index and filter blocks
-  stay on the heap, about 18 MB per SST file) and `--db-parallelism`
-  (2) (src/config.rs:91-123, 393-422; src/new_index/db.rs:111-151).
+  shared), `--cache-index-filter-blocks` (boolean flag, off: index and
+  filter blocks stay on the heap, about 18 MB per SST file),
+  `--db-parallelism` (2, converted to `i32` with `try_into().expect`)
+  and `--initial-sync-batch-size` (250)
+  (src/config.rs:91-123, 395-422, 824-828; src/new_index/db.rs:111-151;
+  src/new_index/schema.rs:73-83, 339;
+  src/new_index/schema/reorg.rs:408).
 - A database without sentinel 'F' runs a full compaction, then gets the
   sentinel (src/new_index/schema.rs:402-418, src/new_index/db.rs:198-210);
   a new database has none.
@@ -387,6 +408,18 @@ Read 2026-12-15; electrs at Blockstream/electrs a5e1bd6ed265.
   rejects pruned nodes (`"pruned node is not supported"`).
   `tests/esplora-assertions.nix` pins that setting
   `services.lsp.bitcoind.<network>.prune` fails evaluation.
+- Verified 2026-12-25: `electrs` `a5e1bd6` starts its Prometheus HTTP
+  listener before opening the database (`src/bin/electrs.rs:67-68`,
+  `src/metrics.rs:80-104, 143-163`), serving text metrics including
+  `process_memory_rss` and `tip_height` on any path.
+  `tests/esplora-assertions.nix` pins default `--monitoring-addr`,
+  custom `monitoringPort` with all five tuning flags, negative type
+  checks, and same-network and cross-network `monitoringPort` collision
+  assertions.
+  `tests/esplora-regtest.nix` (`tuned` specialisation) verifies
+  `127.0.0.1:4224` serves `process_memory_rss` and `tip_height 111`,
+  stays unreachable from `lan`, and serves `/blocks/tip/height` with
+  all five tuning flags on `electrs`' command line.
 
 ## Open questions
 

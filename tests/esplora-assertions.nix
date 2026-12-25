@@ -246,6 +246,175 @@ let
       };
       expected = [ ];
     };
+    testMonitoringAndRocksDbFlags = {
+      expr =
+        let
+          settings.services.lsp.esplora.mutinynet = {
+            bindAddress = "0.0.0.0";
+            firewall.interfaces = [ "eth1" ];
+            monitoringPort = 4224;
+            dbBlockCacheMb = 128;
+            dbWriteBufferSizeMb = 64;
+            dbParallelism = 4;
+            cacheIndexFilterBlocks = true;
+            initialSyncBatchSize = 100;
+          };
+        in
+        {
+          failing = failing settings;
+          ports = (configWith settings).networking.firewall.interfaces.eth1.allowedTCPPorts;
+          args = args "mutinynet" settings;
+        };
+      expected = {
+        failing = [ ];
+        ports = [ 3003 ];
+        args = [
+          "--network=signet"
+          "--jsonrpc-import"
+          "--daemon-dir=/run/esplora-mutinynet"
+          "--daemon-rpc-addr=127.0.0.1:38332"
+          "--daemon-rpc-conn-max-age=20"
+          "--db-dir=/var/lib/esplora-mutinynet/light"
+          "--http-addr=0.0.0.0:3003"
+          "--electrum-rpc-addr=127.0.0.1:0"
+          "--monitoring-addr=127.0.0.1:4224"
+          "--lightmode"
+          "--db-block-cache-mb=128"
+          "--db-write-buffer-size-mb=64"
+          "--db-parallelism=4"
+          "--cache-index-filter-blocks"
+          "--initial-sync-batch-size=100"
+        ];
+      };
+    };
+    testMonitoringPortCollisions = {
+      expr =
+        let
+          esploraMsgs =
+            extra:
+            map (a: a.message) (
+              lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.esplora." a.message)
+                (configWith extra).assertions
+            );
+        in
+        {
+          sameNetworkPort = esploraMsgs {
+            services.lsp.esplora.mutinynet.monitoringPort = 3003;
+          };
+          crossNetworkPort = esploraMsgs {
+            services.lsp.esplora.mainnet.enable = true;
+            services.lsp.esplora.mutinynet.monitoringPort = 3000;
+          };
+          crossNetworkMonitoring = esploraMsgs {
+            services.lsp.esplora.mainnet = {
+              enable = true;
+              monitoringPort = 4224;
+            };
+            services.lsp.esplora.mutinynet.monitoringPort = 4224;
+          };
+          distinctMonitoring = esploraMsgs {
+            services.lsp.esplora.mainnet = {
+              enable = true;
+              monitoringPort = 4224;
+            };
+            services.lsp.esplora.mutinynet.monitoringPort = 4225;
+          };
+        };
+      expected = {
+        sameNetworkPort = [
+          "services.lsp.esplora.mutinynet.monitoringPort (3003) collides with services.lsp.esplora.mutinynet.port (3003): pick distinct ports."
+        ];
+        crossNetworkPort = [
+          "services.lsp.esplora.mutinynet.monitoringPort (3000) collides with services.lsp.esplora.mainnet.port (3000): pick distinct ports."
+        ];
+        crossNetworkMonitoring = [
+          "services.lsp.esplora.mainnet.monitoringPort (4224) collides with services.lsp.esplora.mutinynet.monitoringPort: pick distinct ports."
+        ];
+        distinctMonitoring = [ ];
+      };
+    };
+    testMonitoringAndRocksDbTypes = {
+      expr =
+        let
+          admits =
+            attr: v:
+            (builtins.tryEval (
+              let
+                x =
+                  (configWith {
+                    services.lsp.esplora.mutinynet.${attr} = v;
+                  }).services.lsp.esplora.mutinynet.${attr};
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        {
+          monitoringPort = map (admits "monitoringPort") [
+            null
+            1024
+            65535
+            0
+            1023
+            65536
+          ];
+          dbBlockCacheMb = map (admits "dbBlockCacheMb") [
+            null
+            1
+            0
+            (-1)
+          ];
+          dbWriteBufferSizeMb = map (admits "dbWriteBufferSizeMb") [
+            null
+            1
+            0
+          ];
+          dbParallelism = map (admits "dbParallelism") [
+            null
+            1
+            2147483647
+            0
+            2147483648
+          ];
+          initialSyncBatchSize = map (admits "initialSyncBatchSize") [
+            null
+            1
+            0
+          ];
+        };
+      expected = {
+        monitoringPort = [
+          true
+          true
+          true
+          false
+          false
+          false
+        ];
+        dbBlockCacheMb = [
+          true
+          true
+          false
+          false
+        ];
+        dbWriteBufferSizeMb = [
+          true
+          true
+          false
+        ];
+        dbParallelism = [
+          true
+          true
+          true
+          false
+          false
+        ];
+        initialSyncBatchSize = [
+          true
+          true
+          false
+        ];
+      };
+    };
   };
 in
 # electrs reads the cookie below a subdirectory named for any network but mainnet; read at build, not evaluation.
