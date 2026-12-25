@@ -147,7 +147,8 @@ let
     pkgs.writeShellScript "bitcoind-${name}-await-binds" ''
       export HOME=/var/empty
       deadline=$((SECONDS + 60))
-      for address in ${escapeShellArgs addresses}; do
+      addresses=(${escapeShellArgs addresses})
+      for address in "''${addresses[@]}"; do
         until [ -n "$(${getExe' pkgs.iproute2 "ip"} -o addr show to "$address")" ]; do
           if ((SECONDS >= deadline)); then
             echo "no interface has $address after 60 s; not starting without it" >&2

@@ -163,6 +163,10 @@
             inherit self pkgs;
           };
 
+          shellcheck-services = import ./checks/shellcheck-services.nix {
+            inherit self pkgs;
+          };
+
           esplora-regtest = pkgs.testers.runNixOSTest (
             import ./tests/esplora-regtest.nix { module = self.nixosModules.esplora; }
           );

@@ -1,0 +1,190 @@
+{ self, pkgs }:
+let
+  inherit (pkgs) lib;
+
+  eval = pkgs.nixos [
+    self.nixosModules.default
+    {
+      services = {
+        lsp = {
+          vss-server = {
+            enable = true;
+            backup = {
+              enable = true;
+              directory = "/mnt/backup/vss";
+            };
+          };
+          bitcoind.mutinynet = {
+            enable = true;
+            rpc = {
+              bind = [ "192.0.2.1" ];
+              allowFrom = [ "192.0.2.2" ];
+              users.test = {
+                passwordFile = "/run/secrets/test";
+                calls = [ "getblockchaininfo" ];
+              };
+            };
+          };
+          esplora.mutinynet.enable = true;
+          fulcrum.mutinynet.enable = true;
+          rgs.mutinynet = {
+            enable = true;
+            backup = {
+              enable = true;
+              directory = "/mnt/backup/rgs";
+            };
+          };
+          ldk-server.mutinynet = {
+            enable = true;
+            rpc.passwordFile = "/run/secrets/ldk";
+            lsps2 = {
+              openingFeePpm = 10000;
+              minOpeningFeeMsat = 0;
+              minPaymentSizeMsat = 1010102;
+              maxPaymentSizeMsat = 250000000;
+              overProvisioningPpm = 1000000;
+            };
+          };
+          regtest.enable = true;
+        };
+        nscd = {
+          enable = true;
+          enableNsncd = false;
+        };
+      };
+      system.stateVersion = lib.trivial.release;
+    }
+  ];
+
+  nixPrefix = "${toString ../nix}/";
+
+  ownedServices = lib.unique (
+    lib.concatMap (def: builtins.attrNames def.value) (
+      builtins.filter (
+        def: lib.hasPrefix nixPrefix def.file
+      ) eval.options.systemd.services.definitionsWithLocations
+    )
+  );
+
+  execKeys = [
+    "ExecStartPre"
+    "ExecStart"
+    "ExecStartPost"
+    "ExecStop"
+    "ExecStopPost"
+    "ExecCondition"
+    "ExecReload"
+  ];
+
+  execLines = lib.concatMap (
+    name:
+    let
+      sc = eval.config.systemd.services.${name}.serviceConfig or { };
+    in
+    lib.concatMap (key: map toString (lib.toList (sc.${key} or [ ]))) execKeys
+  ) ownedServices;
+
+  wrapperPackages = builtins.filter (
+    p:
+    let
+      name = lib.getName p;
+    in
+    lib.hasPrefix "pgbackrest-" name || lib.hasPrefix "ldk-server-cli-" name
+  ) eval.config.environment.systemPackages;
+
+  execFile = pkgs.writeText "shellcheck-service-execs" (lib.concatStringsSep "\n" execLines);
+in
+pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
+  set -euo pipefail
+  shopt -s nullglob
+
+  extract_tokens() {
+    grep -oE '/nix/store/[^[:space:]"'"'"'`()<>|;&]+' "$1" || true
+  }
+
+  is_shell_script() {
+    local f=$1
+    [ -f "$f" ] && [ -r "$f" ] || return 1
+    local first=""
+    IFS= read -r -n 256 first < "$f" || true
+    [[ $first =~ ^#!.*(/bin/(ba)?sh|env[[:space:]]+(ba)?sh)([[:space:]]|$) ]]
+  }
+
+  declare -A seen=()
+  declare -a level0=()
+
+  while IFS= read -r tok; do
+    if is_shell_script "$tok" && [ -z "''${seen[$tok]:-}" ]; then
+      seen[$tok]=1
+      level0+=("$tok")
+    fi
+  done < <(extract_tokens ${execFile})
+
+  for bin_dir in ${lib.escapeShellArgs (map (p: "${p}/bin") wrapperPackages)}; do
+    for f in "$bin_dir"/*; do
+      if is_shell_script "$f" && [ -z "''${seen[$f]:-}" ]; then
+        seen[$f]=1
+        level0+=("$f")
+      fi
+    done
+  done
+
+  # Scan discovered scripts one level deeper to catch nested helpers (e.g. *-verify, pgbackrest-*).
+  for s in "''${level0[@]}"; do
+    while IFS= read -r tok; do
+      if is_shell_script "$tok" && [ -z "''${seen[$tok]:-}" ]; then
+        seen[$tok]=1
+      fi
+    done < <(extract_tokens "$s")
+  done
+
+  mapfile -t scripts < <(printf '%s\n' "''${!seen[@]}" | sort)
+
+  expected_patterns=(
+    '*-bitcoind-mutinynet-rpcauth'
+    '*-bitcoind-mutinynet-await-binds'
+    '*-esplora-mutinynet-cookie'
+    '*-rgs-mutinynet-freshness-check'
+    '*-ldk-server-mutinynet-start'
+    '*/bin/ldk-server-cli-mutinynet'
+    '*-vss-postgresql-init'
+    '*-vss-postgresql-ensure'
+    '*-vss-postgresql-checkpoint'
+    '*-vss-postgresql-backup'
+    '*-vss-postgresql-backup-check'
+    '*-vss-postgresql-verify'
+    '*/bin/pgbackrest-vss-postgresql'
+    '*-rgs-mutinynet-postgresql-backup'
+    '*-rgs-mutinynet-postgresql-backup-check'
+    '*-rgs-mutinynet-postgresql-verify'
+    '*/bin/pgbackrest-rgs-mutinynet-postgresql'
+    '*-unit-script-regtest-export-start/bin/regtest-export-start'
+    '*-unit-script-regtest-payer-pre-start/bin/regtest-payer-pre-start'
+  )
+
+  for pat in "''${expected_patterns[@]}"; do
+    matched=0
+    for s in "''${scripts[@]}"; do
+      if [[ $s == $pat ]]; then
+        matched=1
+        break
+      fi
+    done
+    if [ "$matched" -eq 0 ]; then
+      echo "shellcheck-services: expected script pattern not discovered: $pat" >&2
+      exit 1
+    fi
+  done
+
+  printf 'Checked %d scripts:\n' "''${#scripts[@]}"
+  printf '  %s\n' "''${scripts[@]}"
+
+  status=0
+  for s in "''${scripts[@]}"; do
+    if ! shellcheck "$s"; then
+      status=1
+    fi
+  done
+  [ "$status" -eq 0 ]
+  touch "$out"
+''
