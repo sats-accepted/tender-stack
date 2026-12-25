@@ -8,12 +8,12 @@
       url = "github:Blockstream/electrs/a5e1bd6ed265a23e2be7a414ad9cc4d0fedab8d7";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Tag tender-lsp-4, on the fork's wallet-0.3 branch (LDK 0.3).
+    # Tag tender-lsp-5, on the fork's wallet-0.3 branch (LDK 0.3).
     ldk-server = {
-      url = "github:amackillop/ldk-server/a691f31320f4d91ed2d2e90f843dfd7bbeb59ec2";
+      url = "github:amackillop/ldk-server/7da514d196ef0473b9eb95e853821262e0b8f5de";
       flake = false;
     };
-    # Tag tender-lsp-3, the build before ldk-server's.
+    # Tag tender-lsp-3, the last rollback-journal build, for the WAL upgrade test.
     ldk-server-previous = {
       url = "github:amackillop/ldk-server/3c4a6569dd5fb0504f607525ecb0805e08a4e168";
       flake = false;

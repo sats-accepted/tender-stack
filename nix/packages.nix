@@ -21,8 +21,8 @@ pkgs: {
   inherit (pkgs) fulcrum;
   ldk-server = pkgs.callPackage ./ldk-server/package.nix {
     src = sources.ldk-server;
-    version = "0.1.0-unstable-2026-12-24";
-    cargoHash = "sha256-M//IycUIsk+g9r1HILXMQdn+GOs4xaRUor61VbmGvC0=";
+    version = "0.1.0-unstable-2026-12-25";
+    cargoHash = "sha256-kPEO8AKzXtOT9RTmegP1Z4j+ljx7BGBw+KGbmnwvpqI=";
     homepage = "https://github.com/amackillop/ldk-server";
     lsps2Service = true;
     lsps2Splice = true;

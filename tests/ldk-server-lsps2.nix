@@ -209,6 +209,15 @@ in
     def wait_log(unit, line):
         server.wait_until_succeeds(f"journalctl -u {unit} -o cat | grep -F {shlex.quote(line)}", timeout=60)
 
+    def wait_log_re(unit, pattern):
+        print(
+            server.wait_until_succeeds(
+                f"journalctl -u {unit} -o cat | grep -E {shlex.quote(pattern)}",
+                timeout=60,
+            )
+            .splitlines()[-1]
+        )
+
     def mine_with(txid, n):
         """Mines n blocks once txid is in the mempool."""
         server.wait_until_succeeds(f"bitcoin-cli-regtest getmempoolentry {txid}", timeout=60)
@@ -267,6 +276,10 @@ in
 
     with subtest("first receive, at the minimum: a zero-conf zero-fee channel"):
         assert outcome(pay(1010102)) == "SUCCEEDED"
+        wait_log_re(
+            "ldk-server-regtest",
+            r"INFO .*LSPS2 buy [0-9]+ served \(open\): needed=2000sats, confirmed_unlocked=0sats \(count=0, largest=0sats\)$",
+        )
         channel = the_channel()
         assert channel["channel_value_sats"] == 2000, channel
         assert channel["confirmations"] == 0 and channel["is_usable"], channel
@@ -282,6 +295,10 @@ in
     with subtest("a buy before the LSP's change confirms: no confirmed coin to splice with"):
         assert outcome(pay(1010102)) == "FAILED"
         wait_log("ldk-server-regtest", "Failed to select confirmed UTXOs: Insufficient funds")
+        wait_log_re(
+            "ldk-server-regtest",
+            r"INFO .*LSPS2 buy [0-9]+ failed for coins \(splice\): needed=2000sats, confirmed_unlocked=0sats \(count=0, largest=0sats\), unconfirmed_change=[1-9][0-9]*sats, anchor_reserve=50000sats$",
+        )
         assert the_channel()["channel_value_sats"] == 2000
 
     with subtest("a second receive splices in; both lock at once and the payment completes unconfirmed"):
@@ -290,6 +307,10 @@ in
         height = int(server.succeed("bitcoin-cli-regtest getblockcount"))
         payment = pay(1010102)
         wait_log("ldk-server-regtest", "Splicing 2000sats into channel")
+        wait_log_re(
+            "ldk-server-regtest",
+            r"INFO .*LSPS2 buy [0-9]+ served \(splice\): needed=2000sats, confirmed_unlocked=0sats \(count=0, largest=0sats\)$",
+        )
         wait_log("ldk-server-regtest", "to our peer upon exchanging tx_signatures")
         # ldk-node locks a trusted peer's splices on a zero-conf channel at once (spec 05, Evidence).
         wait_log("ldk-client", "to our peer upon exchanging tx_signatures")
@@ -313,6 +334,10 @@ in
         lsp_wallet_synced()
         payment = pay(3030304)
         wait_log("ldk-server-regtest", "Splicing 6000sats into channel")
+        wait_log_re(
+            "ldk-server-regtest",
+            r"INFO .*LSPS2 buy [0-9]+ served \(splice\): needed=6000sats, confirmed_unlocked=0sats \(count=0, largest=0sats\)$",
+        )
         splice = broadcast_splice(2)
         fee, rest = splice_tx(splice)
         mine_with(splice, 6)

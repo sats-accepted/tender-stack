@@ -10,7 +10,7 @@ LSPS2 (bLIP-52) JIT channels and, once a client has a channel, splices
 the LSP's funds into it instead of opening a second one. One instance
 runs per network: mutinynet (a custom signet) and regtest.
 
-The package is the fork's tag `tender-lsp-4` (a691f31, branch
+The package is the fork's tag `tender-lsp-5` (7da514d, branch
 `wallet-0.3`, LDK 0.3), built with `experimental-lsps2-support`. Of the
 fork, only tagged revs are packaged.
 
@@ -158,6 +158,17 @@ Rejected:
   fork's rust-lightning (`tender-lsp-2`'s or later) advertises no limit
   beyond the channel's value, so each splice raises what its channel
   carries.
+- Each LSPS2 buy emits an `Info` log line when its on-chain coins are
+  committed (`served`, reporting needed sats and remaining confirmed
+  unlocked coins: total, count, and largest; `open` logging before the
+  funding transaction's facts are recorded and the transaction is handed
+  to LDK, and `splice` logging at `funding_contributed` before
+  negotiation completes, both inferred from source) or when it fails for
+  lack of on-chain coins (adding unconfirmed internal change and the
+  anchor reserve: current reserve plus the new channel's reserve on
+  `open` pre-checks, current reserve on `open` funding-generation
+  failure and on `splice`; `open` coin-shortage path inferred from
+  source, untested; Evidence).
 - A force-close by the LSP broadcasts its zero-fee commitment (version 3,
   no fee, a 0-sat P2A output) with a child that pays for both, from the
   wallet's confirmed coins, through bitcoind's `submitpackage`. Once the
@@ -255,15 +266,16 @@ does not own:
 - `package` moves between builds on an existing state directory, the
   fork's LDK Node and upstream's (179b4b26) being different revisions:
   whether each reads the other's store is unknown (untested). From
-  `tender-lsp-2` to `tender-lsp-3`, and from `tender-lsp-3` to
-  `tender-lsp-4`, a node with a spliced JIT channel and an ordinary one,
-  and nothing pending, keeps both, its balances, and its forwarding
-  (Evidence). The move back is untested. A copy of
-  the state directory taken with the unit stopped before the new build
-  starts is a way back only while no channel has updated since: after
-  that it is the stale restore below. Restoring `ldk_node_data.sqlite`
-  without its `-wal` drops uncheckpointed commits and is the same stale
-  restore.
+  `tender-lsp-2` to `tender-lsp-3`, from `tender-lsp-3` to
+  `tender-lsp-4`, and from `tender-lsp-3` to `tender-lsp-5`, a node with
+  a spliced JIT channel and an ordinary one, and nothing pending, keeps
+  both, its balances, and its forwarding (Evidence). Moving directly
+  from `tender-lsp-4` to `tender-lsp-5` and the move back are untested.
+  A copy of the state directory taken with the unit stopped before the
+  new build starts is a way back only while no channel has updated
+  since: after that it is the stale restore below. Restoring
+  `ldk_node_data.sqlite` without its `-wal` drops uncheckpointed commits
+  and is the same stale restore.
 - The state directory is lost: the node comes back with the same identity
   and on-chain funds only from `keys_mnemonic`; channel state is gone,
   so its channels can only be closed by their peers (inferred).
@@ -1038,6 +1050,69 @@ below at their new lines.
   `rpc.passwordFile` explicitly, confirming no generator unit exists and
   a missing file fails with `ExecMainStatus=243` and `Failed to set up
   credentials`.
+- At `tender-lsp-5` (`7da514d196ef`, branch `wallet-0.3`), read
+  2026-12-25: LS `7da514d196ef` pins LN `04b9ad35a2a2` (`04b9ad3`,
+  `ldk-server/Cargo.toml:16`, `Cargo.lock:1352-1354`) and keeps RL
+  `8653ce2e1` (`Cargo.lock:1521-1523`). The diff from `a691f31` touches
+  only `ldk-server/Cargo.toml`, `e2e-tests/Cargo.toml`, root
+  `Cargo.lock`, and `e2e-tests/Cargo.lock`; there are no config key
+  changes in `ldk-server/src/`.
+  - LN `04b9ad3` adds `FundingCoinsSummary` (`src/wallet/mod.rs:87-92`)
+    and `Wallet::funding_coins_summary` (`src/wallet/mod.rs:2359-2393`),
+    which under one wallet lock counts unlocked confirmed coins (sum,
+    count, and largest, excluding immature coinbase outputs under
+    `COINBASE_MATURITY`) and unlocked unconfirmed
+    `KeychainKind::Internal` change.
+  - LN `src/liquidity/service/lsps2.rs` formats `Info` lines with
+    `BuyAction` (`:1748-1760`), `format_buy_served_log` (`:1762-1774`:
+    `LSPS2 buy {} served ({}): needed={}sats, confirmed_unlocked={}sats (count={}, largest={}sats)`),
+    and `format_buy_failed_for_coins_log` (`:1776-1791`: adding
+    `, unconfirmed_change={}sats, anchor_reserve={}sats`). Served lines
+    are logged in `handle_channel_open_initiated` (`:382-402`, called
+    from `FundingGenerationReady` in `src/event.rs:1337-1346` after
+    inputs are locked and before `record_own_funding_tx_facts` at
+    `:1361` and `funding_transaction_generated*` at `:1412-1422`) and
+    after `initiate_splice` calls `funding_contributed` (`:1613-1622,
+    1681-1693`, before splice negotiation completes). Coin-shortage
+    lines are logged on open pre-checks (`:1329-1347, 1369-1379,
+    1390-1400`, logging `total_anchor_reserve_sats`, the current reserve
+    plus the new channel's reserve), `Error::InsufficientFunds` during
+    `FundingGenerationReady` via `log_buy_open_funding_failed`
+    (`:425-447`, called from `src/event.rs:1456-1462`, logging current
+    `total_anchor_channels_reserve_sats`), and splice
+    `SpliceStartError::is_insufficient_coins` (`InsufficientFunds` or
+    `Unfunded(FundingContributionError::CoinSelectionFailed)`,
+    `:1738-1744`, logged at `:1572-1586` with current
+    `total_anchor_channels_reserve_sats`).
+- `tests/ldk-server-lsps2.nix`, 2026-12-25 at `tender-lsp-5`
+  (`7da514d196ef`): asserts four `INFO` buy funding log lines (one open
+  served, one splice coin-shortage failure, and two splice served; open
+  coin-shortage path untested) from `ldk-server-regtest`'s journal:
+  - JIT open: `LSPS2 buy 110570492604548364941623445536343576293 served (open): needed=2000sats, confirmed_unlocked=0sats (count=0, largest=0sats)`
+    (`LN src/liquidity/service/lsps2.rs:392`);
+  - Splice coin shortage before confirmation: `LSPS2 buy 311058895585225901843516605927809236982 failed for coins (splice): needed=2000sats, confirmed_unlocked=0sats (count=0, largest=0sats), unconfirmed_change=4999997844sats, anchor_reserve=50000sats`
+    (`LN src/liquidity/service/lsps2.rs:1575`);
+  - First splice: `LSPS2 buy 106640439111474511260264761037856479313 served (splice): needed=2000sats, confirmed_unlocked=0sats (count=0, largest=0sats)`
+    (`LN src/liquidity/service/lsps2.rs:1613`);
+  - Second splice: `LSPS2 buy 63022417328495839165822340453789980834 served (splice): needed=6000sats, confirmed_unlocked=0sats (count=0, largest=0sats)`
+    (`LN src/liquidity/service/lsps2.rs:1613`).
+- `tests/ldk-server-upgrade.nix`, 2026-12-25 at `tender-lsp-5`
+  (`7da514d196ef`): `previous` stays at `tender-lsp-3` (`3c4a656`) to
+  preserve the rollback-journal `(1, 1)` to WAL `(2, 2)` upgrade
+  regression test. All seven subtests (two pre-upgrade on `tender-lsp-3`
+  and five post-upgrade on `tender-lsp-5`) passed upgrading to
+  `7da514d196ef0473b9eb95e853821262e0b8f5de`: identical channels
+  (`1,000,000` and `99,002` sat) and balances (`4,999,900,591` sat
+  on-chain, `99,202` sat Lightning); 19 routed payments pushing
+  `update_id` to `107` (client) and `105` (payer) without lazy-removal
+  errors; abrupt power-off with a `4,140,632`-byte `-wal` recovering
+  client outbound `21,000,000` msat and routing to `21,010,000` msat;
+  and clean stop unlinking `-wal` and `-shm` with header `(2, 2)`,
+  `PRAGMA integrity_check` `ok`, and only post-100 `monitor_updates`
+  rows left (`047bc3f85e73755079b648cf4af4cb9bd494c18926cd36b87fed310274bf5290_0`:
+  17 rows, `101..=117`;
+  `3ab80502e91ec449ae91ca70f519b4adbffe3a1478cd91358dc698d0bd86fb38_1`:
+  15 rows, `101..=115`).
 
 ## Open questions
 
