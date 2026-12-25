@@ -211,6 +211,8 @@ in
       # Role created at each start if missing, and the database it owns.
       role,
       database ? role,
+      # The operator's psql wrapper, run as `role`.
+      cliName,
       # Optional legacy singleton state directory that blocks empty initdb until migrated.
       legacyStateDir ? null,
       restartSec,
@@ -437,6 +439,24 @@ in
 
       config = pkgs.writeText "${name}-pgbackrest.conf" (concatStringsSep "\n" configLines + "\n");
 
+      psql =
+        let
+          command = "${postgresql}/bin/psql --host=${socketDir} --dbname=${database} --pset=pager=off";
+        in
+        pkgs.writeShellScriptBin cliName ''
+          set -euo pipefail
+          uid=$(${getExe' pkgs.coreutils "id"} -u)
+          if [ "$uid" -eq 0 ]; then
+            case "''${TERM:-}" in
+              *[!a-zA-Z0-9._+-]*|"") term=dumb ;;
+              *) term=$TERM ;;
+            esac
+            exec ${getExe' pkgs.coreutils "env"} -i HOME=/var/empty TERM="$term" \
+              ${getExe' pkgs.util-linux "runuser"} -u ${role} -- ${command} "$@"
+          fi
+          exec ${command} "$@"
+        '';
+
       # pgBackRest with this cluster's config and stanza: the restore and the operator call it.
       pgbackrest = pkgs.writeShellScriptBin "pgbackrest-${name}" (
         if hasSecrets then
@@ -466,6 +486,12 @@ in
           ''
         else
           ''
+            set -euo pipefail
+            uid=$(${getExe' pkgs.coreutils "id"} -u)
+            if [ "$uid" -eq 0 ]; then
+              exec ${getExe' pkgs.coreutils "env"} -i HOME=/var/empty \
+                ${getExe' pkgs.util-linux "runuser"} -u ${name} -- ${pgbackrestCmd} --config=${config} --stanza=${name} "$@"
+            fi
             exec ${pgbackrestCmd} --config=${config} --stanza=${name} "$@"
           ''
       );
@@ -631,7 +657,7 @@ in
         };
       };
 
-      packages = optionals backup.enable [ pgbackrest ];
+      packages = [ psql ] ++ optionals backup.enable [ pgbackrest ];
 
       # For nix/backups.nix.
       backupDirectories = optionalAttrs (posixDir != null) { "${backupOption}.directory" = posixDir; };

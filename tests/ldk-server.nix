@@ -8,11 +8,7 @@ in
 
   nodes = {
     server =
-      { config, pkgs, ... }:
-      let
-        bitcoind = config.services.bitcoind.regtest;
-        inherit (config.services.lsp.bitcoind.regtest) rpc;
-      in
+      { pkgs, ... }:
       {
         imports = [ module ];
         services.lsp.ldk-server.regtest = {
@@ -28,9 +24,6 @@ in
           };
         };
         environment.systemPackages = [
-          (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
-            exec ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
-          '')
           (pkgs.writers.writePython3Bin "run-in-pty" { } ''
             import os
             import pty
@@ -213,6 +206,16 @@ in
               assert status != 0 and "Permission denied" in out and "root-secret-canary" not in out, (status, out)
           finally:
               server.succeed(f"mv -f {state}/keys_mnemonic.orig {state}/keys_mnemonic && rm -f /tmp/root-only-canary")
+
+      with subtest("ldk-server-cli-regtest runs as the node's user, for root or that user alone"):
+          # The node's user cannot read a root-only file, so this fails only if root drops to it.
+          server.succeed(f"install -m 0600 {state}/tls.crt /root/root-only.crt")
+          status, out = server.execute(f"{cli} -t /root/root-only.crt get-node-info 2>&1")
+          assert status != 0 and "Permission denied" in out, (status, out)
+          assert "node_id" in json.loads(server.succeed(f"HOME=/tmp/evil {cli} get-node-info"))
+          assert "node_id" in json.loads(server.succeed(f"runuser -u {unit} -- {cli} get-node-info"))
+          status, out = server.execute(f"runuser -u nobody -- {cli} get-node-info 2>&1")
+          assert status == 1 and out.strip() == f"{cli}: run as root or {unit}", (status, out)
 
       with subtest("P2P and gRPC on loopback alone"):
           pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()

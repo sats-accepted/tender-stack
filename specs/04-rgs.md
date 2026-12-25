@@ -106,6 +106,12 @@ Rejected:
   overlap the state or blocks directory of any service this flake runs
   on the host (including `/var/lib/rgs-<network>`, which no cluster's
   user can reach) nor another cluster's repository.
+- `psql-rgs-<network>` and `pgbackrest-rgs-<network>-postgresql` (with
+  backups on) behave as spec 01's `psql-vss-<network>` and
+  `pgbackrest-vss-<network>-postgresql`: root may invoke both, `psql`
+  running as `rgs-<network>` and pgBackRest as
+  `rgs-<network>-postgresql`. `rgs-<network>` owns the database
+  `rgs-<network>`, so `psql-rgs-<network>` reads and writes it.
 - `/var/lib/rgs-<network>` is mode 0750, owned by `rgs-<network>`, and
   RGS's files in it are readable by group `rgs-<network>`.
 - `rgs-<network>.service` keeps `/run/rgs-<network>` (mode 0750) with
@@ -566,6 +572,10 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
 - `checks/flake-assertions.nix` (2026-12-25) pins that a POSIX
   `rgs.regtest.backup.directory` overlapping `bitcoind`'s `blocksDir`
   or `ldk-server`'s state directory fails evaluation.
+- Checked 2026-12-26: `psql-rgs-<network>` and `pgbackrest-*` come from
+  the same code as VSS's (`nix/postgresql.nix`), whose runtime behaviour
+  spec 01's VM test covers; `tests/rgs-assertions.nix` pins
+  `--dbname=rgs-mutinynet`, and no VM test runs the RGS wrappers.
 
 ## Open questions
 

@@ -24,7 +24,6 @@ in
     }:
     let
       bitcoind = config.services.bitcoind.regtest;
-      inherit (config.services.lsp.bitcoind.regtest) rpc;
     in
     {
       imports = [ module ];
@@ -77,9 +76,6 @@ in
         };
 
       environment.systemPackages = [
-        (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
-          exec ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
-        '')
         (pkgs.writeShellScriptBin "bitcoin-cli-miner" ''
           exec ${bitcoind.package}/bin/bitcoin-cli -regtest -datadir=/var/lib/bitcoind-miner -rpcport=${toString minerRpcPort} "$@"
         '')

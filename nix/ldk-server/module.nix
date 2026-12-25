@@ -331,9 +331,22 @@ let
   # Reads the admin macaroon and TLS certificate from the node's state, so it runs as the node's user.
   cli =
     name: network:
+    let
+      command = "${getExe' cfg.${name}.package "ldk-server-cli"} --config ${configFile name network}";
+    in
     pkgs.writeShellScriptBin "ldk-server-cli-${name}" ''
-      exec ${getExe' pkgs.util-linux "runuser"} -u ${user name} -- \
-        ${getExe' cfg.${name}.package "ldk-server-cli"} --config ${configFile name network} "$@"
+      set -euo pipefail
+      uid=$(${getExe' pkgs.coreutils "id"} -u)
+      if [ "$uid" -eq 0 ]; then
+        exec ${getExe' pkgs.coreutils "env"} -i HOME=/var/empty \
+          ${getExe' pkgs.util-linux "runuser"} -u ${user name} -- ${command} "$@"
+      fi
+      caller=$(${getExe' pkgs.coreutils "id"} -un)
+      if [ "$caller" = ${user name} ]; then
+        exec ${command} "$@"
+      fi
+      echo "ldk-server-cli-${name}: run as root or ${user name}" >&2
+      exit 1
     '';
 
   exportSeed =

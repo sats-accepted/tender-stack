@@ -73,6 +73,10 @@ in
       # The host's part: the directory exists and belongs to the unit's user.
       systemd.tmpfiles.rules = [ "d ${blocksDir} 0750 bitcoind-mainnet bitcoind-mainnet - -" ];
       environment.systemPackages = [ pkgs.curl ];
+      users.users.operator = {
+        isNormalUser = true;
+        extraGroups = map (name: "bitcoind-${name}-rpc") (builtins.attrNames networks);
+      };
       specialisation.wallet.configuration.services.lsp.bitcoind.regtest.wallet = true;
     };
 
@@ -94,11 +98,15 @@ in
         }
       ) networks;
       inherit (nodes.machine.services.bitcoind) mainnet mutinynet;
+      inherit (nodes.machine.users.users) operator;
+      homes = builtins.mapAttrs (_: n: nodes.machine.users.users.${n.user}.home) instances;
     in
     ''
       import json
+      import shlex
 
       instances = json.loads('${builtins.toJSON instances}')
+      homes = json.loads('${builtins.toJSON homes}')
 
       for name, n in instances.items():
           unit = f"bitcoind-{name}"
@@ -135,6 +143,36 @@ in
               assert status != 0 and "Read-only file system" in out, (name, d, out)
 
           machine.succeed(f"systemd-analyze security --threshold=14 {unit}.service")
+
+      # Test-only: a config that moves the call off loopback's listener and replaces the cookie.
+      hostile = "printf 'rpcconnect=127.0.0.2\nrpcpassword=bogus\n' > {home}/.bitcoin/bitcoin.conf"
+      machine.succeed("mkdir -p /tmp/evil/.bitcoin && " + hostile.format(home="/tmp/evil"))
+      machine.succeed("runuser -u operator -- mkdir -p ${operator.home}/.bitcoin")
+      machine.succeed("runuser -u operator -- sh -c " + shlex.quote(hostile.format(home="${operator.home}")))
+
+      for name, n in instances.items():
+          wrapper = f"bitcoin-cli-{name}"
+          for call in [f"HOME=/tmp/evil {wrapper}", f"runuser -u operator -- {wrapper}"]:
+              info = json.loads(machine.succeed(f"{call} getblockchaininfo"))
+              assert info["chain"] == n["chain"], (call, info)
+
+          # -conf overrides -noconf, and the path it then names shows whose HOME root's call used.
+          status, out = machine.execute(f"HOME=/tmp/evil {wrapper} -conf=bitcoin.conf getblockcount 2>&1")
+          home = homes[name]
+          assert status != 0 and f'"{home}/.bitcoin/bitcoin.conf" could not be opened' in out, (name, out)
+
+          status, out = machine.execute(f"runuser -u nobody -- {wrapper} getblockcount 2>&1")
+          assert status != 0 and "Failed to read cookie file and no rpcpassword was specified" in out, (name, out)
+
+          # Root drops to bitcoind's user, which cannot read a root-only copy of the cookie.
+          machine.succeed(f"install -m 0600 {n['cookieFile']} /root/{name}.cookie")
+          status, out = machine.execute(f"{wrapper} -rpccookiefile=/root/{name}.cookie getblockcount 2>&1")
+          assert status != 0 and "Failed to read cookie file" in out, (name, out)
+
+      # The control: with neither -noconf nor -rpcconnect the operator's config takes the call elsewhere.
+      regtest_cli = instances["regtest"]
+      status, out = machine.execute(f"runuser -u operator -- ${nodes.machine.services.bitcoind.regtest.package}/bin/bitcoin-cli -regtest -rpccookiefile={regtest_cli['cookieFile']} getblockcount 2>&1")
+      assert status != 0 and "127.0.0.2" in out, out
 
       # Block files on the other disk; chain state and block index in the data directory.
       machine.succeed("test -s ${blocksDir}/blocks/blk00000.dat")

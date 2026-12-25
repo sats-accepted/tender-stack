@@ -196,6 +196,17 @@ in
         assert call(server, 8080, "getObject", "${get1}") == (200, "${stored1}")
         assert call(server, 18080, "getObject", "${get1}")[0] == 404
 
+    with subtest("psql-vss-<network> reads and writes as the network's role"):
+        query = "--tuples-only --no-align --command='SELECT current_user, current_database()'"
+        for net in ["regtest", "mainnet"]:
+            out = server.succeed(f"HOME=/tmp/evil PGUSER=bogus PGDATABASE=bogus psql-vss-{net} {query}")
+            assert out.strip() == f"vss-{net}|vss_{net}", (net, out)
+            out = server.succeed(f"runuser -u vss-{net} -- psql-vss-{net} {query}")
+            assert out.strip() == f"vss-{net}|vss_{net}", (net, out)
+            status, out = server.execute(f"runuser -u nobody -- psql-vss-{net} {query} 2>&1")
+            assert status == 2 and 'role "nobody" does not exist' in out, (net, status, out)
+        server.succeed("psql-vss-regtest --set=ON_ERROR_STOP=1 --command='CREATE TABLE probe (i int); INSERT INTO probe VALUES (1); DROP TABLE probe'")
+
     with subtest("authenticated maxRequestBodySize returns 413"):
         big_put = put_body(b"storeId", b"kbig", b"x" * 1100)
         status, body = call(server, 8080, "putObjects", big_put)
@@ -325,6 +336,10 @@ in
             )
         )[0]
         assert backup_info["status"]["code"] == 0 and [b["type"] for b in backup_info["backup"]] == ["full"], backup_info
+
+        # `check` connects by peer auth, so it passes only if root drops to the cluster's user;
+        # the inherited repository path would win over the config's.
+        migrate.succeed("PGBACKREST_REPO1_PATH=/tmp/evil pgbackrest-vss-regtest-postgresql check")
         assert migrate.succeed("stat -c '%u:%g' /var/backups/vss-legacy").strip() == orig_owner
         migrate.succeed("test -e /var/backups/vss-legacy/marker")
   '';

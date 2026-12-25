@@ -18,15 +18,10 @@ in
 
   nodes.server =
     {
-      config,
       lib,
       pkgs,
       ...
     }:
-    let
-      bitcoind = config.services.bitcoind.regtest;
-      inherit (config.services.lsp.bitcoind.regtest) rpc;
-    in
     {
       imports = [ module ];
       services.lsp.ldk-server.regtest = {
@@ -59,9 +54,6 @@ in
 
       environment.systemPackages = [
         pkgs.sqlite
-        (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
-          exec ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
-        '')
       ]
       ++ map (
         p:

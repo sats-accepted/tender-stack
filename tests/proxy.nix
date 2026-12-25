@@ -5,15 +5,10 @@
 
   nodes.server =
     {
-      config,
       lib,
       pkgs,
       ...
     }:
-    let
-      bitcoind = config.services.bitcoind.regtest;
-      inherit (config.services.lsp.bitcoind.regtest) rpc;
-    in
     {
       imports = [ module ];
 
@@ -94,9 +89,6 @@
         pkgs.curl
         pkgs.iproute2
         pkgs.openssl
-        (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
-          exec ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
-        '')
       ];
     };
 

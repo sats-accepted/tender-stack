@@ -261,9 +261,11 @@ Rejected:
   `firewall.interfaces` is set with `firewall.managed = false`.
 - The admin API (gRPC, TLS, macaroons) listens on 127.0.0.1 alone at
   `grpc.port` (defaults: mutinynet 33536, testnet4 43536, signet 53536,
-  regtest 13536). `ldk-server-cli-<network>`, run as
-  root, runs the CLI as the node's user with the node's configuration,
-  so it finds the certificate and the admin macaroon.
+  regtest 13536). `ldk-server-cli-<network>` runs the CLI with the
+  node's configuration, so it finds the certificate and the admin
+  macaroon. Run as root, it clears the environment but `HOME=/var/empty`
+  and runs as `ldk-server-<network>`; run as that user, it runs
+  directly; any other user gets exit `1` and a message naming both.
 - `ldk-server-export-seed-<network>` takes no arguments (exit `2`
   otherwise), requires root (exit `1`), refuses a terminal stdout
   (exit `1`), scrubs the environment with `env -i HOME=/var/empty`, and
@@ -1282,6 +1284,10 @@ below at their new lines.
   exit `1` with zero seed output on a PTY stdout, a piped export
   returning all 24 words matching `keys_mnemonic`, and privilege drop
   refusing a symlink to a `0600 root:root` file with `Permission denied`.
+- Checked 2026-12-26: `tests/ldk-server.nix` verifies
+  `ldk-server-cli-regtest` for root (with a bogus `HOME`) and for
+  `ldk-server-regtest`, exit `1` for `nobody`, and that root cannot read
+  a `0600 root:root` certificate copy through it.
 
 ## Open questions
 

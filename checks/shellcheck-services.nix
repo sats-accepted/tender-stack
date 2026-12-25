@@ -161,6 +161,8 @@ let
       name = lib.getName p;
     in
     lib.hasPrefix "pgbackrest-" name
+    || lib.hasPrefix "bitcoin-cli-" name
+    || lib.hasPrefix "psql-" name
     || lib.hasPrefix "ldk-server-cli-" name
     || lib.hasPrefix "ldk-server-export-seed-" name
   ) eval.config.environment.systemPackages;
@@ -223,6 +225,9 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-ldk-server-mutinynet-tls-check'
     '*-ldk-server-mutinynet-start'
     '*-ldk-server-mutinynet-rpc-password'
+    '*/bin/bitcoin-cli-mutinynet'
+    '*/bin/psql-vss-mutinynet'
+    '*/bin/psql-rgs-mutinynet'
     '*/bin/ldk-server-cli-mutinynet'
     '*/bin/ldk-server-export-seed-mutinynet'
     '*-vss-mutinynet-postgresql-check-legacy'

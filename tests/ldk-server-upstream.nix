@@ -3,26 +3,15 @@
 {
   name = "ldk-server-upstream";
 
-  nodes.server =
-    { config, pkgs, ... }:
-    let
-      bitcoind = config.services.bitcoind.regtest;
-      inherit (config.services.lsp.bitcoind.regtest) rpc;
-    in
-    {
-      imports = [ module ];
-      services.lsp.ldk-server.regtest = {
-        enable = true;
-        inherit package;
-        rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
-      };
-      environment.etc."ldk-server-regtest-rpc-password".text = "test-only-password";
-      environment.systemPackages = [
-        (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
-          exec ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
-        '')
-      ];
+  nodes.server = {
+    imports = [ module ];
+    services.lsp.ldk-server.regtest = {
+      enable = true;
+      inherit package;
+      rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
     };
+    environment.etc."ldk-server-regtest-rpc-password".text = "test-only-password";
+  };
 
   testScript = ''
     import json

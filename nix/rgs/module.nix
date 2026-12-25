@@ -95,6 +95,7 @@ let
       name = "rgs-${name}-postgresql";
       description = "PostgreSQL for rgs-${name}";
       role = "rgs-${name}";
+      cliName = "psql-rgs-${name}";
       inherit restartSec;
       inherit (cfg.${name}) backup;
       backupOption = "services.lsp.rgs.${name}.backup";

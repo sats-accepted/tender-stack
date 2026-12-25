@@ -3,37 +3,27 @@
 {
   name = "profiles";
 
-  nodes.server =
-    { config, pkgs, ... }:
-    let
-      inherit (config.services.lsp.bitcoind.regtest) rpc;
-    in
-    {
-      imports = [ module ];
-      services.lsp.profiles = {
-        hardenedHost.enable = true;
-        fullLsp = {
-          enable = true;
-          network = "regtest";
-          backupDir = "/var/backup";
-          lsps2 = {
-            openingFeePpm = 10000;
-            minOpeningFeeMsat = 0;
-            minPaymentSizeMsat = 1010102;
-            maxPaymentSizeMsat = 250000000;
-            overProvisioningPpm = 1000000;
-          };
+  nodes.server = {
+    imports = [ module ];
+    services.lsp.profiles = {
+      hardenedHost.enable = true;
+      fullLsp = {
+        enable = true;
+        network = "regtest";
+        backupDir = "/var/backup";
+        lsps2 = {
+          openingFeePpm = 10000;
+          minOpeningFeeMsat = 0;
+          minPaymentSizeMsat = 1010102;
+          maxPaymentSizeMsat = 250000000;
+          overProvisioningPpm = 1000000;
         };
       };
-      virtualisation.memorySize = 2048;
-      # The default 1 GiB fills under four services and a backup repository.
-      virtualisation.diskSize = 4096;
-      environment.systemPackages = [
-        (pkgs.writeShellScriptBin "bitcoin-cli-regtest" ''
-          exec ${config.services.bitcoind.regtest.package}/bin/bitcoin-cli -regtest -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile} "$@"
-        '')
-      ];
     };
+    virtualisation.memorySize = 2048;
+    # The default 1 GiB fills under four services and a backup repository.
+    virtualisation.diskSize = 4096;
+  };
 
   testScript = ''
     SYSCTLS = {

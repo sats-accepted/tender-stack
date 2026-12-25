@@ -42,6 +42,7 @@ let
   listener = import ../listener.nix lib;
   notify = getExe' config.systemd.package "systemd-notify";
 
+  # `chain`: the flag bitcoind and bitcoin-cli share.
   # `requires`: the capabilities a network's package must declare in passthru.lsp, and why.
   networks = {
     mainnet = {
@@ -50,6 +51,7 @@ let
       requires = { };
       rpcPort = 8332;
       p2pPort = 8333;
+      chain = [ ];
       args = [ ];
     };
 
@@ -60,7 +62,8 @@ let
       requires = { };
       rpcPort = 18443;
       p2pPort = 18444;
-      args = [ "-regtest" ];
+      chain = [ "-regtest" ];
+      args = [ ];
     };
 
     mutinynet = {
@@ -69,8 +72,8 @@ let
       requires.signetBlockTime = "mutinynet's 30 s blocks need -signetblocktime";
       rpcPort = 38332;
       p2pPort = 38333;
+      chain = [ "-signet" ];
       args = [
-        "-signet"
         "-signetchallenge=512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae"
         "-signetblocktime=30"
         "-addnode=45.79.52.207:38333"
@@ -84,7 +87,8 @@ let
       requires = { };
       rpcPort = 48332;
       p2pPort = 48333;
-      args = [ "-testnet4" ];
+      chain = [ "-testnet4" ];
+      args = [ ];
     };
 
     signet = {
@@ -93,7 +97,8 @@ let
       requires = { };
       rpcPort = 58332;
       p2pPort = 58333;
-      args = [ "-signet" ];
+      chain = [ "-signet" ];
+      args = [ ];
     };
   };
 
@@ -234,6 +239,34 @@ let
       map (addr: "-rpcbind=${addr}") (v4Binds rpc ++ v6Binds rpc)
       ++ map (source: "-rpcallowip=${source}") rpc.allowFrom
     );
+
+  # -noconf: a caller's bitcoin.conf could set rpcpassword, which replaces the cookie.
+  cli =
+    name: network:
+    let
+      inherit (cfg.${name}) rpc;
+      command = escapeShellArgs (
+        [
+          (getExe' cfg.${name}.package "bitcoin-cli")
+          "-noconf"
+          "-rpcconnect=127.0.0.1"
+          "-rpcport=${toString rpc.port}"
+          "-rpccookiefile=${rpc.cookieFile}"
+        ]
+        ++ network.chain
+      );
+    in
+    pkgs.writeShellScriptBin "bitcoin-cli-${name}" ''
+      set -euo pipefail
+      uid=$(${getExe' pkgs.coreutils "id"} -u)
+      if [ "$uid" -eq 0 ]; then
+        exec ${getExe' pkgs.coreutils "env"} -i HOME=/var/empty \
+          ${getExe' pkgs.util-linux "runuser"} -u ${
+            escapeShellArg config.services.bitcoind.${name}.user
+          } -- ${command} "$@"
+      fi
+      exec ${command} "$@"
+    '';
 
   awaitBinds =
     name: addresses:
@@ -451,7 +484,8 @@ in
         fileUsers cfg.${name}.rpc.users != { }
       ) "includeconf=${authFile name}";
       extraCmdlineOptions =
-        network.args
+        network.chain
+        ++ network.args
         ++ [
           (if cfg.${name}.p2p.listen then "-listen=1" else "-listen=0")
           "-txindex=${if cfg.${name}.txindex then "1" else "0"}"
@@ -473,6 +507,8 @@ in
           !cfg.${name}.wallet && cfg.${name}.package.lsp.noWallet or false != true
         ) "-disablewallet";
     }) enabled;
+
+    environment.systemPackages = mapAttrsToList cli enabled;
 
     networking.firewall.interfaces = mkMerge (
       mapAttrsToList (

@@ -83,6 +83,7 @@ let
       role = "vss-${name}";
       # Unquoted CREATE DATABASE in impls/src/postgres_store.rs:191 rejects hyphens.
       database = "vss_${name}";
+      cliName = "psql-vss-${name}";
       legacyStateDir = "/var/lib/vss-postgresql";
       inherit restartSec;
       inherit (cfg.${name}) backup;

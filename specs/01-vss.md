@@ -201,10 +201,20 @@ Rejected:
   `backup.directory`, and orders itself after it at boot (from systemd's
   documentation; the VM test breaks the mount at runtime only); the
   backup and the check require that mount and fail without it.
+- `psql-vss-<network>` runs `psql` on the cluster's socket and the
+  database `vss_<network>`, pager off. Run as root, it clears the
+  environment but `HOME=/var/empty` and `TERM` (`dumb` if unset or
+  holding anything but letters, digits and `._+-`) and runs as
+  `vss-<network>`; otherwise it runs as the caller, whom peer auth must
+  admit. `vss-<network>` owns `vss_<network>`, so the session reads and
+  writes every client's store.
 - `pgbackrest-vss-<network>-postgresql` runs pgBackRest with this
-  cluster's config and stanza, as user `vss-<network>-postgresql`. When
-  encryption or S3 is enabled, invoking it outside systemd requires
-  root: root clears every exported environment variable in bash (setting
+  cluster's config and stanza. Root may invoke it: it runs pgBackRest as
+  `vss-<network>-postgresql`, never as root. For plaintext POSIX, root's
+  environment is cleared but `HOME=/var/empty`, and any other caller
+  runs it as themselves. When encryption or S3 is enabled, invoking it
+  outside systemd requires root: root clears every exported environment
+  variable in bash (setting
   only `HOME=/var/empty` and `PATH`, even if `CREDENTIALS_DIRECTORY` or
   `PGBACKREST_*` is inherited) before reading secret files in bash and
   handing them to `runuser --preserve-environment`, leaving no secrets
@@ -303,9 +313,7 @@ does, since the server stores what it is sent.
 - Restore: `systemctl stop vss-server-<network> vss-<network>-postgresql`;
   move the damaged `/var/lib/vss-<network>-postgresql/<major>` aside if
   it is still there; run `pgbackrest-vss-<network>-postgresql restore`
-  as root when encryption or S3 is enabled (or `runuser -u
-  vss-<network>-postgresql -- pgbackrest-vss-<network>-postgresql
-  restore` for plaintext POSIX), which takes the newest backup and
+  as root, which takes the newest backup and
   replays every archived segment; `systemctl start
   vss-<network>-postgresql` and then `vss-<network>-postgresql-backup`,
   since the restored cluster starts a new timeline. Start
@@ -759,6 +767,12 @@ ceb326f4 locks; pgBackRest 2.58.0 is nixpkgs 3457b69a's
   when auto-generated), or `regtest-payer` fails evaluation with an
   assertion naming both paths, while `type = "s3"` skips POSIX overlap
   checks.
+- Checked 2026-12-26: `tests/vss-server.nix` verifies
+  `psql-vss-<network>` for root (ignoring inherited `PGUSER`,
+  `PGDATABASE` and `HOME`) and for `vss-<network>`, table creation and
+  insert through it, `nobody` refused with `role "nobody" does not
+  exist`, and root's `pgbackrest-vss-regtest-postgresql check` passing
+  peer auth with `PGBACKREST_REPO1_PATH` set in its environment.
 
 ## Open questions
 

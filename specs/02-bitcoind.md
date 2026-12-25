@@ -119,6 +119,14 @@ Rejected:
   reach the cookie; the file itself is readable by all
   (`-rpccookieperms=all`). A local client joins `rpc.group`. `rpc.port`,
   `rpc.cookieFile` and `rpc.group` are read-only, for clients to read.
+- Each enabled network installs `bitcoin-cli-<network>`, its package's
+  `bitcoin-cli` with `-noconf`, `-rpcconnect=127.0.0.1`, the network's
+  `-rpcport`, `-rpccookiefile` and chain flag (`-regtest`, `-testnet4`,
+  `-signet` for signet and mutinynet, none for mainnet), so no
+  `bitcoin.conf` is read. Run as root, it clears the environment but
+  `HOME=/var/empty` and runs as the unit's user; otherwise it runs as
+  the caller, who needs `rpc.group` to read the cookie. Arguments follow
+  the pinned ones, so a caller can still override them.
 - `rpc.users.<name>` (default none) adds an RPC user with a password,
   who may make its `calls` and no others; any other call gets HTTP 403.
   The cookie's user keeps every call. A name takes letters, digits, `_`
@@ -537,6 +545,20 @@ Read 2026-11-24, the cookie and txindex lines 2026-11-25.
   against `rpc.bind`; `tests/bitcoind-lan.nix` verifies
   `p2p.listen = true` with `dbCache`, `prune`, TCP reachability on
   `p2p.port`, and waiting on `p2p.bind`.
+- Checked 2026-12-26: in Bitcoin Core v32.1, `-noconf` leaves the
+  config path empty and no file is read (`src/common/config.cpp:142-149`);
+  `bitcoin-cli` uses the cookie only while `-rpcpassword` is empty, which
+  a `bitcoin.conf` could set (`src/bitcoin-cli.cpp:1212-1217`), and with
+  an unreadable cookie reports "Failed to read cookie file and no
+  rpcpassword was specified" (`:1241-1242`). `tests/bitcoind.nix`
+  verifies `bitcoin-cli-<network>` on mainnet, mutinynet and regtest for
+  root and for an `rpc.group` member whose `bitcoin.conf` sets
+  `rpcconnect=127.0.0.2` and `rpcpassword=bogus`, that the plain
+  `bitcoin-cli` follows that file, that a user outside the group fails,
+  that root cannot read a root-only cookie copy through the wrapper,
+  and that root's call with `-conf=bitcoin.conf` looks in the unit
+  user's home, not the caller's `HOME`. A `bitcoin.conf`'s `rpcconnect`
+  alone would lose to the pinned `-rpcconnect`.
 
 ## Open questions
 

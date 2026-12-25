@@ -203,6 +203,17 @@ let
         "services.lsp.vss-server.mutinynet.backup.directory"
       ];
     };
+    # RGS's database is hyphenated, unlike VSS's.
+    testPsqlWrapper = {
+      expr =
+        let
+          config = evaluate { services.lsp.rgs.mutinynet.enable = true; };
+        in
+        map (p: lib.hasInfix "--dbname=rgs-mutinynet " p.text) (
+          lib.filter (p: lib.getName p == "psql-rgs-mutinynet") config.environment.systemPackages
+        );
+      expected = [ true ];
+    };
     # Each network's cluster takes its own setting: mutinynet's on, mainnet's off.
     testBackupPerNetwork = {
       expr =
