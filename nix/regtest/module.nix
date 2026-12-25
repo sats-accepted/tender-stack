@@ -197,6 +197,10 @@ in
         assertion = open == (cfg.rpcAllowFrom != [ ]);
         message = "services.lsp.regtest.firewall.interfaces and services.lsp.regtest.rpcAllowFrom go together: set both, or neither.";
       }
+      {
+        assertion = config.services.lsp.rgs.regtest.http.enable;
+        message = "services.lsp.regtest requires services.lsp.rgs.regtest.http.enable to be true: regtest-export waits on rgs-regtest-http.service.";
+      }
     ];
 
     environment.etc."regtest/rpc-password".text = password;

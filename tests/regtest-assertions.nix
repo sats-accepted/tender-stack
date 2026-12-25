@@ -243,6 +243,15 @@ let
       ];
       expected = lib.replicate 4 "127.0.0.1";
     };
+    testRgsHttpDisabledFails = {
+      expr = map (a: a.message) (
+        lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.regtest" a.message)
+          (configWith { services.lsp.rgs.regtest.http.enable = false; }).assertions
+      );
+      expected = [
+        "services.lsp.regtest requires services.lsp.rgs.regtest.http.enable to be true: regtest-export waits on rgs-regtest-http.service."
+      ];
+    };
   };
 in
 pkgs.runCommand "regtest-assertions" { } (

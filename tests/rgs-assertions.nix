@@ -308,6 +308,57 @@ let
       expr = failing { services.lsp.bitcoind.mutinynet.prune = 550; };
       expected = [ "services.lsp.rgs.mutinynet" ];
     };
+    testHttpEnabledByDefault = {
+      expr =
+        (evaluate { services.lsp.rgs.mutinynet.enable = true; }).systemd.services ? rgs-mutinynet-http;
+      expected = true;
+    };
+    testHttpDisabledOmitsService = {
+      expr =
+        let
+          cfg = evaluate {
+            services.lsp.rgs.mutinynet = {
+              enable = true;
+              http.enable = false;
+              bindAddress = "192.0.2.1";
+            };
+            networking.firewall.enable = false;
+          };
+        in
+        {
+          http = cfg.systemd.services ? rgs-mutinynet-http;
+          rgs = cfg.systemd.services ? rgs-mutinynet;
+          freshness = cfg.systemd.services ? rgs-mutinynet-freshness-check;
+          assertions = map (a: a.message) (
+            lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.rgs." a.message) cfg.assertions
+          );
+        };
+      expected = {
+        http = false;
+        rgs = true;
+        freshness = true;
+        assertions = [ ];
+      };
+    };
+    testHttpDisabledWithInterfacesFails = {
+      expr =
+        let
+          cfg = evaluate {
+            services.lsp.rgs.mutinynet = {
+              enable = true;
+              http.enable = false;
+              bindAddress = "0.0.0.0";
+              firewall.interfaces = [ "eth1" ];
+            };
+          };
+        in
+        map (a: a.message) (
+          lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.rgs." a.message) cfg.assertions
+        );
+      expected = [
+        "services.lsp.rgs.mutinynet.firewall.interfaces names interfaces, but http.enable is off: enable http.enable or clear firewall.interfaces."
+      ];
+    };
   };
   ipv6Conf = lib.last (
     lib.splitString " "

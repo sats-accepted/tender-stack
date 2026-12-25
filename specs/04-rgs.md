@@ -10,8 +10,8 @@ own bitcoind. `nixosModules.rgs` runs
 lightningdevkit/rapid-gossip-sync-server for such a client, one
 instance per network: mainnet, mutinynet (a custom signet), signet and
 regtest.
-RGS only writes snapshot files, so the module serves them over HTTP
-with nginx, at the URL shape the client asks for.
+RGS only writes snapshot files, so by default the module serves them
+over HTTP with nginx, at the URL shape the client asks for.
 
 The default package carries two patches on the fork's branch `lsp`
 (`79588567ef50`): upstream PR #109 (`v2-reference-symlink`, `5e9bf58`),
@@ -110,10 +110,10 @@ Rejected:
   all retries while `/run/rgs-<network>` does, the check treats
   `now - mtime(/run/rgs-<network>) <= maxAge` as initial-sync grace and
   exits 0.
-- `rgs-<network>-http.service` runs nginx as a dynamic user in group
-  `rgs-<network>`, and serves plain HTTP on `bindAddress` (default
-  127.0.0.1) and `port` (mainnet 8011, mutinynet 38011, signet 58011,
-  regtest 18011).
+- With `http.enable` on (default `true`), `rgs-<network>-http.service`
+  runs nginx as a dynamic user in group `rgs-<network>`, and serves
+  plain HTTP on `bindAddress` (default 127.0.0.1) and `port` (mainnet
+  8011, mutinynet 38011, signet 58011, regtest 18011).
   `GET /snapshot/v2/<timestamp>` answers `symlinks/v2/<timestamp>.bin`,
   so a client's server URL is `http://<address>:<port>/snapshot/v2`.
   Every other path, v1 included, gets 404. Requests are logged to the
@@ -122,11 +122,17 @@ Rejected:
   none). `bindAddress` accepts IPv4 or non-link-local IPv6 addresses
   (excluding IPv4-mapped IPv6 `::ffff:0:0/96` and unscoped link-local
   `fe80::/10`, spec 02 Evidence), bracketed in nginx `listen`.
-  Evaluation fails if interfaces are named while `bindAddress` is on
-  loopback, if `bindAddress` is beyond loopback with
+  With `http.enable` on, evaluation fails if interfaces are named while
+  `bindAddress` is on loopback, if `bindAddress` is beyond loopback with
   `firewall.managed` on (default `true`) and
   `networking.firewall.enable` off, or if `firewall.interfaces` is set
   with `firewall.managed = false`.
+- With `http.enable = false`, the module omits
+  `rgs-<network>-http.service`, its firewall rules, and its listener
+  assertions, while `rgs-<network>`, its PostgreSQL cluster,
+  `rgs-<network>-freshness-check`, and the `0750` group-readable
+  `/var/lib/rgs-<network>` stay active. Evaluation fails if
+  `firewall.interfaces` is non-empty while `http.enable` is `false`.
 - `/run` (outside each unit's own `RuntimeDirectory`) and `/dev`
   (including `/dev/shm`, `/dev/mqueue` and `/dev/hugepages`) are
   read-only inside every unit, and core dumps are off (`LimitCORE=0`).
@@ -159,7 +165,11 @@ not own:
   to restart from a backup rather than resync, at the cost of
   `retention` full copies of a database that is never pruned, plus WAL
   archived every `archiveTimeout` while gossip arrives;
-- TLS: the snapshots are served in plain HTTP.
+- TLS: the snapshots are served in plain HTTP;
+- serving snapshots when `http.enable` is `false`: the host or an
+  external reverse proxy owns serving `/var/lib/rgs-<network>/symlinks`,
+  reading it via group `rgs-<network>`, and mapping
+  `/snapshot/v2/<timestamp>` to `symlinks/v2/<timestamp>.bin`.
 
 It assumes the peers send the two-week backlog: LDK asks it of the
 first five connections alone, and an eclair node does not answer.
@@ -496,6 +506,18 @@ Read 2026-11-29 unless stated; RGS at 5e9bf584934f (PR #109 on
   over REST (`blockhashbyheight/<height>.bin`, then full block).
   `tests/rgs-assertions.nix` pins that setting
   `services.lsp.bitcoind.<network>.prune` fails evaluation.
+- Verified 2026-12-25: `tests/rgs-assertions.nix` pins that
+  `http.enable` defaults to `true`, that `http.enable = false` omits
+  `rgs-<network>-http.service` and listener assertions while keeping
+  `rgs-<network>` and `rgs-<network>-freshness-check`, and that
+  `firewall.interfaces` with `http.enable = false` fails evaluation.
+  `tests/rgs.nix` (`noHttp` specialisation) verifies switching to
+  `http.enable = false` leaves `rgs-regtest-http.service` `not-found`
+  and port `18011` closed while `rgs-regtest` restarts and writes a
+  fresh snapshot under `0750` `rgs-regtest:rgs-regtest`, group
+  `rgs-regtest` reads `symlinks/v2/0.bin`, `nogroup` fails with
+  `Permission denied`, and `rgs-regtest-freshness-check.service`
+  succeeds.
 
 ## Open questions
 

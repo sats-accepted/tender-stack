@@ -38,6 +38,7 @@ in
         enable = true;
         peers = [ "${nodes.alice.id}@127.0.0.1:${toString nodes.alice.port}" ];
       };
+      specialisation.noHttp.configuration.services.lsp.rgs.regtest.http.enable = false;
       virtualisation.memorySize = 2048;
       systemd.services = {
         # A tenth of journald's default: one unfiltered generation would be suppressed.
@@ -205,8 +206,10 @@ in
     server.succeed(f"curl -sSf {http}/0 | cmp - {full}")
 
     server.succeed("systemctl start rgs-regtest-freshness-check.service")
+    server.succeed("journalctl --sync")
     orig_ts = server.succeed("cat /var/lib/rgs-regtest/symlinks/update_time.txt").strip()
     fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    assert fc_cursor != "", "empty freshness-check journal cursor"
     server.succeed("printf '%s' \"$(( $(date +%s) - 14401 ))\" > /var/lib/rgs-regtest/symlinks/update_time.txt")
     status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
     assert status != 0, "freshness check accepted a stale timestamp"
@@ -285,10 +288,41 @@ in
     server.succeed("systemctl start rgs-regtest.service")
     server.wait_for_unit("rgs-regtest.service")
     assert server.succeed("stat -c '%a %U' /run/rgs-regtest").split() == ["750", "rgs-regtest"]
+    pre_switch_pid = server.succeed("systemctl show -P MainPID rgs-regtest").strip()
+    server.wait_until_succeeds(
+        f"journalctl -u rgs-regtest _PID={pre_switch_pid} | grep -q 'Sleeping until next snapshot capture'",
+        timeout=600,
+    )
 
     server.succeed("systemd-analyze security --no-pager --threshold=11 rgs-regtest.service")
     server.succeed("systemd-analyze security --no-pager --threshold=5 rgs-regtest-postgresql.service")
     server.succeed("systemd-analyze security --no-pager --threshold=11 rgs-regtest-http.service")
     server.succeed("systemd-analyze security --no-pager --threshold=2 rgs-regtest-freshness-check.service")
+
+    server.succeed("/run/current-system/specialisation/noHttp/bin/switch-to-configuration switch")
+    assert server.succeed("systemctl show -P LoadState rgs-regtest-http.service").strip() == "not-found"
+    assert server.succeed("ss -Hltn sport = 18011").strip() == ""
+    t_before = int(server.succeed("cat /var/lib/rgs-regtest/symlinks/update_time.txt").strip())
+    server.succeed("journalctl --sync")
+    no_http_pid_before = server.succeed("systemctl show -P MainPID rgs-regtest").strip()
+    no_http_cursor = server.succeed("journalctl -u rgs-regtest -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    assert no_http_cursor != "", "empty rgs journal cursor"
+    server.succeed("sleep 1 && systemctl restart rgs-regtest.service")
+    server.wait_until_succeeds(
+        f"new=$(systemctl show -P MainPID rgs-regtest); [ \"$new\" != 0 ] && [ \"$new\" != {no_http_pid_before} ]",
+        timeout=60,
+    )
+    no_http_new_pid = server.succeed("systemctl show -P MainPID rgs-regtest").strip()
+    server.wait_until_succeeds(
+        f"journalctl -u rgs-regtest _PID={no_http_new_pid} --after-cursor='{no_http_cursor}' | grep -q 'Sleeping until next snapshot capture'",
+        timeout=600,
+    )
+    t_after = int(server.succeed("cat /var/lib/rgs-regtest/symlinks/update_time.txt").strip())
+    assert t_after > t_before, (t_before, t_after)
+    assert server.succeed("stat -c '%a %U %G' /var/lib/rgs-regtest").split() == ["750", "rgs-regtest", "rgs-regtest"]
+    assert server.succeed(f"setpriv --reuid=nobody --regid=rgs-regtest --clear-groups head -c 4 {full} | xxd -p").strip() == "4c444b02"
+    status, out = server.execute(f"setpriv --reuid=nobody --regid=nogroup --clear-groups head -c 4 {full} 2>&1")
+    assert status != 0 and "Permission denied" in out, (status, out)
+    server.succeed("systemctl start rgs-regtest-freshness-check.service")
   '';
 }

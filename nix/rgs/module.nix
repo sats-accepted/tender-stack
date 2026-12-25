@@ -1,4 +1,4 @@
-# Spec 04: RGS, one rapid gossip sync server per network over services.lsp.bitcoind's REST, its v2 snapshots served by nginx.
+# Spec 04: RGS, one rapid gossip sync server per network over services.lsp.bitcoind's REST, its v2 snapshots optionally served by nginx.
 {
   config,
   lib,
@@ -24,6 +24,7 @@ let
     mkOption
     nameValuePair
     optionalAttrs
+    optionals
     types
     ;
 
@@ -78,6 +79,7 @@ let
   };
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
+  httpEnabled = filterAttrs (name: _: cfg.${name}.http.enable) enabled;
 
   postgresql = import ../postgresql.nix {
     inherit lib pkgs hardening;
@@ -230,6 +232,12 @@ in
       description = "Maximum age in seconds of `symlinks/update_time.txt` before `rgs-${name}-freshness-check.service` fails. Must exceed RGS's 10,800 s snapshot interval; the default leaves a 1 h margin.";
     };
 
+    http.enable = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Run `rgs-${name}-http.service` (nginx) to serve `/var/lib/rgs-${name}/symlinks` over plain HTTP. Disable when an external reverse proxy serves that directory directly via group `rgs-${name}` and maps `/snapshot/v2/<timestamp>` to `symlinks/v2/<timestamp>.bin`.";
+    };
+
     backup = postgresql.backupOptions "rgs-${name}-postgresql";
   }) networks;
 
@@ -320,7 +328,7 @@ in
             SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
           };
         }
-      ) enabled)
+      ) httpEnabled)
 
       (mapAttrs' (
         name: _:
@@ -380,13 +388,19 @@ in
 
     assertions = concatMap (
       name:
-      listener.assertions {
-        cfg = cfg.${name};
-        firewallEnabled = config.networking.firewall.enable;
-        path = "services.lsp.rgs.${name}";
-        server = "rgs-${name}-http";
-      }
+      optionals cfg.${name}.http.enable (
+        listener.assertions {
+          cfg = cfg.${name};
+          firewallEnabled = config.networking.firewall.enable;
+          path = "services.lsp.rgs.${name}";
+          server = "rgs-${name}-http";
+        }
+      )
       ++ [
+        {
+          assertion = cfg.${name}.http.enable || cfg.${name}.firewall.interfaces == [ ];
+          message = "services.lsp.rgs.${name}.firewall.interfaces names interfaces, but http.enable is off: enable http.enable or clear firewall.interfaces.";
+        }
         {
           assertion = config.services.lsp.bitcoind.${name}.prune == null;
           message = "services.lsp.rgs.${name} requires an unpruned bitcoind to verify historical channel funding blocks: unset services.lsp.bitcoind.${name}.prune.";
@@ -401,7 +415,7 @@ in
     ) (attrNames enabled);
 
     networking.firewall.interfaces = mkMerge (
-      mapAttrsToList (name: _: listener.rules cfg.${name}) enabled
+      mapAttrsToList (name: _: listener.rules cfg.${name}) httpEnabled
     );
 
     users = {

@@ -82,7 +82,9 @@ Rejected:
   `vss-server-regtest` answer (polling each HTTP service's configured
   `bindAddress`, with wildcards `0.0.0.0` and `::` mapped to same-family
   loopback) and both nodes report their node info, first mining a block
-  if bitcoind reports initial block download. It writes to
+  if bitcoind reports initial block download. Evaluation fails if
+  `services.lsp.rgs.regtest.http.enable` is `false`, because
+  `regtest-export` waits on `rgs-regtest-http.service`. It writes to
   `exportDirectory` (default `/run/regtest`) a directory per node, `lsp`
   and `payer`, each with `tls.crt`, `admin.macaroon`, `node-info.json`
   and `node-id`, and then `ready`, holding the time in seconds.
@@ -317,6 +319,8 @@ Rejected:
   and `regtest-payer-grpc` set `RestrictAddressFamilies = [ "AF_INET"
   "AF_INET6" ]` with no `InaccessiblePaths`, and `ldk-server-regtest`,
   `regtest-payer` and `regtest-export` carry no `InaccessiblePaths`.
+- `tests/regtest-assertions.nix`, 2026-12-25: pins that setting
+  `services.lsp.rgs.regtest.http.enable = false` fails evaluation.
 
 ## Open questions
 
