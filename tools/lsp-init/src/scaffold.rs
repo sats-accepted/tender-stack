@@ -194,6 +194,8 @@ pub struct Repository {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
+    /// Files written into the repository, and staged unless git was skipped.
+    pub written: Vec<String>,
     /// Template files left as they were that git does not track.
     pub kept_untracked: Vec<String>,
 }
@@ -349,14 +351,18 @@ impl Repository {
         }
         written.push(DEPLOYMENT_FILE);
 
+        let report = |kept_untracked| Report {
+            written: written.iter().map(|&name| name.to_owned()).collect(),
+            kept_untracked,
+        };
         if self.git == Git::Skip {
-            return Ok(Report::default());
+            return Ok(report(Vec::new()));
         }
         if present(&self.dir.join(".git"))?.is_none() {
             run_git(&self.dir, &["init", "-q", "-b", "main"])?;
         }
         let mut add = vec!["add", "-f", "--"];
-        add.extend(written);
+        add.extend(&written);
         run_git(&self.dir, &add)?;
         let kept_untracked = if self.kept.is_empty() {
             Vec::new()
@@ -368,7 +374,7 @@ impl Repository {
                 .map(str::to_owned)
                 .collect()
         };
-        Ok(Report { kept_untracked })
+        Ok(report(kept_untracked))
     }
 }
 

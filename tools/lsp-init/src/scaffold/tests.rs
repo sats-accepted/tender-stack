@@ -89,10 +89,11 @@ fn the_list_is_the_whole_template() {
 fn a_scaffold_is_writable_and_staged() {
     let tmp = TestDir::new("scaffold");
     let dir = tmp.path().join("a/b");
-    assert_eq!(
-        fresh(&dir, Git::Stage, &private()).expect("writes"),
-        Report::default()
-    );
+    let report = fresh(&dir, Git::Stage, &private()).expect("writes");
+    let mut written = report.written;
+    written.sort_unstable();
+    assert_eq!(written, ALL);
+    assert!(report.kept_untracked.is_empty());
     let mut expected = ALL.to_vec();
     expected.insert(0, ".git");
     expected.sort_unstable();
@@ -150,10 +151,9 @@ fn force_replaces_only_the_deployment_file() {
     fresh(dir, Git::Stage, &private()).expect("writes");
     fs::write(dir.join("host.nix"), "mine").expect("writes");
     fs::remove_file(dir.join("vm.nix")).expect("removes");
-    assert_eq!(
-        force(dir, &full(), Downgrade::Refuse).expect("writes"),
-        Report::default()
-    );
+    let report = force(dir, &full(), Downgrade::Refuse).expect("writes");
+    assert_eq!(report.written, ["vm.nix", "lsp.toml"]);
+    assert!(report.kept_untracked.is_empty());
     assert_eq!(
         fs::read_to_string(dir.join("host.nix")).expect("kept"),
         "mine"

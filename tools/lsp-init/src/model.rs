@@ -22,6 +22,13 @@ macro_rules! keyword_enum {
             pub fn parse(text: &str) -> Option<Self> {
                 Self::ALL.iter().copied().find(|v| v.as_str() == text)
             }
+
+            pub fn parse_ignoring_case(text: &str) -> Option<Self> {
+                Self::ALL
+                    .iter()
+                    .copied()
+                    .find(|v| v.as_str().eq_ignore_ascii_case(text))
+            }
         }
 
         impl fmt::Display for $name {
@@ -67,12 +74,76 @@ keyword_enum!(S3UriStyle {
     Path => "path",
 });
 
+impl Network {
+    /// `p2pPort` of nix/ldk-server/module.nix, which has no mainnet instance.
+    pub fn node_p2p_port(self) -> Option<u16> {
+        match self {
+            Self::Mainnet => None,
+            Self::Mutinynet => Some(39735),
+            Self::Testnet4 => Some(49735),
+            Self::Signet => Some(59735),
+            Self::Regtest => Some(19735),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deployment {
     pub network: Network,
     pub host: HostConfig,
     pub bitcoind: BitcoindConfig,
     pub profile: ProfileConfig,
+}
+
+impl Deployment {
+    /// The files `lsp.toml` names, which the target host must provide, with their keys.
+    pub fn secret_paths(&self) -> Vec<(String, &str)> {
+        let Some(stack) = self.profile.wallet_stack() else {
+            return Vec::new();
+        };
+        let mut paths: Vec<(String, Option<&str>)> = Vec::new();
+        let mut add = |key: &str, path| paths.push((key.to_owned(), path));
+        match &stack.backup {
+            None => {}
+            Some(BackupConfig::Posix {
+                encryption_passphrase_file,
+                ..
+            }) => add(
+                "backup.encryption.passphrase_file",
+                encryption_passphrase_file.as_deref(),
+            ),
+            Some(BackupConfig::S3(s3)) => {
+                add("backup.s3.key_file", Some(&s3.key_file));
+                add("backup.s3.secret_key_file", Some(&s3.secret_key_file));
+                add(
+                    "backup.encryption.passphrase_file",
+                    Some(&s3.passphrase_file),
+                );
+            }
+        }
+        if let Some(proxy) = &stack.proxy {
+            if let ProxyTls::Acme {
+                environment_file, ..
+            } = &proxy.tls
+            {
+                add("proxy.acme.environment_file", environment_file.as_deref());
+            }
+            for (kind, v) in proxy.vhosts() {
+                add(
+                    &format!("proxy.{kind}.ssl_certificate"),
+                    v.ssl_certificate.as_deref(),
+                );
+                add(
+                    &format!("proxy.{kind}.ssl_certificate_key"),
+                    v.ssl_certificate_key.as_deref(),
+                );
+            }
+        }
+        paths
+            .into_iter()
+            .filter_map(|(key, path)| Some((key, path?)))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

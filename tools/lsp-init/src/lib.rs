@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod detect;
 pub mod model;
+pub mod next_steps;
 pub mod prompt;
 pub mod render;
 pub mod scaffold;

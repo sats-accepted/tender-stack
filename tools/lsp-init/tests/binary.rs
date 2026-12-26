@@ -47,7 +47,10 @@ const PRIVATE: [&str; 6] = [
 #[test]
 fn writes_a_new_file_once() {
     let dir = Scratch::new("once");
-    assert_eq!(run(&dir, &PRIVATE), (Some(0), String::new(), String::new()));
+    assert_eq!(
+        run(&dir, &PRIVATE),
+        (Some(0), String::new(), "lsp-init: wrote lsp.toml\n".into())
+    );
     let path = dir.0.join("lsp.toml");
     let written = fs::read_to_string(&path).expect("lsp.toml");
     assert!(
@@ -156,10 +159,7 @@ fn a_scaffold_ignores_git_variables() {
 #[test]
 fn a_fork_downgrade_needs_its_flag() {
     let dir = Scratch::new("fork");
-    assert_eq!(
-        run(&dir, &scaffold("full-lsp", &[])),
-        (Some(0), String::new(), String::new())
-    );
+    assert_eq!(run(&dir, &scaffold("full-lsp", &[])).0, Some(0));
     let path = dir.0.join("repo/lsp.toml");
     let full = fs::read_to_string(&path).expect("lsp.toml");
 
@@ -195,7 +195,10 @@ fn toml_only_force_keeps_the_fork_guard() {
         "profile = \"full-lsp\"\n"
     );
     args.push("--allow-fork-downgrade");
-    assert_eq!(run(&dir, &args), (Some(0), String::new(), String::new()));
+    assert_eq!(
+        run(&dir, &args),
+        (Some(0), String::new(), "lsp-init: wrote lsp.toml\n".into())
+    );
 }
 
 #[test]
@@ -208,7 +211,14 @@ fn force_reports_untracked_kept_files() {
         (
             Some(0),
             String::new(),
-            "lsp-init: kept files that git does not track, which the flake cannot see. Add them with:\n  git -C repo add -f -- host.nix\n".into()
+            concat!(
+                "lsp-init: kept files that git does not track, which the flake cannot see. Add them with:\n",
+                "  git -C repo add -f -- host.nix\n",
+                "lsp-init: wrote into repo, staged in git: .gitignore, README.md, flake.nix, justfile, vm.nix, lsp.toml\n",
+                "Next:\n  cd repo\n  nix develop\n  just check\n  just vm\n",
+                "For a real host, add its hardware-configuration.nix, then run `git add hardware-configuration.nix`.\n",
+            )
+            .into()
         )
     );
 }
@@ -228,5 +238,32 @@ fn stdout_carries_the_file_and_stderr_the_warnings() {
     assert_eq!(
         stderr,
         "lsp-init: warning: node.bind_address listens beyond loopback with no firewall_interfaces: the port stays closed until opened\n"
+    );
+}
+
+#[test]
+fn a_scaffold_names_the_next_steps_and_the_secrets() {
+    let dir = Scratch::new("next");
+    let backup = [
+        "--no-git",
+        "--backup-posix",
+        "/mnt/backup",
+        "--backup-passphrase-file",
+        "/run/secrets/passphrase",
+    ];
+    assert_eq!(
+        run(&dir, &scaffold("wallet-backend", &backup)),
+        (
+            Some(0),
+            String::new(),
+            concat!(
+                "lsp-init: wrote into repo, not staged (--no-git): .gitignore, README.md, flake.nix, host.nix, justfile, vm.nix, lsp.toml\n",
+                "Next:\n  cd repo\n  nix develop\n  just check\n  just vm\n",
+                "Create these files on the target host before deploying to it:\n",
+                "  /run/secrets/passphrase  (backup.encryption.passphrase_file)\n",
+                "For a real host, add its hardware-configuration.nix, then run `git add hardware-configuration.nix`.\n",
+            )
+            .into()
+        )
     );
 }

@@ -6,8 +6,9 @@ use std::process::ExitCode;
 
 use lsp_init::cli::{self, Command, Source};
 use lsp_init::detect::Downgrade;
+use lsp_init::next_steps::next_steps;
 use lsp_init::prompt::questionnaire;
-use lsp_init::scaffold::{Report, TEMPLATE_DIR, Target, preflight};
+use lsp_init::scaffold::{TEMPLATE_DIR, Target, preflight};
 use lsp_init::validate::{validate, warnings};
 
 /// Exit status of a command line that could not be read.
@@ -56,10 +57,7 @@ fn write(source: Source, target: Target, downgrade: Downgrade) -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    let directory = match &target {
-        Target::Repository { dir, .. } => Some(dir.clone()),
-        Target::Stdout | Target::File { .. } => None,
-    };
+    let destination = target.clone();
     let plan = match preflight(target, Path::new(TEMPLATE_DIR)) {
         Ok(plan) => plan,
         Err(e) => return fail(e),
@@ -86,33 +84,9 @@ fn write(source: Source, target: Target, downgrade: Downgrade) -> ExitCode {
     };
     match plan.write(&deployment, downgrade) {
         Ok(report) => {
-            if let Some(dir) = directory {
-                notice(&dir, &report);
-            }
+            eprint!("{}", next_steps(&destination, &deployment, &report));
             ExitCode::SUCCESS
         }
         Err(e) => fail(e),
     }
-}
-
-/// A word of a shell command.
-fn quoted(word: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-".contains(c);
-    if !word.is_empty() && word.chars().all(plain) {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
-    }
-}
-
-fn notice(dir: &Path, report: &Report) {
-    if report.kept_untracked.is_empty() {
-        return;
-    }
-    let files: Vec<String> = report.kept_untracked.iter().map(|f| quoted(f)).collect();
-    eprintln!(
-        "lsp-init: kept files that git does not track, which the flake cannot see. Add them with:\n  git -C {} add -f -- {}",
-        quoted(&dir.display().to_string()),
-        files.join(" ")
-    );
 }

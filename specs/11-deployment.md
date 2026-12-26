@@ -121,15 +121,29 @@ defaults to `lsp.toml` and `-` is stdout. `--help` lists the flags.
 
 Without `--non-interactive` it asks for the deployment:
 
-- Questions go to stderr, and only those of the chosen profile are asked.
+- Questions go to stderr, and only those of the chosen profile are asked,
+  in groups headed `[step/total]`.
+- `[host] hardened`, `[bitcoind]`, `[bitcoind.p2p]`, the `[node]` keys
+  other than `alias`, `proxy.firewall_interfaces` and
+  `proxy.vss.max_request_body_size` are asked only on request, and
+  otherwise keep their defaults.
+- A blank `full-lsp` alias leaves `advertise_service` false unasked.
 - An answer a rule refuses is asked again.
+- RGS without public peers, the S3 backup and the TLS proxy can each be
+  backed out of.
 - Input that ends early writes nothing.
-- It shows the file and writes only once that is confirmed.
+- It shows the file and its warnings, and writes only once that is
+  confirmed; a blank answer confirms.
 - It asks for the paths of secrets, never their values.
 - Standard input that is not a terminal is refused.
 
 With `--non-interactive` the deployment comes from the flags, and a flag
 that states part of a deployment is refused without it.
+
+Once it has written a repository or a file, it says on stderr what it
+wrote, which secret files the target host needs and, for a repository,
+the commands to run next. Writing to stdout adds nothing to stderr beyond
+questions and warnings.
 
 A repository holds the template's files, with the written `lsp.toml` in
 place of the template's. Files it writes there are 0644 and directories it
@@ -258,6 +272,11 @@ with Nix 2.35.6.
   `lsp-status`, and both serve Esplora's tip.
 
 Checked 2026-12-27 for `lsp-init`:
+
+- A channel is announced only if `open_channel` set `announce_channel`;
+  otherwise a node "MUST NOT send the `announcement_signatures` message"
+  (BOLT #7, The `announcement_signatures` Message). The alias question
+  says so.
 
 - ldk-server trims `node.alias` and refuses more than 32 bytes, but accepts
   an empty result: `ldk-server/src/util/config.rs:1508-1519` at
