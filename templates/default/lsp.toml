@@ -39,7 +39,11 @@ over_provisioning_ppm = 1000000
 # bind_address = "0.0.0.0"
 # firewall_interfaces = ["eth0"]
 
-# wallet-backend: what an ldk-node wallet reaches, with no Lightning node.
+# wallet-backend: a zero-sats server for self-custodial hardware and mobile
+# ldk-node wallets. Your own Esplora, VSS holding what the wallet encrypts,
+# and RGS where available (on by default on mainnet and mutinynet, optional
+# with your own peers on signet and regtest, absent on testnet4). It holds no
+# hot keys: pair it with manual channels or any LSPS2 LSP.
 # Set profile = "wallet-backend" and remove [lsps2].
 
 # [bitcoind.p2p] accepts inbound peers. listen = true without bind makes

@@ -545,6 +545,26 @@
             import ./tests/vss-server-lan.nix { module = self.nixosModules.vss-server; }
           );
 
+          lsp-init-lint =
+            pkgs.runCommand "lsp-init-lint"
+              {
+                nativeBuildInputs = [
+                  pkgs.cargo
+                  pkgs.clippy
+                  pkgs.rustc
+                  pkgs.rustfmt
+                ];
+              }
+              ''
+                cp -r ${./tools/lsp-init} lsp-init
+                chmod -R u+w lsp-init
+                cd lsp-init
+                export CARGO_TARGET_DIR=$TMPDIR/target CARGO_HOME=$TMPDIR/cargo
+                cargo fmt --check
+                cargo clippy --frozen --all-targets -- -D warnings
+                touch $out
+              '';
+
           nix-style =
             pkgs.runCommand "nix-style"
               {
@@ -785,6 +805,8 @@
         in
         mkPackages pkgs
         // {
+          lsp-init = pkgs.callPackage ./nix/init/package.nix { };
+
           regtest-vm = pkgs.writeShellApplication {
             name = "regtest-vm";
             runtimeInputs = [
@@ -817,6 +839,11 @@
             nixfmt
             statix
             vulnix
+
+            cargo
+            clippy
+            rustc
+            rustfmt
           ];
           shellHook = ''
             git config core.hooksPath .githooks

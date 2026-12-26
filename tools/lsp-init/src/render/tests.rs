@@ -1,0 +1,268 @@
+use super::*;
+
+fn s(v: &str) -> String {
+    v.to_owned()
+}
+
+const HEADER: &str = "# Written by lsp-init (spec 11). Secrets are named by file path, never written here.\n\
+                      schema_version = 1\n";
+
+fn deployment(network: Network, profile: ProfileConfig) -> Deployment {
+    Deployment {
+        network,
+        host: HostConfig::default(),
+        bitcoind: BitcoindConfig::default(),
+        profile,
+    }
+}
+
+#[test]
+fn escapes_every_control_character() {
+    assert_eq!(
+        quote("a\"\\\u{8}\t\n\u{c}\r\0\u{1b}\u{1f}\u{7f}é"),
+        "\"a\\\"\\\\\\b\\t\\n\\f\\r\\u0000\\u001B\\u001F\\u007Fé\""
+    );
+}
+
+#[test]
+fn private_node_with_every_bitcoind_and_node_key() {
+    let mut d = deployment(
+        Network::Regtest,
+        ProfileConfig::PrivateNode(PrivateNodeConfig {
+            listener: NodeListener {
+                bind_address: Some(s("0.0.0.0")),
+                firewall_interfaces: Some(vec![s("eth0")]),
+                log_level: Some(LogLevel::Debug),
+            },
+        }),
+    );
+    d.host = HostConfig {
+        hostname: Some(s("node")),
+        hardened: false,
+    };
+    d.bitcoind = BitcoindConfig {
+        txindex: Some(true),
+        db_cache: Some(4096),
+        p2p: Some(BitcoindP2pConfig {
+            listen: Some(true),
+            port: Some(18444),
+            bind: Some(vec![s("127.0.0.1"), s("::1")]),
+            firewall_interfaces: None,
+        }),
+    };
+    let expected = r#"profile = "private-node"
+network = "regtest"
+
+[host]
+hardened = false
+hostname = "node"
+
+[bitcoind]
+txindex = true
+db_cache = 4096
+
+[bitcoind.p2p]
+listen = true
+port = 18444
+bind = ["127.0.0.1", "::1"]
+
+[node]
+bind_address = "0.0.0.0"
+firewall_interfaces = ["eth0"]
+log_level = "Debug"
+"#;
+    assert_eq!(render(&d), format!("{HEADER}{expected}"));
+}
+
+#[test]
+fn listening_everywhere_is_commented() {
+    let mut d = deployment(
+        Network::Regtest,
+        ProfileConfig::PrivateNode(PrivateNodeConfig::default()),
+    );
+    d.bitcoind.p2p = Some(BitcoindP2pConfig {
+        listen: Some(true),
+        ..Default::default()
+    });
+    let out = render(&d);
+    assert!(
+        out.ends_with(
+            "[bitcoind.p2p]\n# listen = true without bind: Bitcoin Core listens on every interface.\nlisten = true\n"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("[node]"), "{out}");
+}
+
+#[test]
+fn full_lsp_with_s3_and_manual_tls() {
+    let d = deployment(
+        Network::Mutinynet,
+        ProfileConfig::FullLsp(FullLspConfig {
+            alias: Some(s("lsp")),
+            announcement_addresses: Some(vec![s("203.0.113.10:9735")]),
+            listener: NodeListener::default(),
+            lsps2: Lsps2Config {
+                client_trusts_lsp: Some(true),
+                disable_client_reserve: Some(false),
+                existing_client_buys: Some(ExistingClientBuys::SpliceOrOpen),
+                min_channel_lifetime: Some(1),
+                max_client_to_self_delay: Some(2),
+                inbound_splice_min_depth: Some(3),
+                ..Lsps2Config::default_preset()
+            },
+            stack: WalletStack {
+                wallet: WalletBackendConfig {
+                    fulcrum_enable: true,
+                    rgs_enable: Some(true),
+                    rgs_peers: None,
+                },
+                backup: Some(BackupConfig::S3(S3Backup {
+                    passphrase_file: s("/run/secrets/pass"),
+                    bucket: s("lsp-backups"),
+                    endpoint: s("s3.example.test"),
+                    region: s("us-east-1"),
+                    key_file: s("/run/secrets/key"),
+                    secret_key_file: s("/run/secrets/secret"),
+                    uri_style: S3UriStyle::Path,
+                    path_prefix: s("/node-a"),
+                })),
+                proxy: Some(ProxyConfig {
+                    bind_addresses: Some(vec![s("0.0.0.0")]),
+                    firewall_interfaces: None,
+                    http_redirect: Some(true),
+                    tls: ProxyTls::Manual,
+                    vss: Some(VssVhostConfig {
+                        vhost: VhostConfig {
+                            domain: s("vss.example.test"),
+                            ssl_certificate: Some(s("/etc/ssl/vss.crt")),
+                            ssl_certificate_key: Some(s("/run/secrets/vss.key")),
+                        },
+                        max_request_body_size: Some(1024),
+                    }),
+                    esplora: None,
+                    rgs: None,
+                }),
+            },
+        }),
+    );
+    let expected = r#"profile = "full-lsp"
+network = "mutinynet"
+
+[host]
+hardened = true
+
+[node]
+alias = "lsp"
+announcement_addresses = ["203.0.113.10:9735"]
+
+[lsps2]
+advertise_service = false
+opening_fee_ppm = 10000
+min_opening_fee_msat = 0
+min_payment_size_msat = 1010102
+max_payment_size_msat = 250000000
+over_provisioning_ppm = 1000000
+min_channel_lifetime = 1
+max_client_to_self_delay = 2
+client_trusts_lsp = true
+disable_client_reserve = false
+existing_client_buys = "splice_or_open"
+inbound_splice_min_depth = 3
+
+[wallet_backend.fulcrum]
+enable = true
+
+[wallet_backend.rgs]
+enable = true
+
+[backup]
+type = "s3"
+
+[backup.encryption]
+enable = true
+passphrase_file = "/run/secrets/pass"
+
+[backup.s3]
+bucket = "lsp-backups"
+endpoint = "s3.example.test"
+region = "us-east-1"
+key_file = "/run/secrets/key"
+secret_key_file = "/run/secrets/secret"
+uri_style = "path"
+path_prefix = "/node-a"
+
+[proxy]
+bind_addresses = ["0.0.0.0"]
+http_redirect = true
+
+[proxy.acme]
+enable = false
+
+[proxy.vss]
+domain = "vss.example.test"
+ssl_certificate = "/etc/ssl/vss.crt"
+ssl_certificate_key = "/run/secrets/vss.key"
+max_request_body_size = 1024
+"#;
+    assert_eq!(render(&d), format!("{HEADER}{expected}"));
+}
+
+#[test]
+fn wallet_backend_with_posix_backup_and_acme() {
+    let d = deployment(
+        Network::Mainnet,
+        ProfileConfig::WalletBackend(WalletStack {
+            wallet: WalletBackendConfig::default(),
+            backup: Some(BackupConfig::Posix {
+                directory: s("/mnt/backup"),
+                encryption_passphrase_file: Some(s("/run/secrets/pass")),
+            }),
+            proxy: Some(ProxyConfig {
+                bind_addresses: None,
+                firewall_interfaces: Some(vec![s("eth0")]),
+                http_redirect: None,
+                tls: ProxyTls::Acme {
+                    email: Some(s("ops@example.test")),
+                    accept_terms: true,
+                    dns_provider: Some(s("dns")),
+                    environment_file: Some(s("/run/secrets/env")),
+                },
+                vss: None,
+                esplora: Some(VhostConfig {
+                    domain: s("esplora.example.test"),
+                    ssl_certificate: None,
+                    ssl_certificate_key: None,
+                }),
+                rgs: None,
+            }),
+        }),
+    );
+    let expected = r#"profile = "wallet-backend"
+network = "mainnet"
+
+[host]
+hardened = true
+
+[backup]
+type = "posix"
+directory = "/mnt/backup"
+
+[backup.encryption]
+enable = true
+passphrase_file = "/run/secrets/pass"
+
+[proxy]
+firewall_interfaces = ["eth0"]
+
+[proxy.acme]
+email = "ops@example.test"
+accept_terms = true
+dns_provider = "dns"
+environment_file = "/run/secrets/env"
+
+[proxy.esplora]
+domain = "esplora.example.test"
+"#;
+    assert_eq!(render(&d), format!("{HEADER}{expected}"));
+}

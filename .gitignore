@@ -8,3 +8,5 @@ PLAN.md
 commit-message.txt
 result
 result-*
+# cargo, under tools/.
+target/

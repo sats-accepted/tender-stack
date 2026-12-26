@@ -33,6 +33,12 @@ A profile turns on the services one kind of host needs, all on loopback
 | `walletBackend` | bitcoind, Esplora, VSS and, where it has public peers, RGS |
 | `fullLsp` | `walletBackend` and the LSP node serving LSPS2 |
 
+`walletBackend` is a zero-sats server for self-custodial hardware and
+mobile `ldk-node` wallets: your own Esplora, VSS holding what the wallet
+encrypts, and RGS where available (on by default on mainnet and mutinynet,
+optional with named peers on signet and regtest, absent on testnet4). It
+holds no hot keys, so pair it with manual channels or any LSPS2 LSP.
+
 `privateNode`, `routingNode` and `fullLsp` each configure their network's
 node, so a network takes only one of them. `hardenedHost` hardens the host
 under any of them.

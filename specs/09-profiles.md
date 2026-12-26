@@ -87,6 +87,13 @@ their defaults, as `privateNode` does.
 
 ### walletBackend
 
+A zero-sats server for self-custodial hardware and mobile `ldk-node`
+wallets: an Esplora of its operator's own, VSS holding what the wallet
+encrypts, and RGS where available (on by default on mainnet and mutinynet,
+optional with named peers on signet and regtest, absent on testnet4). It
+runs no Lightning node and holds no hot keys, so a wallet pairs it with
+manual channels or any LSPS2 LSP.
+
 With `walletBackend.enable`, the module must enable `bitcoind`, `esplora`
 and `vss-server` on `walletBackend.network`, which has no default.
 

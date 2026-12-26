@@ -107,6 +107,35 @@ no trailing slash and cannot be `/` alone, so two deployments sharing a
 bucket can be told apart. Encryption applies to VSS and, while
 `rgs.<net>.enable` is on, to RGS.
 
+### lsp-init
+
+`packages.<system>.lsp-init` writes an `lsp.toml` from its flags, as
+`lsp-init --non-interactive --toml-only [path|-]`, without writing Nix.
+The path defaults to `lsp.toml` and `-` is stdout. `--help` lists the
+flags.
+
+- It refuses to write over an existing file or symlink.
+- It refuses a value or a combination that would fail a rule above or an
+  assertion of the modules the file configures, and writes nothing.
+- A flag that the profile does not take, a repeated scalar flag, two flags
+  that contradict each other and a flag missing the one it depends on each
+  fail. An explicit `--lsps2-*` term overrides `--lsps2-preset default`.
+- A flag that names a secret takes the file's path. No error holds or
+  prints the value of a secret path, an unknown flag is named without
+  anything attached to it, and a stray argument is reported by its
+  position.
+- A command line it cannot read exits 2; a refused deployment and a failed
+  write exit 1.
+- A listener beyond loopback without a firewall interface is written, with
+  a warning that its port stays closed.
+
+It is stricter than the modules in these cases:
+- `node.alias` that is blank or holds a line break.
+- `proxy.acme.email` or `proxy.acme.dns_provider` that is blank by
+  Unicode's definition of space.
+- A secret path naming anything under `/nix/store` (directly or through
+  `//`, `/./` or `/../`), or holding a line break or NUL.
+
 ## Boundaries
 
 The module only sets options of the profiles and services; what they do is
@@ -173,6 +202,21 @@ with Nix 2.35.6.
   `ldk-server` unit under `wallet-backend`; and an LSPS2 section under
   `full-lsp`. `wallet-backend` and `full-lsp` run the backup check before
   `lsp-status`, and both serve Esplora's tip.
+
+Checked 2026-12-27 for `lsp-init`:
+
+- ldk-server trims `node.alias` and refuses more than 32 bytes, but accepts
+  an empty result: `ldk-server/src/util/config.rs:1508-1519` at
+  `fa329db4a31e` and `:1596-1607` at `7da514d196ef`.
+- A module's `inStore = false` refuses only a path named like a store
+  object: `types.pathWith` (`lib/types.nix:998`) accepts `/nix/store/foo`,
+  evaluated against the locked nixpkgs.
+- `tools/lsp-init` mirrors the rules of `nix/deployment/schema.nix`,
+  `nix/address.nix`, `nix/listener.nix`, `nix/backups.nix`,
+  `nix/postgresql.nix`, `nix/bitcoind/module.nix`,
+  `nix/ldk-server/module.nix`, `nix/proxy/module.nix`,
+  `nix/rgs/module.nix` and `nix/profiles/module.nix`; its unit tests run
+  in the package's build.
 
 ## Open questions
 
