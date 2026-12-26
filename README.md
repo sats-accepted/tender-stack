@@ -19,6 +19,7 @@ configuration.
 | Host hardening | `dbus-broker` policy (nixpkgs) | `nixosModules.security` | [09](specs/09-profiles.md) | hosts running the services |
 | Profiles | the modules above | `nixosModules.profiles` | [09](specs/09-profiles.md) | hosts running the services |
 | Status | `lsp-status` over systemd and the services | `nixosModules.status` | [10](specs/10-status.md) | operators and monitors |
+| Deployment | one typed `lsp.toml` over the profiles and services | `nixosModules.deployment` | [11](specs/11-deployment.md) | operators describing a host without Nix options |
 
 ## Profiles
 
@@ -48,6 +49,19 @@ services.lsp.profiles = {
 };
 ```
 
+## Deployment template
+
+`nixosModules.deployment` reads a host's profile, network and few choices
+from `lsp.toml` ([spec 11](specs/11-deployment.md)). The template is a
+deployment repository around that file, with a local VM:
+
+```sh
+nix flake init -t github:amackillop/lightning-service-provider
+git init && git add -A
+```
+
+Its [README](templates/default/README.md) takes it from there.
+
 ## Status
 
 The four service profiles install `lsp-status`
@@ -67,7 +81,7 @@ cause, `systemctl start <service>` clears it.
 
 ## Flake outputs
 
-- `nixosModules.default` imports all eleven modules without enabling any
+- `nixosModules.default` imports all twelve modules without enabling any
   service. Every exported module carries a deduplicating `key`, so
   `nixosModules.default` may be imported alongside individual
   `nixosModules.*`.

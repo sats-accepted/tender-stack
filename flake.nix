@@ -178,7 +178,7 @@
           };
 
           flake-assertions = import ./checks/flake-assertions.nix {
-            inherit self pkgs;
+            inherit self nixpkgs pkgs;
           };
 
           shellcheck-services = import ./checks/shellcheck-services.nix {
@@ -617,6 +617,11 @@
       nixosConfigurations.cve-scan = lib.nixosSystem {
         system = "x86_64-linux";
         modules = [ (import ./nix/cve-scan.nix { module = self.nixosModules.default; }) ];
+      };
+
+      templates.default = {
+        path = ./templates/default;
+        description = "One host described by lsp.toml, with a local VM";
       };
 
       overlays.default = _final: prev: {

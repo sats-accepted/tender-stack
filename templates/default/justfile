@@ -1,0 +1,13 @@
+default:
+    @just --list
+
+check:
+    nix flake check
+
+# Format the tracked Nix files
+fmt:
+    git ls-files -z '*.nix' | xargs -0 -r nixfmt
+
+# Boot the deployment in a local VM
+vm:
+    nix run .#vm

@@ -1,0 +1,82 @@
+# The deployment (spec 11 of github:amackillop/lightning-service-provider).
+# This file is copied to the world-readable Nix store: secrets are named by
+# the path of a file outside it, never written here. An unknown key or a
+# wrong type stops evaluation.
+
+schema_version = 1
+# private-node, routing-node, wallet-backend or full-lsp.
+profile = "full-lsp"
+# mainnet (wallet-backend only), mutinynet, testnet4, signet or regtest.
+# Change the network here, not by overriding a profile's option in Nix.
+network = "mutinynet"
+
+# Every listener is on loopback and no port is open unless [node],
+# [bitcoind.p2p] or [proxy] says so.
+[host]
+hardened = true
+# hostname = "node"
+
+# The LSPS2 fee terms: full-lsp requires them, the other profiles refuse them.
+[lsps2]
+opening_fee_ppm = 10000
+min_opening_fee_msat = 0
+min_payment_size_msat = 1010102
+max_payment_size_msat = 250000000
+over_provisioning_ppm = 1000000
+
+# Do not move a node that has run full-lsp to private-node or routing-node on
+# the same network: they run another build over the same state, which is
+# untested and unsafe.
+
+# private-node: a node that stays unannounced. Set profile = "private-node"
+# and remove [lsps2].
+
+# routing-node: a public node. Set profile = "routing-node", remove [lsps2]
+# and name it. To accept connections, also listen beyond loopback.
+# [node]
+# alias = "my-node"
+# announcement_addresses = ["203.0.113.10:9735"]
+# bind_address = "0.0.0.0"
+# firewall_interfaces = ["eth0"]
+
+# wallet-backend: what an ldk-node wallet reaches, with no Lightning node.
+# Set profile = "wallet-backend" and remove [lsps2].
+
+# [bitcoind.p2p] accepts inbound peers. listen = true without bind makes
+# Bitcoin Core listen on every interface.
+# [bitcoind.p2p]
+# listen = true
+# bind = ["127.0.0.1"]
+
+# Database backups, for wallet-backend and full-lsp. They do not cover the
+# Lightning node's state. Use a directory on another disk:
+# [backup]
+# directory = "/mnt/backup"
+#
+# Or S3, which must be encrypted:
+# [backup]
+# type = "s3"
+# [backup.encryption]
+# enable = true
+# passphrase_file = "/run/secrets/backup-passphrase"
+# [backup.s3]
+# bucket = "my-bucket"
+# endpoint = "s3.example.com"
+# region = "us-east-1"
+# key_file = "/run/secrets/s3-key"
+# secret_key_file = "/run/secrets/s3-secret-key"
+# path_prefix = "/my-node"
+
+# A TLS proxy with ACME certificates, for wallet-backend and full-lsp.
+# [proxy]
+# bind_addresses = ["0.0.0.0"]
+# firewall_interfaces = ["eth0"]
+# [proxy.acme]
+# email = "admin@example.com"
+# accept_terms = true
+# [proxy.vss]
+# domain = "vss.example.com"
+# [proxy.esplora]
+# domain = "esplora.example.com"
+# [proxy.rgs]
+# domain = "rgs.example.com"

@@ -1,4 +1,8 @@
-{ self, pkgs }:
+{
+  self,
+  nixpkgs,
+  pkgs,
+}:
 let
   inherit (pkgs) lib;
   system = pkgs.stdenv.hostPlatform.system;
@@ -331,7 +335,57 @@ let
     ++ perNetwork "rgs"
     ++ perNetwork "vss-server";
 
+  # templates/default as a deployment repository would evaluate it, with this tree as its lsp input.
+  template = lib.fix (
+    this:
+    (import ../templates/default/flake.nix).outputs {
+      self = this;
+      lsp = self;
+      inherit nixpkgs;
+    }
+  );
+  templateSystem =
+    modules:
+    (nixpkgs.lib.nixosSystem {
+      inherit system;
+      modules = [ template.nixosModules.node ] ++ modules;
+    }).config;
+  templateHost = templateSystem [
+    {
+      boot.loader.grub.enable = false;
+      fileSystems."/" = {
+        device = "/dev/null";
+        fsType = "ext4";
+      };
+    }
+  ];
+  templateVm = (templateSystem [ ]).virtualisation.vmVariant;
+
   wrong = lib.runTests {
+    testTemplateVmEvaluates = {
+      expr = {
+        package = builtins.isString template.packages.${system}.vm.drvPath;
+        failed = lib.filter (a: !a.assertion) templateVm.assertions;
+        autologin = templateVm.services.getty.autologinUser;
+        ssh = templateVm.services.openssh.enable;
+      };
+      expected = {
+        package = true;
+        failed = [ ];
+        autologin = "root";
+        ssh = false;
+      };
+    };
+    testTemplateHostHasNoAutologin = {
+      expr = {
+        failed = lib.filter (a: !a.assertion) templateHost.assertions;
+        autologin = templateHost.services.getty.autologinUser;
+      };
+      expected = {
+        failed = [ ];
+        autologin = null;
+      };
+    };
     testCombinedOptionsExist = {
       expr = lib.all (name: combined.options.services.lsp ? ${name}) [
         "bitcoind"
