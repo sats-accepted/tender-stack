@@ -278,17 +278,17 @@ let
           );
       expected =
         lib.mapAttrs
-          (network: url: {
-            enabled = expectedFull network (url != null);
+          (network: rgs: {
+            enabled = expectedFull network rgs;
             failing = [ ];
             lsps2 = true;
-            rgs = url;
+            rgs = null;
           })
           {
-            mutinynet = "http://127.0.0.1:38011/snapshot/v2";
-            testnet4 = null;
-            signet = null;
-            regtest = null;
+            mutinynet = true;
+            testnet4 = false;
+            signet = false;
+            regtest = false;
           };
     };
 
@@ -381,7 +381,7 @@ let
       };
     };
 
-    testRgsOffDropsUrl = {
+    testRgsOffDropsBackup = {
       expr =
         let
           c = full "mutinynet" {
@@ -392,12 +392,10 @@ let
           };
         in
         {
-          url = c.services.lsp.ldk-server.mutinynet.rgsServerUrl;
           backup = c.services.lsp.rgs.mutinynet.backup.enable;
           failing = failing c;
         };
       expected = {
-        url = null;
         backup = false;
         failing = [ ];
       };
@@ -418,11 +416,27 @@ let
         in
         {
           port = c.services.lsp.vss-server.mutinynet.port;
-          url = c.services.lsp.ldk-server.mutinynet.rgsServerUrl;
+          bind = c.services.lsp.rgs.mutinynet.bindAddress;
         };
       expected = {
         port = 9000;
+        bind = "0.0.0.0";
+      };
+    };
+
+    testHostSetsRgsUrl = {
+      expr =
+        let
+          url = "http://127.0.0.1:38011/snapshot/v2";
+          c = full "mutinynet" { services.lsp.ldk-server.mutinynet.rgsServerUrl = url; };
+        in
+        {
+          url = c.services.lsp.ldk-server.mutinynet.rgsServerUrl;
+          failing = failing c;
+        };
+      expected = {
         url = "http://127.0.0.1:38011/snapshot/v2";
+        failing = [ ];
       };
     };
 

@@ -18,8 +18,6 @@ let
     types
     ;
 
-  address = import ../address.nix lib;
-
   cfg = config.services.lsp.profiles;
   hardened = cfg.hardenedHost;
   wallet = cfg.walletBackend;
@@ -189,14 +187,10 @@ in
           ${full.network} =
             let
               node = config.services.lsp.ldk-server.${full.network};
-              rgs = rgsOf full.network;
             in
             {
               enable = mkDefault true;
               alias = mkDefault full.alias;
-              rgsServerUrl = mkIf (rgs != null && rgs.enable && rgs.http.enable) (
-                mkDefault "http://${address.localTarget rgs}/snapshot/v2"
-              );
               lsps2 = {
                 enable = mkDefault true;
               }

@@ -82,8 +82,11 @@ and `ldk-server` on that network with LSPS2.
 - `alias`, when set, forwards to `services.lsp.ldk-server.<network>.alias`.
 - `lsps2` takes the fee terms of spec 05, which have no defaults, and
   `advertiseService`.
-- When the network's `rgs` runs with its HTTP server, the node must take
-  its graph from it.
+- The profile must leave
+  `services.lsp.ldk-server.<network>.rgsServerUrl` unset, also when it runs
+  `rgs`: the node is always online beside an unpruned `bitcoind`, so it
+  takes gossip from its peers and verifies it (spec 05). `rgs` serves
+  wallet clients. A host may still set `rgsServerUrl`.
 - With `services.lsp.ldk-server.<network>.lsps2.enable = false`, the
   profile must leave every other `lsps2` option undefined.
 - `walletBackend.network` set to another network fails evaluation.
