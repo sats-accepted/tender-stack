@@ -1,0 +1,13 @@
+# Written by lsp-init (spec 11). Secrets are named by file path, never written here.
+schema_version = 1
+profile = "routing-node"
+network = "signet"
+
+[host]
+hardened = true
+
+[node]
+alias = "routing"
+announcement_addresses = ["203.0.113.10:9735"]
+bind_address = "0.0.0.0"
+firewall_interfaces = ["eth0"]

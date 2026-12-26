@@ -126,6 +126,48 @@ let
     peers = ["${peer}"]
   '';
 
+  scenarios = import ./init-scenarios.nix;
+  byName = f: cases: lib.listToAttrs (map (c: lib.nameValuePair c.name (f c)) cases);
+  typeRefused = lib.filter (c: c.nixMessages == null) scenarios.sharedRefused;
+  ruleRefused = lib.filter (c: c.nixMessages != null) scenarios.sharedRefused;
+
+  # What an accepted lsp-init scenario states it configures.
+  initFacts =
+    c:
+    let
+      file = fromTOML (builtins.readFile c.services.lsp.deployment.configFile);
+      net = file.network;
+      vss = c.services.lsp.vss-server.${net}.backup;
+      inherit (c.services.lsp) proxy;
+    in
+    {
+      enabled = enabled c;
+      failing = failing c;
+      # ldk-server has no mainnet instance.
+      alias = c.services.lsp.ldk-server.${net}.alias or null;
+      backup =
+        if vss.enable then
+          {
+            inherit (vss) type directory;
+            path = vss.s3.path or null;
+            encrypted = vss.encryption.enable;
+          }
+        else
+          null;
+      proxy =
+        if proxy.enable then
+          {
+            acme = proxy.acme.enable;
+            domains = lib.mapAttrs (_: v: v.${net}.domain) (
+              lib.filterAttrs (_: v: v.${net}.enable) {
+                inherit (proxy) vss esplora rgs;
+              }
+            );
+          }
+        else
+          null;
+    };
+
   # Each broken file, beside the messages it must be refused with.
   refused = {
     mainnetPrivate = [
@@ -614,6 +656,32 @@ let
         proxy = false;
         status = false;
       };
+    };
+
+    testInitAccepted = {
+      expr = byName (s: initFacts (evalFile s.fixture { })) scenarios.accepted;
+      expected = byName (s: s.expected // { failing = [ ]; }) scenarios.accepted;
+    };
+
+    testInitRefused = {
+      expr = byName (c: failing (evalToml c.toml { })) ruleRefused;
+      expected = byName (c: c.nixMessages) ruleRefused;
+    };
+
+    testInitTypeRefused = {
+      expr = byName (c: {
+        accepted = accepts c.toml;
+        twin = failing (evalToml c.passingTwin { });
+      }) typeRefused;
+      expected = byName (_: {
+        accepted = false;
+        twin = [ ];
+      }) typeRefused;
+    };
+
+    testInitStricter = {
+      expr = byName (c: failing (evalToml c.toml { })) scenarios.cliStricter;
+      expected = byName (_: [ ]) scenarios.cliStricter;
     };
 
     testProblems = {

@@ -1,0 +1,15 @@
+# Written by lsp-init (spec 11). Secrets are named by file path, never written here.
+schema_version = 1
+profile = "full-lsp"
+network = "mutinynet"
+
+[host]
+hardened = true
+
+[lsps2]
+advertise_service = false
+opening_fee_ppm = 10000
+min_opening_fee_msat = 0
+min_payment_size_msat = 1010102
+max_payment_size_msat = 250000000
+over_provisioning_ppm = 1000000

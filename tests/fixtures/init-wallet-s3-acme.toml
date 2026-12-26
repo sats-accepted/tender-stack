@@ -1,0 +1,40 @@
+# Written by lsp-init (spec 11). Secrets are named by file path, never written here.
+schema_version = 1
+profile = "wallet-backend"
+network = "mutinynet"
+
+[host]
+hardened = true
+
+[backup]
+type = "s3"
+
+[backup.encryption]
+enable = true
+passphrase_file = "/run/secrets/backup-passphrase"
+
+[backup.s3]
+bucket = "lsp-backups"
+endpoint = "s3.example.test"
+region = "us-east-1"
+key_file = "/run/secrets/s3-key"
+secret_key_file = "/run/secrets/s3-secret-key"
+uri_style = "host"
+path_prefix = "/node-a"
+
+[proxy]
+bind_addresses = ["0.0.0.0"]
+firewall_interfaces = ["eth0"]
+
+[proxy.acme]
+email = "ops@example.test"
+accept_terms = true
+
+[proxy.vss]
+domain = "vss.example.test"
+
+[proxy.esplora]
+domain = "esplora.example.test"
+
+[proxy.rgs]
+domain = "rgs.example.test"

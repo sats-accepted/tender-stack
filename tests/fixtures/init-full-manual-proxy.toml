@@ -1,0 +1,32 @@
+# Written by lsp-init (spec 11). Secrets are named by file path, never written here.
+schema_version = 1
+profile = "full-lsp"
+network = "regtest"
+
+[host]
+hardened = true
+
+[lsps2]
+advertise_service = false
+opening_fee_ppm = 5000
+min_opening_fee_msat = 1000
+min_payment_size_msat = 2000000
+max_payment_size_msat = 100000000
+over_provisioning_ppm = 500000
+client_trusts_lsp = true
+existing_client_buys = "open"
+
+[proxy]
+
+[proxy.acme]
+enable = false
+
+[proxy.vss]
+domain = "vss.example.test"
+ssl_certificate = "/etc/ssl/certs/vss.crt"
+ssl_certificate_key = "/run/secrets/vss.key"
+
+[proxy.esplora]
+domain = "esplora.example.test"
+ssl_certificate = "/etc/ssl/certs/esplora.crt"
+ssl_certificate_key = "/run/secrets/esplora.key"

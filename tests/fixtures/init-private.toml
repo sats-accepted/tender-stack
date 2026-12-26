@@ -1,0 +1,7 @@
+# Written by lsp-init (spec 11). Secrets are named by file path, never written here.
+schema_version = 1
+profile = "private-node"
+network = "regtest"
+
+[host]
+hardened = true

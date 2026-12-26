@@ -545,6 +545,11 @@
             import ./tests/vss-server-lan.nix { module = self.nixosModules.vss-server; }
           );
 
+          init-roundtrip = import ./checks/init-roundtrip.nix {
+            inherit pkgs;
+            inherit (self.packages.${system}) lsp-init;
+          };
+
           lsp-init-lint =
             pkgs.runCommand "lsp-init-lint"
               {

@@ -1,0 +1,18 @@
+# Written by lsp-init (spec 11). Secrets are named by file path, never written here.
+schema_version = 1
+profile = "wallet-backend"
+network = "mainnet"
+
+[host]
+hardened = true
+
+[wallet_backend.fulcrum]
+enable = true
+
+[backup]
+type = "posix"
+directory = "/mnt/backup"
+
+[backup.encryption]
+enable = true
+passphrase_file = "/run/secrets/backup-passphrase"

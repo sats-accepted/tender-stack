@@ -59,7 +59,15 @@ services.lsp.profiles = {
 
 `nixosModules.deployment` reads a host's profile, network and few choices
 from `lsp.toml` ([spec 11](specs/11-deployment.md)). The template is a
-deployment repository around that file, with a local VM:
+deployment repository around that file, with a local VM. `lsp-init` asks
+for the choices and writes that repository:
+
+```sh
+nix run github:amackillop/lightning-service-provider#lsp-init -- my-node
+```
+
+`--help` lists the flags that skip the questions. To write `lsp.toml` by
+hand, start from the bare template:
 
 ```sh
 nix flake init -t github:amackillop/lightning-service-provider

@@ -1,0 +1,409 @@
+# Spec 11: the lsp-init command lines that checks.init-roundtrip runs and deployment-assertions evaluates.
+let
+  accept = name: args: expected: {
+    inherit name args expected;
+    fixture = ./fixtures + "/init-${name}.toml";
+  };
+
+  head = profile: network: ''
+    schema_version = 1
+    profile = "${profile}"
+    network = "${network}"
+  '';
+  flags = profile: network: [
+    "--profile"
+    profile
+    "--network"
+    network
+  ];
+  preset = [
+    "--lsps2-preset"
+    "default"
+  ];
+  lsps2 = ''
+    [lsps2]
+    opening_fee_ppm = 10000
+    min_opening_fee_msat = 0
+    min_payment_size_msat = 1010102
+    max_payment_size_msat = 250000000
+    over_provisioning_ppm = 1000000
+  '';
+
+  posix = directory: ''
+    [backup]
+    directory = "${directory}"
+  '';
+  passphrase = file: ''
+    [backup.encryption]
+    enable = true
+    passphrase_file = "${file}"
+  '';
+  encryptedPosix = file: posix "/mnt/backup" + passphrase file;
+  encryptedPosixFlags = file: [
+    "--backup-posix"
+    "/mnt/backup"
+    "--backup-passphrase-file"
+    file
+  ];
+
+  storeSecret = "/nix/store/00000000000000000000000000000000-x";
+  unhashedStoreSecret = "/nix/store/foo";
+in
+{
+  accepted = [
+    (accept "private" (flags "private-node" "regtest") {
+      enabled = [
+        "bitcoind.regtest"
+        "ldk-server.regtest"
+      ];
+      alias = null;
+      backup = null;
+      proxy = null;
+    })
+
+    (accept "routing"
+      (
+        flags "routing-node" "signet"
+        ++ [
+          "--alias"
+          "routing"
+          "--announcement-address"
+          "203.0.113.10:9735"
+          "--node-bind"
+          "0.0.0.0"
+          "--node-firewall-interface"
+          "eth0"
+        ]
+      )
+      {
+        enabled = [
+          "bitcoind.signet"
+          "ldk-server.signet"
+        ];
+        alias = "routing";
+        backup = null;
+        proxy = null;
+      }
+    )
+
+    (accept "wallet-posix"
+      (
+        flags "wallet-backend" "mainnet"
+        ++ [ "--fulcrum" ]
+        ++ encryptedPosixFlags "/run/secrets/backup-passphrase"
+      )
+      {
+        enabled = [
+          "bitcoind.mainnet"
+          "esplora.mainnet"
+          "fulcrum.mainnet"
+          "rgs.mainnet"
+          "vss-server.mainnet"
+        ];
+        alias = null;
+        backup = {
+          type = "posix";
+          directory = "/mnt/backup/vss-mainnet-postgresql";
+          path = null;
+          encrypted = true;
+        };
+        proxy = null;
+      }
+    )
+
+    (accept "wallet-s3-acme"
+      (
+        flags "wallet-backend" "mutinynet"
+        ++ [
+          "--backup-s3-bucket"
+          "lsp-backups"
+          "--backup-s3-endpoint"
+          "s3.example.test"
+          "--backup-s3-region"
+          "us-east-1"
+          "--backup-s3-key-file"
+          "/run/secrets/s3-key"
+          "--backup-s3-secret-key-file"
+          "/run/secrets/s3-secret-key"
+          "--backup-s3-path-prefix"
+          "/node-a"
+          "--backup-passphrase-file"
+          "/run/secrets/backup-passphrase"
+          "--proxy-bind"
+          "0.0.0.0"
+          "--proxy-firewall-interface"
+          "eth0"
+          "--proxy-acme-email"
+          "ops@example.test"
+          "--proxy-acme-accept-terms"
+          "--proxy-vss-domain"
+          "vss.example.test"
+          "--proxy-esplora-domain"
+          "esplora.example.test"
+          "--proxy-rgs-domain"
+          "rgs.example.test"
+        ]
+      )
+      {
+        enabled = [
+          "bitcoind.mutinynet"
+          "esplora.mutinynet"
+          "rgs.mutinynet"
+          "vss-server.mutinynet"
+        ];
+        alias = null;
+        backup = {
+          type = "s3";
+          directory = null;
+          path = "/node-a/vss-mutinynet-postgresql";
+          encrypted = true;
+        };
+        proxy = {
+          acme = true;
+          domains = {
+            esplora = "esplora.example.test";
+            rgs = "rgs.example.test";
+            vss = "vss.example.test";
+          };
+        };
+      }
+    )
+
+    (accept "full-lsp" (flags "full-lsp" "mutinynet" ++ preset) {
+      enabled = [
+        "bitcoind.mutinynet"
+        "esplora.mutinynet"
+        "ldk-server.mutinynet"
+        "rgs.mutinynet"
+        "vss-server.mutinynet"
+      ];
+      alias = null;
+      backup = null;
+      proxy = null;
+    })
+
+    (accept "full-manual-proxy"
+      (
+        flags "full-lsp" "regtest"
+        ++ [
+          "--lsps2-opening-fee-ppm"
+          "5000"
+          "--lsps2-min-opening-fee-msat"
+          "1000"
+          "--lsps2-min-payment-size-msat"
+          "2000000"
+          "--lsps2-max-payment-size-msat"
+          "100000000"
+          "--lsps2-over-provisioning-ppm"
+          "500000"
+          "--lsps2-client-trusts-lsp"
+          "--lsps2-existing-client-buys"
+          "open"
+          "--proxy-manual-tls"
+          "--proxy-vss-domain"
+          "vss.example.test"
+          "--proxy-vss-cert"
+          "/etc/ssl/certs/vss.crt"
+          "--proxy-vss-key"
+          "/run/secrets/vss.key"
+          "--proxy-esplora-domain"
+          "esplora.example.test"
+          "--proxy-esplora-cert"
+          "/etc/ssl/certs/esplora.crt"
+          "--proxy-esplora-key"
+          "/run/secrets/esplora.key"
+        ]
+      )
+      {
+        enabled = [
+          "bitcoind.regtest"
+          "esplora.regtest"
+          "ldk-server.regtest"
+          "vss-server.regtest"
+        ];
+        alias = null;
+        backup = null;
+        proxy = {
+          acme = false;
+          domains = {
+            esplora = "esplora.example.test";
+            vss = "vss.example.test";
+          };
+        };
+      }
+    )
+  ];
+
+  # Refused by lsp-init and by the module; nixMessages = null marks a type error, which has a twin instead.
+  sharedRefused = [
+    {
+      name = "mainnetFull";
+      args = flags "full-lsp" "mainnet" ++ preset;
+      cliError = "network mainnet is not offered with profile full-lsp";
+      toml = head "full-lsp" "mainnet" + lsps2;
+      nixMessages = [
+        "lsp.toml: network = \"mainnet\" is not offered with profile = \"full-lsp\", since ldk-server has no mainnet instance: set network to mutinynet, testnet4, signet or regtest."
+      ];
+    }
+    {
+      name = "storeSecret";
+      args = flags "wallet-backend" "regtest" ++ encryptedPosixFlags storeSecret;
+      cliError = "backup.encryption.passphrase_file must be outside /nix/store";
+      secret = storeSecret;
+      toml = head "wallet-backend" "regtest" + encryptedPosix storeSecret;
+      nixMessages = null;
+      passingTwin = head "wallet-backend" "regtest" + encryptedPosix "/run/secrets/pass";
+    }
+    {
+      name = "http01Loopback";
+      args = flags "wallet-backend" "regtest" ++ [
+        "--proxy-acme-email"
+        "ops@example.test"
+        "--proxy-acme-accept-terms"
+        "--proxy-vss-domain"
+        "vss.example.test"
+      ];
+      cliError = "ACME HTTP-01 needs a non-loopback proxy.bind_addresses";
+      toml = head "wallet-backend" "regtest" + ''
+        [proxy.acme]
+        email = "ops@example.test"
+        accept_terms = true
+        [proxy.vss]
+        domain = "vss.example.test"
+      '';
+      nixMessages = [
+        "services.lsp.proxy HTTP-01 ACME requires at least one non-loopback address in services.lsp.proxy.bindAddresses."
+      ];
+    }
+    {
+      name = "s3HostStyleDottedBucket";
+      args = flags "wallet-backend" "regtest" ++ [
+        "--backup-s3-bucket"
+        "lsp.backups"
+        "--backup-s3-endpoint"
+        "s3.example.test"
+        "--backup-s3-region"
+        "us-east-1"
+        "--backup-s3-key-file"
+        "/run/secrets/key"
+        "--backup-s3-secret-key-file"
+        "/run/secrets/secret"
+        "--backup-s3-path-prefix"
+        "/node-a"
+        "--backup-passphrase-file"
+        "/run/secrets/pass"
+      ];
+      cliError = "backup.s3.uri_style host cannot be used with a dotted bucket name";
+      toml =
+        head "wallet-backend" "regtest"
+        + ''
+          [backup]
+          type = "s3"
+        ''
+        + passphrase "/run/secrets/pass"
+        + ''
+          [backup.s3]
+          bucket = "lsp.backups"
+          endpoint = "s3.example.test"
+          region = "us-east-1"
+          key_file = "/run/secrets/key"
+          secret_key_file = "/run/secrets/secret"
+          path_prefix = "/node-a"
+        '';
+      nixMessages = [
+        "services.lsp.vss-server.regtest.backup.s3.uriStyle \"host\" cannot be used with a dotted bucket name (lsp.backups): set services.lsp.vss-server.regtest.backup.s3.uriStyle = \"path\" or use a bucket name without dots."
+      ];
+    }
+    {
+      name = "nodeFirewallLoopback";
+      args = flags "private-node" "regtest" ++ [
+        "--node-firewall-interface"
+        "eth0"
+      ];
+      cliError = "node.firewall_interfaces opens a port the node does not listen on";
+      toml = head "private-node" "regtest" + ''
+        [node]
+        firewall_interfaces = ["eth0"]
+      '';
+      nixMessages = [
+        "services.lsp.ldk-server.regtest.firewall.interfaces opens a port ldk-server-regtest does not listen on: set services.lsp.ldk-server.regtest.bindAddress to an address those interfaces reach, such as 0.0.0.0 or ::."
+      ];
+    }
+    {
+      name = "p2pBindWithoutListen";
+      args = flags "private-node" "regtest" ++ [
+        "--bitcoind-p2p-bind"
+        "192.0.2.1"
+      ];
+      cliError = "bitcoind.p2p.bind requires bitcoind.p2p.listen = true";
+      toml = head "private-node" "regtest" + ''
+        [bitcoind.p2p]
+        bind = ["192.0.2.1"]
+      '';
+      nixMessages = [
+        "services.lsp.bitcoind.regtest.p2p.bind sets addresses, but p2p.listen is off (Core refuses -bind with -listen=0): enable p2p.listen or clear p2p.bind."
+      ];
+    }
+    {
+      name = "backupOverState";
+      args = flags "wallet-backend" "regtest" ++ [
+        "--backup-posix"
+        "/var/lib/bitcoind-regtest"
+      ];
+      cliError = ''over "/var/lib/bitcoind-regtest"'';
+      toml = head "wallet-backend" "regtest" + posix "/var/lib/bitcoind-regtest";
+      nixMessages = [
+        "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/bitcoind-regtest: /var/lib/bitcoind-regtest/vss-regtest-postgresql must be outside it, ideally on another disk."
+      ];
+    }
+    {
+      name = "clientTrustsUnset";
+      args = flags "full-lsp" "regtest" ++ preset ++ [ "--lsps2-client-trusts-lsp" ];
+      cliError = "lsps2.client_trusts_lsp needs lsps2.existing_client_buys open or splice_or_open";
+      toml =
+        head "full-lsp" "regtest"
+        + lsps2
+        + ''
+          client_trusts_lsp = true
+        '';
+      nixMessages = [
+        "lsp.toml: lsps2.client_trusts_lsp = true requires lsps2.existing_client_buys = \"open\" or \"splice_or_open\": unset, it is \"splice_or_fail\", which the build refuses with client_trusts_lsp on."
+      ];
+    }
+    {
+      name = "testnet4Rgs";
+      args = flags "wallet-backend" "testnet4" ++ [ "--rgs" ];
+      cliError = "wallet_backend.rgs.enable = true is not allowed on testnet4";
+      toml = head "wallet-backend" "testnet4" + ''
+        [wallet_backend.rgs]
+        enable = true
+      '';
+      nixMessages = [
+        "lsp.toml: wallet_backend.rgs.enable = true is not allowed with network = \"testnet4\", which RGS does not serve: remove it."
+      ];
+    }
+  ];
+
+  # Refused by lsp-init, accepted by the module (spec 11, "stricter than the modules").
+  cliStricter = [
+    {
+      name = "unhashedStoreSecret";
+      args = flags "wallet-backend" "regtest" ++ encryptedPosixFlags unhashedStoreSecret;
+      cliError = "backup.encryption.passphrase_file must be outside /nix/store";
+      secret = unhashedStoreSecret;
+      toml = head "wallet-backend" "regtest" + encryptedPosix unhashedStoreSecret;
+    }
+    {
+      name = "blankAlias";
+      args = flags "routing-node" "regtest" ++ [
+        "--alias"
+        "   "
+      ];
+      cliError = "must be 1 to 32 bytes, not all spaces";
+      toml = head "routing-node" "regtest" + ''
+        [node]
+        alias = "   "
+      '';
+    }
+  ];
+}
