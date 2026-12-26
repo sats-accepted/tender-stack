@@ -41,6 +41,23 @@ pub enum ValidationError {
     InvalidDbCache {
         value: u16,
     },
+    InvalidP2pPort {
+        value: u16,
+    },
+    InvalidInterface {
+        field: &'static str,
+        value: String,
+    },
+    AcmeDomainSingleLabel {
+        field: &'static str,
+        value: String,
+    },
+    InvalidAcmeEmail {
+        value: String,
+    },
+    InvalidDnsProvider {
+        value: String,
+    },
     InvalidMsat {
         field: &'static str,
         value: i64,
@@ -159,6 +176,25 @@ impl fmt::Display for ValidationError {
             Self::InvalidDbCache { value } => {
                 write!(f, "bitcoind.db_cache {value} is outside 4 to 16384")
             }
+            Self::InvalidP2pPort { value } => {
+                write!(f, "bitcoind.p2p.port {value} is outside 1 to 65535")
+            }
+            Self::InvalidInterface { field, value } => write!(
+                f,
+                "{field} {value:?} is not an interface name: 1 to 15 letters, digits, '.', '_' and '-', such as eth0 or enp1s0"
+            ),
+            Self::AcmeDomainSingleLabel { field, value } => write!(
+                f,
+                "{field} {value:?} is a single label: ACME needs a fully qualified domain name"
+            ),
+            Self::InvalidAcmeEmail { value } => write!(
+                f,
+                "proxy.acme.email {value:?} is not an address such as admin@example.com"
+            ),
+            Self::InvalidDnsProvider { value } => write!(
+                f,
+                "proxy.acme.dns_provider {value:?} is not a lego provider code, such as cloudflare, route53 or rfc2136"
+            ),
             Self::InvalidMsat { field, value } => write!(f, "{field} {value} is negative"),
             Self::InvalidIp {
                 field,
@@ -186,7 +222,7 @@ impl fmt::Display for ValidationError {
             ),
             Self::InvalidRgsPeer { value } => write!(
                 f,
-                "wallet_backend.rgs.peers {value:?} is not <66 lowercase hex node id>@host:port"
+                "wallet_backend.rgs.peers {value:?} is not <node id: 02 or 03 and 64 lowercase hex>@host:port, port 1 to 65535"
             ),
             Self::InvalidSecretPath { field, reason } => {
                 let why = match reason {
@@ -318,7 +354,20 @@ impl std::error::Error for ValidationError {}
 /// A choice that is valid and probably not what the operator meant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Warning {
-    ClosedNonLoopback { field: &'static str },
+    ClosedNonLoopback {
+        field: &'static str,
+    },
+    AnnouncedOnLoopback,
+    /// Spec 05: the opening fee stays under 2% of every payment it quotes.
+    Lsps2FeeReachesTwoPercent {
+        opening_fee_ppm: u32,
+        min_opening_fee_msat: i64,
+        min_payment_size_msat: i64,
+    },
+    Lsps2SmallMinPayment {
+        min_payment_size_msat: i64,
+    },
+    Lsps2ZeroSpliceDepth,
 }
 
 impl fmt::Display for Warning {
@@ -327,6 +376,26 @@ impl fmt::Display for Warning {
             Self::ClosedNonLoopback { field } => write!(
                 f,
                 "{field} listens beyond loopback with no firewall_interfaces: the port stays closed until opened"
+            ),
+            Self::AnnouncedOnLoopback => f.write_str(
+                "node.announcement_addresses is set while node.bind_address is loopback: peers cannot connect unless that address is forwarded to the node",
+            ),
+            Self::Lsps2FeeReachesTwoPercent {
+                opening_fee_ppm,
+                min_opening_fee_msat,
+                min_payment_size_msat,
+            } => write!(
+                f,
+                "lsps2 opening fee reaches 2% of a payment (opening_fee_ppm {opening_fee_ppm}, min_opening_fee_msat {min_opening_fee_msat}, min_payment_size_msat {min_payment_size_msat}): clients limiting the fee to 2% refuse the quote"
+            ),
+            Self::Lsps2SmallMinPayment {
+                min_payment_size_msat,
+            } => write!(
+                f,
+                "lsps2.min_payment_size_msat {min_payment_size_msat} is below 1000000: rounding can take the fee to 2% of the payment"
+            ),
+            Self::Lsps2ZeroSpliceDepth => f.write_str(
+                "lsps2.inbound_splice_min_depth = 0: the client cannot fee-bump its own splices",
             ),
         }
     }
@@ -382,6 +451,19 @@ pub fn warnings(d: &Deployment) -> Vec<Warning> {
         ProfileConfig::WalletBackend(_) => None,
     };
     let mut w = Vec::new();
+    let announced = match &d.profile {
+        ProfileConfig::RoutingNode(n) => n.announcement_addresses.as_ref(),
+        ProfileConfig::FullLsp(f) => f.announcement_addresses.as_ref(),
+        ProfileConfig::PrivateNode(_) | ProfileConfig::WalletBackend(_) => None,
+    };
+    if announced.is_some_and(|a| !a.is_empty())
+        && listener.is_some_and(|l| l.bind_address.as_deref().is_none_or(is_loopback))
+    {
+        w.push(Warning::AnnouncedOnLoopback);
+    }
+    if let ProfileConfig::FullLsp(f) = &d.profile {
+        lsps2_warnings(&f.lsps2, &mut w);
+    }
     // As nix/bitcoind/module.nix `bindsBeyondLoopback`: no bind is every interface.
     if let Some(p2p) = &d.bitcoind.p2p
         && p2p.listen == Some(true)
@@ -416,6 +498,26 @@ pub fn warnings(d: &Deployment) -> Vec<Warning> {
     w
 }
 
+fn lsps2_warnings(l: &Lsps2Config, w: &mut Vec<Warning>) {
+    let minimum_reaches = l.min_opening_fee_msat > 0
+        && i128::from(l.min_opening_fee_msat) * 50 >= i128::from(l.min_payment_size_msat);
+    if l.opening_fee_ppm >= 20_000 || minimum_reaches {
+        w.push(Warning::Lsps2FeeReachesTwoPercent {
+            opening_fee_ppm: l.opening_fee_ppm,
+            min_opening_fee_msat: l.min_opening_fee_msat,
+            min_payment_size_msat: l.min_payment_size_msat,
+        });
+    }
+    if l.min_payment_size_msat < 1_000_000 {
+        w.push(Warning::Lsps2SmallMinPayment {
+            min_payment_size_msat: l.min_payment_size_msat,
+        });
+    }
+    if l.inbound_splice_min_depth == Some(0) {
+        w.push(Warning::Lsps2ZeroSpliceDepth);
+    }
+}
+
 fn is_empty(list: &Option<Vec<String>>) -> bool {
     list.as_ref().is_none_or(Vec::is_empty)
 }
@@ -427,6 +529,14 @@ fn bitcoind(b: &BitcoindConfig, e: &mut Errors) {
         e.push(ValidationError::InvalidDbCache { value: v });
     }
     let Some(p2p) = &b.p2p else { return };
+    if p2p.port == Some(0) {
+        e.push(ValidationError::InvalidP2pPort { value: 0 });
+    }
+    interfaces(
+        "bitcoind.p2p.firewall_interfaces",
+        &p2p.firewall_interfaces,
+        e,
+    );
     if let Some(bind) = &p2p.bind {
         ip_list("bitcoind.p2p.bind", bind, e);
     }
@@ -466,6 +576,7 @@ fn listener(l: &NodeListener, e: &mut Errors) {
     if let Some(a) = &l.bind_address {
         ip("node.bind_address", a, e);
     }
+    interfaces("node.firewall_interfaces", &l.firewall_interfaces, e);
     if !is_empty(&l.firewall_interfaces) && l.bind_address.as_deref().is_none_or(is_loopback) {
         e.push(ValidationError::NodeFirewallRequiresNonLoopback);
     }
@@ -667,6 +778,7 @@ fn proxy(network: Network, wallet: &WalletBackendConfig, p: &ProxyConfig, e: &mu
     if let Some(bind) = &p.bind_addresses {
         ip_list("proxy.bind_addresses", bind, e);
     }
+    interfaces("proxy.firewall_interfaces", &p.firewall_interfaces, e);
     let reachable = p
         .bind_addresses
         .as_ref()
@@ -683,13 +795,19 @@ fn proxy(network: Network, wallet: &WalletBackendConfig, p: &ProxyConfig, e: &mu
         } => {
             match email {
                 None => e.push(ValidationError::ProxyAcmeEmailRequired),
-                Some(v) => non_empty("proxy.acme.email", v, e),
+                Some(v) if v.trim().is_empty() => non_empty("proxy.acme.email", v, e),
+                Some(v) if !is_email(v) => {
+                    e.push(ValidationError::InvalidAcmeEmail { value: v.clone() });
+                }
+                Some(_) => {}
             }
             if !accept_terms {
                 e.push(ValidationError::ProxyAcmeRequiresAcceptTerms);
             }
-            if let Some(v) = dns_provider {
-                non_empty("proxy.acme.dns_provider", v, e);
+            if let Some(v) = dns_provider
+                && !is_token(v)
+            {
+                e.push(ValidationError::InvalidDnsProvider { value: v.clone() });
             }
             if let Some(f) = environment_file {
                 secret("proxy.acme.environment_file", f, e);
@@ -732,6 +850,11 @@ fn proxy(network: Network, wallet: &WalletBackendConfig, p: &ProxyConfig, e: &mu
         };
         if !is_dns_hostname(&v.domain) {
             e.push(ValidationError::InvalidDnsHostname {
+                field: domain_field,
+                value: v.domain.clone(),
+            });
+        } else if matches!(p.tls, ProxyTls::Acme { .. }) && !v.domain.contains('.') {
+            e.push(ValidationError::AcmeDomainSingleLabel {
                 field: domain_field,
                 value: v.domain.clone(),
             });
@@ -780,6 +903,38 @@ fn proxy(network: Network, wallet: &WalletBackendConfig, p: &ProxyConfig, e: &mu
 fn non_empty(field: &'static str, value: &str, e: &mut Errors) {
     if value.trim().is_empty() {
         e.push(ValidationError::InvalidNonEmptyStr { field });
+    }
+}
+
+/// nix/deployment/schema.nix `dns_provider`.
+fn is_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// nix/deployment/schema.nix `email`, refusing Unicode spaces too.
+fn is_email(s: &str) -> bool {
+    !s.contains(char::is_whitespace)
+        && s.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && domain.contains('.') && is_dns_hostname(domain)
+        })
+}
+
+/// IFNAMSIZ (include/uapi/linux/if.h) leaves 15 bytes for the name.
+fn is_interface(s: &str) -> bool {
+    (1..=15).contains(&s.len())
+        && is_token(s)
+        && !matches!(s, "." | "..")
+        && parse_ipv4(s).is_none()
+}
+
+fn interfaces(field: &'static str, values: &Option<Vec<String>>, e: &mut Errors) {
+    for v in values.iter().flatten().filter(|v| !is_interface(v)) {
+        e.push(ValidationError::InvalidInterface {
+            field,
+            value: v.clone(),
+        });
     }
 }
 
@@ -969,7 +1124,7 @@ fn socket_host(s: &str) -> Option<SocketHost> {
     }
 }
 
-/// nix/rgs/module.nix `peers`.
+/// nix/rgs/module.nix `peers`, with the host and port held to `socket_host`.
 fn is_rgs_peer(s: &str) -> bool {
     let Some((id, address)) = s.split_once('@') else {
         return false;
@@ -977,10 +1132,7 @@ fn is_rgs_peer(s: &str) -> bool {
     id.len() == 66
         && (id.starts_with("02") || id.starts_with("03"))
         && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        && !address.contains(|c| c == ',' || is_posix_space(c))
-        && address.rsplit_once(':').is_some_and(|(host, port)| {
-            !host.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
-        })
+        && socket_host(address).is_some()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

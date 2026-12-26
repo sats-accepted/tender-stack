@@ -66,7 +66,7 @@ in
       db_cache = withDefault service.bitcoind.regtest.dbCache.type null;
       p2p = optionalTable {
         listen = nullable types.bool;
-        port = nullable types.port;
+        port = nullable (types.ints.between 1 65535);
         bind = nullable (types.nonEmptyListOf address.ipType);
         firewall_interfaces = interfaces;
       };
@@ -167,6 +167,17 @@ in
       rgsPeers = d.wallet_backend.rgs.peers or null;
       rgsOff = rgsEnable == false || (rgsEnable == null && (network == "regtest" || network == "signet"));
 
+      acmeOn = (d.proxy.enable or false) && d.proxy.acme.enable;
+      email = d.proxy.acme.email or null;
+      provider = d.proxy.acme.dns_provider or null;
+      isEmail =
+        value:
+        let
+          parts = builtins.match "[^@[:space:]]+@([^@[:space:]]+)" value;
+          domain = lib.head parts;
+        in
+        parts != null && address.isDnsHostname domain && lib.hasInfix "." domain;
+
       backup = d.backup or null;
       backupType = backup.type or null;
       encrypted = backup.encryption.enable or false;
@@ -233,5 +244,26 @@ in
         "backup.encryption.passphrase_file is set while backup.encryption.enable = false: set it to true, or remove passphrase_file."
     ++ rule (
       network == "testnet4" && (d.proxy.enable or false) && d.proxy.rgs != null
-    ) "[proxy.rgs] is not allowed with network = \"testnet4\", which RGS does not serve: remove it.";
+    ) "[proxy.rgs] is not allowed with network = \"testnet4\", which RGS does not serve: remove it."
+    ++
+      lib.concatMap
+        (
+          kind:
+          let
+            domain = d.proxy.${kind}.domain or null;
+          in
+          rule (acmeOn && domain != null && !lib.hasInfix "." domain)
+            "proxy.${kind}.domain = \"${domain}\" is a single label: ACME needs a fully qualified domain name."
+        )
+        [
+          "vss"
+          "esplora"
+          "rgs"
+        ]
+    ++ rule (
+      acmeOn && email != null && !isEmail email
+    ) "proxy.acme.email is not an address such as admin@example.com."
+    ++ rule (
+      acmeOn && provider != null && builtins.match "[A-Za-z0-9._-]+" provider == null
+    ) "proxy.acme.dns_provider is not a lego provider code, such as cloudflare, route53 or rfc2136.";
 }

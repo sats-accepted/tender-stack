@@ -506,6 +506,12 @@ fn rgs_peer_form() {
         format!("02{id}@h:port"),
         format!("02{id}@h,i:1"),
         format!("02{id}@h\u{b}:1"),
+        format!("02{id}@h:0"),
+        format!("02{id}@h:09735"),
+        format!("02{id}@h:65536"),
+        format!("02{id}@my_node:9735"),
+        format!("02{id}@999.0.0.1:9735"),
+        format!("02{id}@2001:db8::1:9735"),
         format!("02{id}"),
     ] {
         assert_eq!(
@@ -513,6 +519,12 @@ fn rgs_peer_form() {
             [V::InvalidRgsPeer { value: bad.clone() }],
             "{bad:?}"
         );
+    }
+    for ok in [
+        format!("03{id}@192.0.2.1:65535"),
+        format!("02{id}@[2001:db8::1]:9735"),
+    ] {
+        assert_eq!(with_rgs(Network::Mutinynet, None, list(&[&ok])), [], "{ok}");
     }
 }
 
@@ -808,9 +820,7 @@ fn proxy_acme() {
             V::InvalidNonEmptyStr {
                 field: "proxy.acme.email"
             },
-            V::InvalidNonEmptyStr {
-                field: "proxy.acme.dns_provider"
-            },
+            V::InvalidDnsProvider { value: s("  ") },
         ]
     );
     assert_eq!(
@@ -955,5 +965,199 @@ fn warnings_name_closed_listeners() {
         [Warning::ClosedNonLoopback {
             field: "node.bind_address"
         }]
+    );
+}
+
+#[test]
+fn acme_email_form() {
+    let check = |v: &str| with_proxy(|p| set_acme(p, Some(v), true, None, None));
+    for ok in ["a@example.test", "a.b+c@mail.example.test"] {
+        assert_eq!(check(ok), [], "{ok}");
+    }
+    for bad in [
+        "foo",
+        "123",
+        "a@localhost",
+        "@example.test",
+        "a@",
+        "a@@example.test",
+        "a@b@example.test",
+        "a b@example.test",
+        "a\u{a0}b@example.test",
+        "a@example.test ",
+        "a@example..test",
+        "a@192.0.2.1",
+    ] {
+        assert_eq!(
+            check(bad),
+            [V::InvalidAcmeEmail { value: s(bad) }],
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn dns_provider_form() {
+    let check = |v: &str| with_proxy(|p| set_acme(p, Some("a@example.test"), true, Some(v), None));
+    for ok in ["cloudflare", "route53", "rfc2136", "a.b_c-d"] {
+        assert_eq!(check(ok), [], "{ok}");
+    }
+    for bad in ["", "cloud flare", "cloudflare ", "a/b", "a=b"] {
+        assert_eq!(
+            check(bad),
+            [V::InvalidDnsProvider { value: s(bad) }],
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn single_label_domains_need_manual_tls() {
+    assert_eq!(
+        with_proxy(|p| p.esplora = Some(vhost("ggg"))),
+        [V::AcmeDomainSingleLabel {
+            field: "proxy.esplora.domain",
+            value: s("ggg")
+        }]
+    );
+    let mut p = manual_proxy();
+    if let Some(v) = &mut p.esplora {
+        v.domain = s("ggg");
+    }
+    assert_eq!(with_proxy_on(Network::Mutinynet, p), []);
+}
+
+#[test]
+fn p2p_port_zero_is_refused() {
+    let check = |port| {
+        let mut d = private(Network::Regtest);
+        d.bitcoind.p2p = Some(BitcoindP2pConfig {
+            port: Some(port),
+            ..Default::default()
+        });
+        validate(&d)
+    };
+    assert_eq!(check(0), [V::InvalidP2pPort { value: 0 }]);
+    assert_eq!(check(1), []);
+    assert_eq!(check(65535), []);
+}
+
+#[test]
+fn interface_names() {
+    let check = |name: &str| {
+        with_node(NodeListener {
+            bind_address: Some(s("0.0.0.0")),
+            firewall_interfaces: list(&[name]),
+            log_level: None,
+        })
+    };
+    for ok in ["eth0", "enp1s0", "wg-a.1_2", &"a".repeat(15)] {
+        assert_eq!(check(ok), [], "{ok}");
+    }
+    for bad in [
+        "",
+        ".",
+        "..",
+        "a b",
+        "a/b",
+        "10.0.0.1",
+        "::1",
+        &"a".repeat(16),
+    ] {
+        assert_eq!(
+            check(bad),
+            [V::InvalidInterface {
+                field: "node.firewall_interfaces",
+                value: s(bad)
+            }],
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn every_interface_field_is_checked() {
+    let refused = |field| V::InvalidInterface {
+        field,
+        value: s("a b"),
+    };
+    let mut d = private(Network::Regtest);
+    d.bitcoind.p2p = Some(BitcoindP2pConfig {
+        listen: Some(true),
+        firewall_interfaces: list(&["a b"]),
+        ..Default::default()
+    });
+    assert_eq!(validate(&d), [refused("bitcoind.p2p.firewall_interfaces")]);
+    assert_eq!(
+        with_proxy(|p| p.firewall_interfaces = list(&["a b"])),
+        [refused("proxy.firewall_interfaces")]
+    );
+}
+
+#[test]
+fn announcing_from_loopback_is_warned_about() {
+    let check = |bind: Option<&str>, addresses: &[&str]| {
+        let listener = NodeListener {
+            bind_address: bind.map(s),
+            firewall_interfaces: list(&["eth0"]),
+            log_level: None,
+        };
+        let routing = deployment(
+            Network::Signet,
+            ProfileConfig::RoutingNode(RoutingNodeConfig {
+                alias: s("n"),
+                announcement_addresses: list(addresses),
+                listener: listener.clone(),
+            }),
+        );
+        let mut config = full_config();
+        config.alias = Some(s("n"));
+        config.announcement_addresses = list(addresses);
+        config.listener = listener;
+        [warnings(&routing), warnings(&full(Network::Signet, config))]
+    };
+    let warned = vec![Warning::AnnouncedOnLoopback];
+    let address = ["203.0.113.10:9735"];
+    for bind in [None, Some("127.0.0.1"), Some("::1")] {
+        assert_eq!(check(bind, &address), [warned.clone(), warned.clone()]);
+    }
+    assert_eq!(check(Some("0.0.0.0"), &address), [vec![], vec![]]);
+    assert_eq!(check(None, &[]), [vec![], vec![]]);
+}
+
+#[test]
+fn lsps2_terms_clients_refuse_are_warned_about() {
+    let check = |change: fn(&mut Lsps2Config)| {
+        let mut config = full_config();
+        change(&mut config.lsps2);
+        warnings(&full(Network::Mutinynet, config))
+    };
+    let fee = |ppm, minimum, payment| Warning::Lsps2FeeReachesTwoPercent {
+        opening_fee_ppm: ppm,
+        min_opening_fee_msat: minimum,
+        min_payment_size_msat: payment,
+    };
+    assert_eq!(check(|_| {}), []);
+    assert_eq!(check(|l| l.opening_fee_ppm = 19_999), []);
+    assert_eq!(
+        check(|l| l.opening_fee_ppm = 20_000),
+        [fee(20_000, 0, 1_010_102)]
+    );
+    assert_eq!(check(|l| l.min_opening_fee_msat = 20_202), []);
+    assert_eq!(
+        check(|l| l.min_opening_fee_msat = 20_203),
+        [fee(10_000, 20_203, 1_010_102)]
+    );
+    assert_eq!(check(|l| l.min_payment_size_msat = 1_000_000), []);
+    assert_eq!(
+        check(|l| l.min_payment_size_msat = 999_999),
+        [Warning::Lsps2SmallMinPayment {
+            min_payment_size_msat: 999_999
+        }]
+    );
+    assert_eq!(check(|l| l.inbound_splice_min_depth = Some(1)), []);
+    assert_eq!(
+        check(|l| l.inbound_splice_min_depth = Some(0)),
+        [Warning::Lsps2ZeroSpliceDepth]
     );
 }

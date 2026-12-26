@@ -48,6 +48,7 @@ let
 
   storeSecret = "/nix/store/00000000000000000000000000000000-x";
   unhashedStoreSecret = "/nix/store/foo";
+  badPortPeer = "02${builtins.concatStringsSep "" (builtins.genList (_: "00") 32)}@127.0.0.1:65536";
 in
 {
   accepted = [
@@ -382,6 +383,95 @@ in
         "lsp.toml: wallet_backend.rgs.enable = true is not allowed with network = \"testnet4\", which RGS does not serve: remove it."
       ];
     }
+    {
+      name = "acmeSingleLabel";
+      args = flags "wallet-backend" "regtest" ++ [
+        "--proxy-acme-email"
+        "ops@example.test"
+        "--proxy-acme-accept-terms"
+        "--proxy-acme-dns-provider"
+        "cloudflare"
+        "--proxy-vss-domain"
+        "ggg"
+      ];
+      cliError = "proxy.vss.domain \"ggg\" is a single label";
+      toml = head "wallet-backend" "regtest" + ''
+        [proxy.acme]
+        email = "ops@example.test"
+        accept_terms = true
+        dns_provider = "cloudflare"
+        [proxy.vss]
+        domain = "ggg"
+      '';
+      nixMessages = [
+        "lsp.toml: proxy.vss.domain = \"ggg\" is a single label: ACME needs a fully qualified domain name."
+      ];
+    }
+    {
+      name = "acmeEmail";
+      args = flags "wallet-backend" "regtest" ++ [
+        "--proxy-acme-email"
+        "ops@localhost"
+        "--proxy-acme-accept-terms"
+        "--proxy-acme-dns-provider"
+        "cloudflare"
+        "--proxy-vss-domain"
+        "vss.example.test"
+      ];
+      cliError = "proxy.acme.email";
+      toml = head "wallet-backend" "regtest" + ''
+        [proxy.acme]
+        email = "ops@localhost"
+        accept_terms = true
+        dns_provider = "cloudflare"
+        [proxy.vss]
+        domain = "vss.example.test"
+      '';
+      nixMessages = [
+        "lsp.toml: proxy.acme.email is not an address such as admin@example.com."
+      ];
+    }
+    {
+      name = "acmeDnsProvider";
+      args = flags "wallet-backend" "regtest" ++ [
+        "--proxy-acme-email"
+        "ops@example.test"
+        "--proxy-acme-accept-terms"
+        "--proxy-acme-dns-provider"
+        "cloud flare"
+        "--proxy-vss-domain"
+        "vss.example.test"
+      ];
+      cliError = "proxy.acme.dns_provider";
+      toml = head "wallet-backend" "regtest" + ''
+        [proxy.acme]
+        email = "ops@example.test"
+        accept_terms = true
+        dns_provider = "cloud flare"
+        [proxy.vss]
+        domain = "vss.example.test"
+      '';
+      nixMessages = [
+        "lsp.toml: proxy.acme.dns_provider is not a lego provider code, such as cloudflare, route53 or rfc2136."
+      ];
+    }
+    {
+      name = "p2pPortZero";
+      args = flags "private-node" "regtest" ++ [
+        "--bitcoind-p2p-port"
+        "0"
+      ];
+      cliError = "bitcoind.p2p.port 0 is outside 1 to 65535";
+      toml = head "private-node" "regtest" + ''
+        [bitcoind.p2p]
+        port = 0
+      '';
+      nixMessages = null;
+      passingTwin = head "private-node" "regtest" + ''
+        [bitcoind.p2p]
+        port = 1
+      '';
+    }
   ];
 
   # Refused by lsp-init, accepted by the module (spec 11, "stricter than the modules").
@@ -403,6 +493,35 @@ in
       toml = head "routing-node" "regtest" + ''
         [node]
         alias = "   "
+      '';
+    }
+    {
+      name = "interfaceName";
+      args = flags "private-node" "regtest" ++ [
+        "--node-bind"
+        "0.0.0.0"
+        "--node-firewall-interface"
+        "a-name-too-long-0"
+      ];
+      cliError = "is not an interface name";
+      toml = head "private-node" "regtest" + ''
+        [node]
+        bind_address = "0.0.0.0"
+        firewall_interfaces = ["a-name-too-long-0"]
+      '';
+    }
+    {
+      name = "rgsPeerPort";
+      args = flags "wallet-backend" "regtest" ++ [
+        "--rgs"
+        "--rgs-peer"
+        badPortPeer
+      ];
+      cliError = "wallet_backend.rgs.peers";
+      toml = head "wallet-backend" "regtest" + ''
+        [wallet_backend.rgs]
+        enable = true
+        peers = ["${badPortPeer}"]
       '';
     }
   ];

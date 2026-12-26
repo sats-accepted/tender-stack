@@ -7,10 +7,11 @@ described by `lsp.toml`.
 ## Quickstart
 
 A repository made with `lsp-init` already has its `lsp.toml` and, unless
-made with `--no-git`, a git repository with its files staged: skip to
-`nix develop`. By hand instead:
+made with `--no-git`, a git repository with its files staged: `cd <dir>`
+and skip to `nix develop`. By hand instead:
 
 ```sh
+mkdir <dir> && cd <dir>
 nix flake init -t github:amackillop/lightning-service-provider
 git init && git add -A   # right away: the flake sees only files git tracks
 $EDITOR lsp.toml
@@ -32,6 +33,10 @@ quits. No port is forwarded into the VM, and SSH is off.
 The disk is `$XDG_STATE_HOME/lsp-vm/node.qcow2` (`~/.local/state` when
 unset) and is kept between runs. It holds the node's keys, so deleting it
 loses any funds they control. `[backup]` does not cover them.
+
+Back up the node's seed (`keys_mnemonic`) off the machine. As root, pipe
+`ldk-server-export-seed-<network>` into encryption such as `age` or `gpg`.
+`wallet-backend` runs no node and has none.
 
 ## A real host
 

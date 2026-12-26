@@ -55,6 +55,47 @@ services.lsp.profiles = {
 };
 ```
 
+## Before you start
+
+Decide before running `lsp-init`:
+
+- Profile. `wallet-backend` runs no Lightning node and holds no sats or
+  hot keys.
+- Network. `mainnet` is `wallet-backend` only.
+- Directory of the deployment repository.
+- `routing-node`: the node's alias. `full-lsp`: the alias and the LSPS2
+  fee terms.
+- RGS peers, if you want RGS on `signet` or `regtest`.
+- Backups, if any: a directory on another disk, or S3 (bucket, endpoint,
+  region, path prefix, and the host paths of the access key, secret key
+  and encryption passphrase files).
+- TLS proxy, if any: the domain names, and either an ACME email (with a
+  DNS provider for DNS-01) or certificate and key paths.
+
+Can wait until afterwards:
+
+- `hardware-configuration.nix` (`git add` it), and the bootloader and SSH
+  key in `host.nix`.
+- `announcement_addresses`, with the network's P2P port: 39735
+  (mutinynet), 49735 (testnet4), 59735 (signet) or 19735 (regtest).
+- `firewall_interfaces`, DNS records and port forwarding.
+- The secret files themselves, placed on the host.
+- Performance and log tuning.
+- Funding, channels, and a copy of the node's seed
+  (`ldk-server-export-seed-<network>`).
+
+Hard or unsafe to change after the first start on a real host:
+
+- `network`: each network has its own state, and funds stay with the old
+  one.
+- `full-lsp` to `private-node` or `routing-node` on the same network is
+  untested and unsafe ([spec 05](specs/05-ldk-server.md)).
+- A blank `full-lsp` alias: channels opened without one are unannounced
+  for good.
+- Backup encryption and path prefix: a change starts a new repository.
+- Never restore an old copy of `/var/lib/ldk-server-<network>`: it can
+  lose the channels' funds. `[backup]` does not cover that directory.
+
 ## Deployment template
 
 `nixosModules.deployment` reads a host's profile, network and few choices

@@ -35,7 +35,7 @@ over_provisioning_ppm = 1000000
 # and name it. To accept connections, also listen beyond loopback.
 # [node]
 # alias = "my-node"
-# announcement_addresses = ["203.0.113.10:9735"]
+# announcement_addresses = ["203.0.113.10:39735"]
 # bind_address = "0.0.0.0"
 # firewall_interfaces = ["eth0"]
 

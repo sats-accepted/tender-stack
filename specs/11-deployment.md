@@ -58,9 +58,10 @@ optional table keeps `schema_version = 1`.
 | `[proxy.vss]`, `[proxy.esplora]`, `[proxy.rgs]` | required `domain`; `ssl_certificate`, `ssl_certificate_key`; `[proxy.vss]` also `max_request_body_size` (default 4194304) | the network's vhost; the body size on `vss-server.<net>` while the proxy is on |
 
 Option names are under `services.lsp`, `<net>` is the file's `network`,
-and each value has the type of the option it sets, except three that are
-narrower: `host.hostname` takes no `_`, `bitcoind.p2p.bind` is not empty,
-and `max_request_body_size` cannot be unset.
+and each value has the type of the option it sets, except four that are
+narrower: `host.hostname` takes no `_`, `bitcoind.p2p.port` is not 0,
+`bitcoind.p2p.bind` is not empty, and `max_request_body_size` cannot be
+unset.
 
 A key without a default sets nothing when left out. A key with a default
 sets it whenever its outer table is present, `[host]` always counting as
@@ -96,6 +97,10 @@ host's plain definition of the same option wins.
   `directory`.
 - `passphrase_file` is required with `encryption.enable = true` and
   refused without it.
+- While the proxy and `proxy.acme.enable` are on: each `domain` has at
+  least two labels; `email` is `local@domain`, without whitespace, where
+  `domain` is a DNS hostname of at least two labels; and `dns_provider`
+  is one or more of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`.
 
 ### Backups
 
@@ -167,11 +172,21 @@ In either mode:
   1.
 - A listener beyond loopback without a firewall interface is written, with
   a warning that its port stays closed.
+- Announcement addresses with a loopback `node.bind_address` are written,
+  with a warning.
+- LSPS2 terms that spec 05 advises against are written, with a warning: a
+  fee reaching 2% (`opening_fee_ppm` 20,000 or more, or a minimum fee of
+  at least 2% of `min_payment_size_msat`), `min_payment_size_msat` under
+  1,000,000, or `inbound_splice_min_depth = 0`.
 
 It is stricter than the modules in these cases:
 - `node.alias` that is blank or holds a line break.
-- `proxy.acme.email` or `proxy.acme.dns_provider` that is blank by
-  Unicode's definition of space.
+- `proxy.acme.email` holding a space by Unicode's definition.
+- A firewall interface that is not 1 to 15 of `A-Z`, `a-z`, `0-9`, `.`,
+  `_` and `-`, or is `.`, `..` or an IPv4 address.
+- A `wallet_backend.rgs.peers` entry whose host is not an IPv4 address, a
+  bracketed IPv6 address, a v3 onion or a DNS hostname, or whose port is
+  not 1 to 65535.
 - A secret path naming anything under `/nix/store` (directly or through
   `//`, `/./` or `/../`), or holding a line break or NUL.
 
