@@ -160,6 +160,13 @@
                 touch $out
               '';
 
+          deployment = pkgs.testers.runNixOSTest (
+            import ./tests/deployment.nix {
+              module = self.nixosModules.default;
+              upstreamPackage = self.packages.${system}.ldk-server-upstream;
+            }
+          );
+
           deployment-assertions = import ./tests/deployment-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.deployment;

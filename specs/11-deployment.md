@@ -163,6 +163,16 @@ with Nix 2.35.6.
 - `bitcoind.p2p.listen` with an empty `bind` passes Core no `-bind`
   (`nix/bitcoind/module.nix`, `p2pBinds`), and Core then binds every
   interface (spec 02).
+- `tests/deployment.nix` boots each profile's file under
+  `tests/fixtures/` on regtest, one VM at a time, and verifies on each that
+  its services' units are the ones `lsp-status` reports, that `--check`
+  exits 0 and that nothing listens on TCP beyond loopback. It also verifies
+  the hardening sysctls under `private-node`; no Esplora, Fulcrum, RGS or
+  VSS unit and upstream's package under `private-node`; `alias` and
+  `announcement_addresses` in the node's config under `routing-node`; no
+  `ldk-server` unit under `wallet-backend`; and an LSPS2 section under
+  `full-lsp`. `wallet-backend` and `full-lsp` run the backup check before
+  `lsp-status`, and both serve Esplora's tip.
 
 ## Open questions
 
