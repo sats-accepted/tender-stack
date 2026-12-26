@@ -160,6 +160,11 @@
                 touch $out
               '';
 
+          deployment-assertions = import ./tests/deployment-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.deployment;
+          };
+
           esplora-assertions = import ./tests/esplora-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.esplora;
@@ -617,6 +622,7 @@
           key = "lsp#default";
           imports = [
             self.nixosModules.bitcoind
+            self.nixosModules.deployment
             self.nixosModules.esplora
             self.nixosModules.fulcrum
             self.nixosModules.ldk-server
@@ -636,6 +642,16 @@
           imports = [
             packagesOption
             ./nix/bitcoind/module.nix
+          ];
+        };
+
+        deployment = {
+          _file = ./nix/deployment/module.nix;
+          key = "lsp#deployment";
+          imports = [
+            self.nixosModules.profiles
+            self.nixosModules.proxy
+            ./nix/deployment/module.nix
           ];
         };
 

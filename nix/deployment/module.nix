@@ -1,0 +1,242 @@
+# Spec 11: one typed lsp.toml, interpreted into the profiles and service options.
+{
+  config,
+  lib,
+  options,
+  ...
+}:
+let
+  inherit (lib)
+    mkDefault
+    mkIf
+    mkOption
+    mkOverride
+    optionalAttrs
+    types
+    ;
+
+  cfg = config.services.lsp.deployment;
+  schema = import ./schema.nix { inherit lib options; };
+
+  # No schema key starts with "_", and the module system would obey `_module` or `_type` from the file.
+  reserved =
+    value:
+    if builtins.isAttrs value then
+      lib.concatLists (
+        lib.mapAttrsToList (name: child: lib.optional (lib.hasPrefix "_" name) name ++ reserved child) value
+      )
+    else if builtins.isList value then
+      lib.concatMap reserved value
+    else
+      [ ];
+  parse =
+    file:
+    let
+      raw = builtins.fromTOML (builtins.readFile file);
+      bad = reserved raw;
+    in
+    if bad == [ ] then raw else throw "lsp.toml: unknown key ${lib.concatStringsSep ", " bad}";
+
+  d = if cfg.configFile != null then builtins.deepSeq cfg._settings cfg._settings else null;
+  problems = if d == null then [ ] else schema.problems d;
+  active = d != null && problems == [ ];
+
+  # `value` is read only once `active` and `condition` hold, so it may reach into `d`.
+  when = condition: value: mkIf (active && condition) (mkDefault value);
+  setIf = condition: value: mkIf (active && condition && value != null) (mkDefault value);
+  set = setIf true;
+
+  is = profile: (d.profile or null) == profile;
+  isPrivate = is "private-node";
+  isRouting = is "routing-node";
+  isWallet = is "wallet-backend";
+  isFull = is "full-lsp";
+
+  hasProxy = (d.proxy or null) != null;
+  isS3 = (d.backup.type or null) == "s3";
+  encrypted = d.backup.encryption.enable or false;
+
+  backup = cluster: {
+    enable = when isS3 true;
+    type = when isS3 "s3";
+    encryption = {
+      enable = when encrypted true;
+      passphraseFile = when encrypted d.backup.encryption.passphrase_file;
+    };
+    s3 = mkIf (active && isS3) (
+      let
+        inherit (d.backup) s3;
+      in
+      {
+        bucket = mkDefault s3.bucket;
+        endpoint = mkDefault s3.endpoint;
+        region = mkDefault s3.region;
+        keyFile = mkDefault s3.key_file;
+        secretKeyFile = mkDefault s3.secret_key_file;
+        uriStyle = mkDefault s3.uri_style;
+        path = mkDefault "${s3.path_prefix}/${cluster}";
+      }
+    );
+  };
+
+  vhosts =
+    kind: served:
+    optionalAttrs (active && (d.proxy.${kind} or null) != null && served) {
+      ${d.network} = {
+        enable = mkDefault true;
+        domain = mkDefault d.proxy.${kind}.domain;
+        sslCertificate = set d.proxy.${kind}.ssl_certificate;
+        sslCertificateKey = set d.proxy.${kind}.ssl_certificate_key;
+      };
+    };
+in
+{
+  options.services.lsp.deployment = {
+    configFile = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      example = lib.literalExpression "./lsp.toml";
+      description = "The deployment's `lsp.toml` (spec 11). Its contents are copied to the Nix store, so it names secret files and holds no secret.";
+    };
+
+    _settings = mkOption {
+      type = types.nullOr schema.type;
+      default = null;
+      internal = true;
+    };
+  };
+
+  config = {
+    services.lsp.deployment._settings = mkIf (cfg.configFile != null) (parse cfg.configFile);
+
+    assertions = map (message: {
+      assertion = false;
+      inherit message;
+    }) problems;
+
+    # 900: above the mkDefault that cloud images and the VM test framework give it.
+    networking.hostName = mkIf (active && d.host.hostname != null) (mkOverride 900 d.host.hostname);
+
+    # Attribute names keyed by the network sit under optionalAttrs, and never under mkIf.
+    services.lsp = {
+      profiles = {
+        hardenedHost.enable = when true d.host.hardened;
+
+        privateNode = {
+          enable = when isPrivate true;
+          network = when isPrivate d.network;
+        };
+
+        routingNode = {
+          enable = when isRouting true;
+          network = when isRouting d.network;
+          alias = when isRouting d.node.alias;
+          announcementAddresses = setIf isRouting (d.node.announcement_addresses or null);
+        };
+
+        walletBackend = {
+          enable = when isWallet true;
+          network = when isWallet d.network;
+          fulcrum.enable = when ((d.wallet_backend or null) != null) d.wallet_backend.fulcrum.enable;
+          rgs = {
+            enable = setIf isWallet (d.wallet_backend.rgs.enable or null);
+            peers = setIf isWallet (d.wallet_backend.rgs.peers or null);
+          };
+          backupDir = setIf isWallet (d.backup.directory or null);
+        };
+
+        fullLsp = {
+          enable = when isFull true;
+          network = when isFull d.network;
+          alias = setIf isFull (d.node.alias or null);
+          rgs = {
+            enable = setIf isFull (d.wallet_backend.rgs.enable or null);
+            peers = setIf isFull (d.wallet_backend.rgs.peers or null);
+          };
+          backupDir = setIf isFull (d.backup.directory or null);
+          lsps2 = {
+            advertiseService = when isFull d.lsps2.advertise_service;
+            openingFeePpm = when isFull d.lsps2.opening_fee_ppm;
+            minOpeningFeeMsat = when isFull d.lsps2.min_opening_fee_msat;
+            minPaymentSizeMsat = when isFull d.lsps2.min_payment_size_msat;
+            maxPaymentSizeMsat = when isFull d.lsps2.max_payment_size_msat;
+            overProvisioningPpm = when isFull d.lsps2.over_provisioning_ppm;
+          };
+        };
+      };
+
+      bitcoind = optionalAttrs active {
+        ${d.network} = {
+          txindex = set d.bitcoind.txindex;
+          dbCache = set d.bitcoind.db_cache;
+          p2p = {
+            listen = set (d.bitcoind.p2p.listen or null);
+            port = set (d.bitcoind.p2p.port or null);
+            bind = set (d.bitcoind.p2p.bind or null);
+            firewall.interfaces = set (d.bitcoind.p2p.firewall_interfaces or null);
+          };
+        };
+      };
+
+      ldk-server = optionalAttrs (active && d.network != "mainnet") {
+        ${d.network} =
+          let
+            node = config.services.lsp.ldk-server.${d.network};
+            # A definition left behind with lsps2 off would trip ldk-server's downgrade guard.
+            term =
+              key:
+              let
+                value = d.lsps2.${key} or null;
+              in
+              mkIf (value != null && node.lsps2.enable) (mkDefault value);
+          in
+          {
+            announcementAddresses = setIf isFull (d.node.announcement_addresses or null);
+            bindAddress = set (d.node.bind_address or null);
+            firewall.interfaces = set (d.node.firewall_interfaces or null);
+            logLevel = set (d.node.log_level or null);
+            lsps2 = {
+              minChannelLifetime = term "min_channel_lifetime";
+              maxClientToSelfDelay = term "max_client_to_self_delay";
+              clientTrustsLsp = term "client_trusts_lsp";
+              disableClientReserve = term "disable_client_reserve";
+              existingClientBuys = term "existing_client_buys";
+              inboundSpliceMinDepth = term "inbound_splice_min_depth";
+            };
+          };
+      };
+
+      vss-server = optionalAttrs active {
+        ${d.network} = {
+          maxRequestBodySize = when (
+            (d.proxy.enable or false) && d.proxy.vss != null
+          ) d.proxy.vss.max_request_body_size;
+          backup = backup "vss-${d.network}-postgresql";
+        };
+      };
+
+      rgs = optionalAttrs (active && d.network != "testnet4") {
+        ${d.network}.backup = mkIf config.services.lsp.rgs.${d.network}.enable (
+          backup "rgs-${d.network}-postgresql"
+        );
+      };
+
+      proxy = {
+        enable = when hasProxy d.proxy.enable;
+        bindAddresses = set (d.proxy.bind_addresses or null);
+        firewall.interfaces = set (d.proxy.firewall_interfaces or null);
+        httpRedirect = set (d.proxy.http_redirect or null);
+        acme = {
+          enable = when hasProxy d.proxy.acme.enable;
+          acceptTerms = when hasProxy d.proxy.acme.accept_terms;
+          email = set (d.proxy.acme.email or null);
+          dnsProvider = set (d.proxy.acme.dns_provider or null);
+          environmentFile = set (d.proxy.acme.environment_file or null);
+        };
+        vss = vhosts "vss" true;
+        esplora = vhosts "esplora" true;
+        rgs = vhosts "rgs" (d.network != "testnet4");
+      };
+    };
+  };
+}

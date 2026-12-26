@@ -1,0 +1,237 @@
+# Spec 11: the typed schema of lsp.toml and the cross-field rules its types cannot state.
+{ lib, options }:
+let
+  inherit (lib) mkOption optional types;
+
+  address = import ../address.nix lib;
+  service = options.services.lsp;
+  server = service.ldk-server.regtest;
+  inherit (service) proxy;
+  vssBackup = service.vss-server.regtest.backup;
+  s3 = vssBackup.s3.type.getSubOptions [ ];
+
+  # A submodule imports a string holding a path as a module. getSubModules is null because the module
+  # system otherwise rebuilds the type from it, dropping the check (nixpkgs lib/modules.nix, fixupOptionType).
+  table =
+    tableOptions:
+    types.addCheck (
+      types.submodule { options = tableOptions; } // { getSubModules = null; }
+    ) builtins.isAttrs;
+
+  required = type: mkOption { inherit type; };
+  withDefault = type: default: mkOption { inherit type default; };
+  nullable = type: withDefault (types.nullOr type) null;
+  optionalTable = tableOptions: nullable (table tableOptions);
+  defaultedTable = tableOptions: withDefault (table tableOptions) { };
+
+  certificates = {
+    ssl_certificate = withDefault proxy.vss.regtest.sslCertificate.type null;
+    ssl_certificate_key = withDefault proxy.vss.regtest.sslCertificateKey.type null;
+  };
+  vhost = {
+    domain = required address.dnsHostnameType;
+  }
+  // certificates;
+
+  interfaces = nullable (types.listOf types.str);
+in
+{
+  type = table {
+    schema_version = required (types.enum [ 1 ]);
+    profile = required (
+      types.enum [
+        "private-node"
+        "routing-node"
+        "wallet-backend"
+        "full-lsp"
+      ]
+    );
+    network = required (
+      types.enum [
+        "mainnet"
+        "mutinynet"
+        "testnet4"
+        "signet"
+        "regtest"
+      ]
+    );
+
+    host = defaultedTable {
+      hostname = nullable (types.strMatching "[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?");
+      hardened = withDefault types.bool true;
+    };
+
+    bitcoind = defaultedTable {
+      txindex = nullable types.bool;
+      db_cache = withDefault service.bitcoind.regtest.dbCache.type null;
+      p2p = optionalTable {
+        listen = nullable types.bool;
+        port = nullable types.port;
+        bind = nullable (types.nonEmptyListOf address.ipType);
+        firewall_interfaces = interfaces;
+      };
+    };
+
+    node = optionalTable {
+      alias = nullable (types.strMatching ".{1,32}");
+      announcement_addresses = nullable server.announcementAddresses.type;
+      bind_address = nullable address.ipType;
+      firewall_interfaces = interfaces;
+      log_level = nullable server.logLevel.type;
+    };
+
+    lsps2 = optionalTable {
+      advertise_service = withDefault types.bool false;
+      opening_fee_ppm = required server.lsps2.openingFeePpm.type;
+      min_opening_fee_msat = required server.lsps2.minOpeningFeeMsat.type;
+      min_payment_size_msat = required server.lsps2.minPaymentSizeMsat.type;
+      max_payment_size_msat = required server.lsps2.maxPaymentSizeMsat.type;
+      over_provisioning_ppm = required server.lsps2.overProvisioningPpm.type;
+      min_channel_lifetime = nullable server.lsps2.minChannelLifetime.type;
+      max_client_to_self_delay = nullable server.lsps2.maxClientToSelfDelay.type;
+      client_trusts_lsp = nullable server.lsps2.clientTrustsLsp.type;
+      disable_client_reserve = nullable server.lsps2.disableClientReserve.type;
+      existing_client_buys = withDefault server.lsps2.existingClientBuys.type null;
+      inbound_splice_min_depth = withDefault server.lsps2.inboundSpliceMinDepth.type null;
+    };
+
+    wallet_backend = optionalTable {
+      fulcrum = defaultedTable { enable = withDefault types.bool false; };
+      rgs = defaultedTable {
+        enable = nullable types.bool;
+        peers = nullable service.rgs.regtest.peers.type;
+      };
+    };
+
+    backup = optionalTable {
+      type = withDefault (types.enum [
+        "posix"
+        "s3"
+      ]) "posix";
+      directory = withDefault vssBackup.directory.type null;
+      encryption = defaultedTable {
+        enable = withDefault types.bool false;
+        passphrase_file = withDefault vssBackup.encryption.passphraseFile.type null;
+      };
+      s3 = optionalTable {
+        bucket = required s3.bucket.type;
+        endpoint = required s3.endpoint.type;
+        region = required s3.region.type;
+        key_file = required s3.keyFile.type;
+        secret_key_file = required s3.secretKeyFile.type;
+        uri_style = withDefault s3.uriStyle.type "host";
+        path_prefix = required (types.strMatching "(/[^/[:space:]=]+)+");
+      };
+    };
+
+    proxy = optionalTable {
+      enable = withDefault types.bool true;
+      bind_addresses = nullable (types.nonEmptyListOf address.ipType);
+      firewall_interfaces = interfaces;
+      http_redirect = nullable types.bool;
+      acme = defaultedTable {
+        enable = withDefault types.bool true;
+        email = nullable types.nonEmptyStr;
+        accept_terms = withDefault types.bool false;
+        dns_provider = nullable types.nonEmptyStr;
+        environment_file = withDefault proxy.acme.environmentFile.type null;
+      };
+      vss = optionalTable (
+        vhost
+        // {
+          max_request_body_size = withDefault (types.ints.between 1 1073741824) 4194304;
+        }
+      );
+      esplora = optionalTable vhost;
+      rgs = optionalTable vhost;
+    };
+  };
+
+  # One message per broken rule, over a value of `type` alone: reading `config` here would recurse.
+  problems =
+    d:
+    let
+      inherit (d) profile network;
+      isPrivate = profile == "private-node";
+      isWallet = profile == "wallet-backend";
+      isNode = isPrivate || profile == "routing-node";
+      isFull = profile == "full-lsp";
+
+      rule = broken: message: optional broken "lsp.toml: ${message}";
+      walletOnly =
+        name:
+        rule (isNode && d.${name} != null)
+          "[${name}] is not allowed with profile = \"${profile}\": use wallet-backend or full-lsp, or remove it.";
+
+      rgsEnable = d.wallet_backend.rgs.enable or null;
+      rgsPeers = d.wallet_backend.rgs.peers or null;
+      rgsOff = rgsEnable == false || (rgsEnable == null && (network == "regtest" || network == "signet"));
+
+      backup = d.backup or null;
+      backupType = backup.type or null;
+      encrypted = backup.encryption.enable or false;
+      passphrase = backup.encryption.passphrase_file or null;
+    in
+    rule (network == "mainnet" && !isWallet)
+      "network = \"mainnet\" is not offered with profile = \"${profile}\", since ldk-server has no mainnet instance: set network to mutinynet, testnet4, signet or regtest."
+    ++ rule (
+      profile == "routing-node" && (d.node.alias or null) == null
+    ) "profile = \"routing-node\" requires node.alias: a node without one cannot announce a channel."
+    ++
+      rule (isPrivate && (d.node.alias or null) != null)
+        "node.alias is not allowed with profile = \"private-node\", whose node stays unannounced: remove it, or set profile = \"routing-node\"."
+    ++
+      rule (isPrivate && (d.node.announcement_addresses or null) != null)
+        "node.announcement_addresses is not allowed with profile = \"private-node\", whose node stays unannounced: remove it, or set profile = \"routing-node\"."
+    ++
+      rule (isWallet && d.node != null)
+        "[node] is not allowed with profile = \"wallet-backend\", which runs no Lightning node: remove it."
+    ++ rule (isFull && d.lsps2 == null) "profile = \"full-lsp\" requires [lsps2] with the fee terms."
+    ++
+      rule (isNode && d.lsps2 != null)
+        "[lsps2] is not allowed with profile = \"${profile}\": only full-lsp serves LSPS2. Switching an existing full-lsp node off the fork onto upstream ldk-server is untested and unsafe (specs/05-ldk-server.md), so a node that has run the fork keeps profile = \"full-lsp\"."
+    ++ rule (
+      isWallet && d.lsps2 != null
+    ) "[lsps2] is not allowed with profile = \"wallet-backend\": only full-lsp serves LSPS2. Remove it."
+    ++ walletOnly "wallet_backend"
+    ++ walletOnly "backup"
+    ++ walletOnly "proxy"
+    ++
+      rule
+        (
+          (d.lsps2.client_trusts_lsp or null) == true
+          && (d.lsps2.existing_client_buys == null || d.lsps2.existing_client_buys == "splice_or_fail")
+        )
+        "lsps2.client_trusts_lsp = true requires lsps2.existing_client_buys = \"open\" or \"splice_or_open\": unset, it is \"splice_or_fail\", which the build refuses with client_trusts_lsp on."
+    ++
+      rule (network == "testnet4" && rgsEnable == true)
+        "wallet_backend.rgs.enable = true is not allowed with network = \"testnet4\", which RGS does not serve: remove it."
+    ++
+      rule (network == "testnet4" && rgsPeers != null)
+        "wallet_backend.rgs.peers is not allowed with network = \"testnet4\", which RGS does not serve: remove it."
+    ++
+      rule (network != "testnet4" && rgsPeers != null && rgsOff)
+        "wallet_backend.rgs.peers is set while RGS is off: set wallet_backend.rgs.enable = true, or remove peers."
+    ++ rule (
+      backupType == "posix" && backup.directory == null
+    ) "backup.type = \"posix\" requires backup.directory."
+    ++ rule (
+      backupType == "posix" && backup.s3 != null
+    ) "[backup.s3] is not allowed with backup.type = \"posix\": set backup.type = \"s3\", or remove it."
+    ++ rule (backupType == "s3" && backup.s3 == null) "backup.type = \"s3\" requires [backup.s3]."
+    ++ rule (
+      backupType == "s3" && !encrypted
+    ) "backup.type = \"s3\" requires backup.encryption.enable = true."
+    ++ rule (
+      backupType == "s3" && backup.directory != null
+    ) "backup.directory is not allowed with backup.type = \"s3\": set backup.s3.path_prefix instead."
+    ++ rule (
+      encrypted && passphrase == null
+    ) "backup.encryption.enable = true requires backup.encryption.passphrase_file."
+    ++
+      rule (!encrypted && passphrase != null)
+        "backup.encryption.passphrase_file is set while backup.encryption.enable = false: set it to true, or remove passphrase_file."
+    ++ rule (
+      network == "testnet4" && (d.proxy.enable or false) && d.proxy.rgs != null
+    ) "[proxy.rgs] is not allowed with network = \"testnet4\", which RGS does not serve: remove it.";
+}

@@ -1,0 +1,169 @@
+# Spec 11: The deployment file
+
+## Motivation
+
+An operator who wants one of spec 09's four hosts otherwise has to learn
+the service modules' options before the first build. One TOML file,
+`lsp.toml`, states the profile, the network and the few choices a
+deployment makes, and `nixosModules.deployment` turns it into those
+options. A file can be checked key by key, and a later tool can write it
+without writing Nix.
+
+Rejected:
+- A Nix attribute set as the input: the operator would need the module
+  system to read its errors, and any expression would be valid input.
+- A public `settings` option beside `configFile`: it would be a second way
+  to set what the profile and service options already set.
+- Secrets in the file: it is copied to the world-readable Nix store.
+
+## Behaviour
+
+With `services.lsp.deployment.configFile = null`, the default, the module
+must set nothing. `nixosModules.deployment` works without
+`nixosModules.default`.
+
+### Strictness
+
+- Evaluation must fail on any key the schema does not declare and on any
+  value of the wrong type, anywhere in the file, including under a table
+  that is off.
+- A key starting with `_` fails evaluation, as does a string where a
+  table belongs.
+- A required key that is absent fails evaluation.
+- Each rule under Profiles and Cross-key rules fails as an assertion that
+  names the TOML keys, and while one fails the module sets nothing else.
+
+### Keys
+
+`schema_version` (must be `1`), `profile` (`private-node`,
+`routing-node`, `wallet-backend` or `full-lsp`) and `network` (`mainnet`,
+`mutinynet`, `testnet4`, `signet` or `regtest`) are required. A new
+optional table keeps `schema_version = 1`.
+
+| Table | Keys | Sets |
+| ----- | ---- | ---- |
+| `[host]` | `hostname`, `hardened` (default true) | `networking.hostName` at priority 900; `profiles.hardenedHost.enable` |
+| `[bitcoind]` | `txindex`, `db_cache` | `bitcoind.<net>.txindex`, `.dbCache` |
+| `[bitcoind.p2p]` | `listen`, `port`, `bind`, `firewall_interfaces` | `bitcoind.<net>.p2p.*` |
+| `[node]` | `alias`, `announcement_addresses`, `bind_address`, `firewall_interfaces`, `log_level` | the profile's `alias`; announcement addresses through `profiles.routingNode` or `ldk-server.<net>`; the rest on `ldk-server.<net>` |
+| `[lsps2]` | `advertise_service` (default false); required `opening_fee_ppm`, `min_opening_fee_msat`, `min_payment_size_msat`, `max_payment_size_msat`, `over_provisioning_ppm` | `profiles.fullLsp.lsps2` |
+| `[lsps2]` | optional `min_channel_lifetime`, `max_client_to_self_delay`, `client_trusts_lsp`, `disable_client_reserve`, `existing_client_buys`, `inbound_splice_min_depth` | `ldk-server.<net>.lsps2.*`, only while its `lsps2.enable` is on |
+| `[wallet_backend.fulcrum]` | `enable` (default false) | `profiles.walletBackend.fulcrum.enable` |
+| `[wallet_backend.rgs]` | `enable`, `peers` | the profile's `rgs` |
+| `[backup]` | `type` (`posix`, the default, or `s3`), `directory` | the profile's `backupDir` |
+| `[backup.encryption]` | `enable` (default false), `passphrase_file` | `backup.encryption` of each cluster |
+| `[backup.s3]` | required `bucket`, `endpoint`, `region`, `key_file`, `secret_key_file`, `path_prefix`; `uri_style` (default `host`) | `backup.s3` of each cluster |
+| `[proxy]` | `enable` (default true), `bind_addresses`, `firewall_interfaces`, `http_redirect` | `proxy.*` |
+| `[proxy.acme]` | `enable` (default true), `accept_terms` (default false), `email`, `dns_provider`, `environment_file` | `proxy.acme.*` |
+| `[proxy.vss]`, `[proxy.esplora]`, `[proxy.rgs]` | required `domain`; `ssl_certificate`, `ssl_certificate_key`; `[proxy.vss]` also `max_request_body_size` (default 4194304) | the network's vhost; the body size on `vss-server.<net>` while the proxy is on |
+
+Option names are under `services.lsp`, `<net>` is the file's `network`,
+and each value has the type of the option it sets, except three that are
+narrower: `host.hostname` takes no `_`, `bitcoind.p2p.bind` is not empty,
+and `max_request_body_size` cannot be unset.
+
+A key without a default sets nothing when left out. A key with a default
+sets it whenever its outer table is present, `[host]` always counting as
+present: `hardened`, `advertise_service`, `fulcrum.enable`, `uri_style`,
+`proxy.enable`, `acme.enable`, `accept_terms` and, while the proxy is on
+and has `[proxy.vss]`, `max_request_body_size`. The exceptions are
+`backup.type = "posix"` and `encryption.enable = false`, which set
+nothing: they are the options' own defaults.
+
+Every value is set with `mkDefault` (`hostname` at priority 900), so a
+host's plain definition of the same option wins.
+
+### Profiles
+
+| | `private-node` | `routing-node` | `wallet-backend` | `full-lsp` |
+| - | - | - | - | - |
+| mainnet | refused | refused | allowed | refused |
+| `[node]` | without `alias` and `announcement_addresses` | `alias` required | refused | allowed |
+| `[lsps2]` | refused | refused | refused | required |
+| `[wallet_backend]`, `[backup]`, `[proxy]` | refused | refused | allowed | allowed |
+
+### Cross-key rules
+
+- `lsps2.client_trusts_lsp = true` requires `existing_client_buys` set to
+  `open` or `splice_or_open` (spec 05).
+- On testnet4, `wallet_backend.rgs.enable = true`,
+  `wallet_backend.rgs.peers` and an enabled proxy's `[proxy.rgs]` are
+  refused.
+- `wallet_backend.rgs.peers` is refused while RGS is off: `enable =
+  false`, or left out on regtest or signet.
+- `backup.type = "posix"` requires `directory` and refuses `[backup.s3]`.
+- `backup.type = "s3"` requires `[backup.s3]` and encryption, and refuses
+  `directory`.
+- `passphrase_file` is required with `encryption.enable = true` and
+  refused without it.
+
+### Backups
+
+A `[backup]` table with `posix` puts each cluster's repository under
+`directory` as spec 09 describes, and with `s3` enables each cluster's
+backup with `path` `<path_prefix>/vss-<net>-postgresql` or
+`<path_prefix>/rgs-<net>-postgresql`. `path_prefix` starts with `/`, has
+no trailing slash and cannot be `/` alone, so two deployments sharing a
+bucket can be told apart. Encryption applies to VSS and, while
+`rgs.<net>.enable` is on, to RGS.
+
+## Boundaries
+
+The module only sets options of the profiles and services; what they do is
+specs 01 to 10's. It reads nothing but the file.
+
+- `network` is changed in `lsp.toml` only. Overriding a profile's network
+  in Nix leaves the service settings on the file's network.
+- Listeners stay on loopback and no port opens unless `[node]`,
+  `[bitcoind.p2p]` or `[proxy]` says so.
+- A host turning `backup.type` back to `posix` in Nix must also clear the
+  file's `s3`, which takes `lib.mkForce null`.
+- The file has no key for a node's port or an S3 CA certificate. A host
+  sets those options in Nix.
+- Secret keys name files outside the Nix store, which the deployment
+  provides.
+
+## Failure modes
+
+- Changing `profile` from `full-lsp` to `private-node` or `routing-node` on
+  the same network moves a node that has run our fork onto upstream's
+  package over the same state directory. That is untested and unsafe
+  (spec 05). The module cannot see the state: it refuses `[lsps2]` under
+  those profiles with that warning, but a file with `[lsps2]` removed
+  evaluates.
+- `[bitcoind.p2p] listen = true` without `bind` makes Bitcoin Core listen
+  on every interface.
+- A wrong type or unknown key is reported by Nix under
+  `services.lsp.deployment._settings`, followed by the key's path in the
+  file.
+
+## Constraints
+
+The file and every value in it, other than the files it names, are
+readable by every local user through the Nix store.
+
+## Evidence
+
+Checked 2026-12-26 against nixpkgs `d33083e70a19`, which this flake locks,
+with Nix 2.35.6.
+
+- `types.submodule` sets `shorthandOnlyDefinesConfig`, so a definition
+  that is not an attribute set is imported as a module:
+  `lib/types.nix:1953-1958` and `:2161-2173`. A string holding a path
+  passes.
+- The module system rebuilds any type with `getSubModules` from its
+  modules, which drops a `check` added around a submodule:
+  `lib/modules.nix:1673-1684`. The schema's tables set `getSubModules` to
+  null.
+- `tests/deployment-assertions.nix`: a string naming a module file is
+  refused where a table belongs, a `[_module]` table is refused, and an
+  unknown key and a wrong type under a disabled `[proxy]` fail. It also
+  evaluates each profile's file under `tests/fixtures/`, each refusal
+  above, and the values each key sets.
+- `bitcoind.p2p.listen` with an empty `bind` passes Core no `-bind`
+  (`nix/bitcoind/module.nix`, `p2pBinds`), and Core then binds every
+  interface (spec 02).
+
+## Open questions
+
+None.

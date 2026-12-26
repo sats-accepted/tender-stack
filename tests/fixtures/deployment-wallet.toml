@@ -1,0 +1,6 @@
+schema_version = 1
+profile = "wallet-backend"
+network = "regtest"
+
+[backup]
+directory = "/mnt/backup"

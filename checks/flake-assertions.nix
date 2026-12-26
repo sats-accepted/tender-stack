@@ -17,6 +17,7 @@ let
   combined = pkgs.nixos [
     self.nixosModules.default
     self.nixosModules.bitcoind
+    self.nixosModules.deployment
     self.nixosModules.esplora
     self.nixosModules.fulcrum
     self.nixosModules.ldk-server
@@ -334,6 +335,7 @@ let
     testCombinedOptionsExist = {
       expr = lib.all (name: combined.options.services.lsp ? ${name}) [
         "bitcoind"
+        "deployment"
         "esplora"
         "fulcrum"
         "ldk-server"

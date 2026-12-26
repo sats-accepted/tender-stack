@@ -1,0 +1,889 @@
+# Spec 11: what lsp.toml sets, what it refuses and how strictly it is typed, evaluated without a VM.
+{ pkgs, module }:
+let
+  inherit (pkgs) lib;
+
+  evalFile =
+    configFile: extra:
+    (pkgs.nixos [
+      module
+      extra
+      {
+        services.lsp.deployment = { inherit configFile; };
+        system.stateVersion = lib.trivial.release;
+        boot.loader.grub.enable = false;
+        fileSystems."/" = {
+          device = "nodev";
+          fsType = "tmpfs";
+        };
+      }
+    ]).config;
+  evalToml = toml: evalFile (builtins.toFile "lsp.toml" toml);
+  fixture = name: evalFile (./fixtures + "/deployment-${name}.toml") { };
+
+  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  accepts = toml: (builtins.tryEval (builtins.deepSeq (failing (evalToml toml { })) true)).success;
+
+  enabled =
+    c:
+    lib.concatMap
+      (
+        service:
+        map (net: "${service}.${net}") (
+          lib.attrNames (lib.filterAttrs (_: v: v.enable) c.services.lsp.${service})
+        )
+      )
+      [
+        "bitcoind"
+        "esplora"
+        "fulcrum"
+        "ldk-server"
+        "rgs"
+        "vss-server"
+      ];
+
+  head = profile: network: ''
+    schema_version = 1
+    profile = "${profile}"
+    network = "${network}"
+  '';
+
+  lsps2 = ''
+    [lsps2]
+    opening_fee_ppm = 10000
+    min_opening_fee_msat = 0
+    min_payment_size_msat = 1010102
+    max_payment_size_msat = 250000000
+    over_provisioning_ppm = 1000000
+  '';
+  full = network: head "full-lsp" network + lsps2;
+  wallet = head "wallet-backend";
+
+  posix = ''
+    [backup]
+    directory = "/mnt/backup"
+  '';
+  encryption = ''
+    [backup.encryption]
+    enable = true
+    passphrase_file = "/run/secrets/pass"
+  '';
+  s3Table = ''
+    [backup.s3]
+    bucket = "lsp-backups"
+    endpoint = "s3.example.test"
+    region = "us-east-1"
+    key_file = "/run/secrets/key"
+    secret_key_file = "/run/secrets/secret"
+    path_prefix = "/node-a"
+  '';
+  s3 = ''
+    [backup]
+    type = "s3"
+  ''
+  + encryption
+  + s3Table;
+
+  vhost = kind: ''
+    [proxy.${kind}]
+    domain = "${kind}.example.test"
+    ssl_certificate = "/etc/ssl/certs/${kind}.crt"
+    ssl_certificate_key = "/run/secrets/${kind}.key"
+  '';
+  proxy = ''
+    [proxy.acme]
+    enable = false
+  '';
+
+  # A string naming a module file, where a table belongs.
+  moduleString = builtins.unsafeDiscardStringContext (toString (builtins.toFile "module.nix" "{ }"));
+
+  clientTrusts =
+    buys:
+    full "regtest"
+    + ''
+      client_trusts_lsp = true
+      ${lib.optionalString (buys != null) "existing_client_buys = \"${buys}\""}
+    '';
+
+  notOffered =
+    profile:
+    "lsp.toml: network = \"mainnet\" is not offered with profile = \"${profile}\", since ldk-server has no mainnet instance: set network to mutinynet, testnet4, signet or regtest.";
+  walletOnly =
+    profile: name:
+    "lsp.toml: [${name}] is not allowed with profile = \"${profile}\": use wallet-backend or full-lsp, or remove it.";
+  forked =
+    profile:
+    "lsp.toml: [lsps2] is not allowed with profile = \"${profile}\": only full-lsp serves LSPS2. Switching an existing full-lsp node off the fork onto upstream ldk-server is untested and unsafe (specs/05-ldk-server.md), so a node that has run the fork keeps profile = \"full-lsp\".";
+  clientTrustsRefusal = "lsp.toml: lsps2.client_trusts_lsp = true requires lsps2.existing_client_buys = \"open\" or \"splice_or_open\": unset, it is \"splice_or_fail\", which the build refuses with client_trusts_lsp on.";
+  testnet4Rgs =
+    key:
+    "lsp.toml: ${key} is not allowed with network = \"testnet4\", which RGS does not serve: remove it.";
+  peersRefusal = "lsp.toml: wallet_backend.rgs.peers is set while RGS is off: set wallet_backend.rgs.enable = true, or remove peers.";
+
+  peer = "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735";
+  peers = ''
+    peers = ["${peer}"]
+  '';
+
+  # Each broken file, beside the messages it must be refused with.
+  refused = {
+    mainnetPrivate = [
+      (head "private-node" "mainnet")
+      [ (notOffered "private-node") ]
+    ];
+    mainnetRouting = [
+      (head "routing-node" "mainnet" + "[node]\nalias = \"a\"\n")
+      [ (notOffered "routing-node") ]
+    ];
+    mainnetFull = [
+      (full "mainnet")
+      [ (notOffered "full-lsp") ]
+    ];
+    routingWithoutAlias = [
+      (head "routing-node" "regtest")
+      [
+        "lsp.toml: profile = \"routing-node\" requires node.alias: a node without one cannot announce a channel."
+      ]
+    ];
+    privateAlias = [
+      (head "private-node" "regtest" + "[node]\nalias = \"a\"\n")
+      [
+        "lsp.toml: node.alias is not allowed with profile = \"private-node\", whose node stays unannounced: remove it, or set profile = \"routing-node\"."
+      ]
+    ];
+    privateAnnouncement = [
+      (head "private-node" "regtest" + "[node]\nannouncement_addresses = []\n")
+      [
+        "lsp.toml: node.announcement_addresses is not allowed with profile = \"private-node\", whose node stays unannounced: remove it, or set profile = \"routing-node\"."
+      ]
+    ];
+    walletNode = [
+      (wallet "regtest" + "[node]\n")
+      [
+        "lsp.toml: [node] is not allowed with profile = \"wallet-backend\", which runs no Lightning node: remove it."
+      ]
+    ];
+    fullWithoutTerms = [
+      (head "full-lsp" "regtest")
+      [ "lsp.toml: profile = \"full-lsp\" requires [lsps2] with the fee terms." ]
+    ];
+    privateTerms = [
+      (head "private-node" "regtest" + lsps2)
+      [ (forked "private-node") ]
+    ];
+    routingTerms = [
+      (head "routing-node" "regtest" + "[node]\nalias = \"a\"\n" + lsps2)
+      [ (forked "routing-node") ]
+    ];
+    walletTerms = [
+      (wallet "regtest" + lsps2)
+      [
+        "lsp.toml: [lsps2] is not allowed with profile = \"wallet-backend\": only full-lsp serves LSPS2. Remove it."
+      ]
+    ];
+    privateWalletTables = [
+      (head "private-node" "regtest" + "[wallet_backend]\n[proxy]\n" + posix)
+      (map (walletOnly "private-node") [
+        "wallet_backend"
+        "backup"
+        "proxy"
+      ])
+    ];
+    routingWalletTables = [
+      (head "routing-node" "regtest" + "[node]\nalias = \"a\"\n[wallet_backend]\n[proxy]\n" + posix)
+      (map (walletOnly "routing-node") [
+        "wallet_backend"
+        "backup"
+        "proxy"
+      ])
+    ];
+    clientTrustsUnset = [
+      (clientTrusts null)
+      [ clientTrustsRefusal ]
+    ];
+    clientTrustsSpliceOrFail = [
+      (clientTrusts "splice_or_fail")
+      [ clientTrustsRefusal ]
+    ];
+    testnet4Rgs = [
+      (wallet "testnet4" + "[wallet_backend.rgs]\nenable = true\n")
+      [ (testnet4Rgs "wallet_backend.rgs.enable = true") ]
+    ];
+    testnet4Peers = [
+      (wallet "testnet4" + "[wallet_backend.rgs]\n" + peers)
+      [ (testnet4Rgs "wallet_backend.rgs.peers") ]
+    ];
+    peersDisabled = [
+      (wallet "mutinynet" + "[wallet_backend.rgs]\nenable = false\n" + peers)
+      [ peersRefusal ]
+    ];
+    peersRegtestDefault = [
+      (wallet "regtest" + "[wallet_backend.rgs]\n" + peers)
+      [ peersRefusal ]
+    ];
+    peersSignetDefault = [
+      (full "signet" + "[wallet_backend.rgs]\n" + peers)
+      [ peersRefusal ]
+    ];
+    posixWithoutDirectory = [
+      (wallet "regtest" + "[backup]\n")
+      [ "lsp.toml: backup.type = \"posix\" requires backup.directory." ]
+    ];
+    posixWithS3 = [
+      (wallet "regtest" + posix + s3Table)
+      [
+        "lsp.toml: [backup.s3] is not allowed with backup.type = \"posix\": set backup.type = \"s3\", or remove it."
+      ]
+    ];
+    s3WithoutTable = [
+      (wallet "regtest" + "[backup]\ntype = \"s3\"\n" + encryption)
+      [ "lsp.toml: backup.type = \"s3\" requires [backup.s3]." ]
+    ];
+    s3Plaintext = [
+      (wallet "regtest" + "[backup]\ntype = \"s3\"\n" + s3Table)
+      [ "lsp.toml: backup.type = \"s3\" requires backup.encryption.enable = true." ]
+    ];
+    s3WithDirectory = [
+      (wallet "regtest" + "[backup]\ntype = \"s3\"\ndirectory = \"/mnt/backup\"\n" + encryption + s3Table)
+      [
+        "lsp.toml: backup.directory is not allowed with backup.type = \"s3\": set backup.s3.path_prefix instead."
+      ]
+    ];
+    encryptionWithoutPassphrase = [
+      (wallet "regtest" + posix + "[backup.encryption]\nenable = true\n")
+      [ "lsp.toml: backup.encryption.enable = true requires backup.encryption.passphrase_file." ]
+    ];
+    passphraseWithoutEncryption = [
+      (wallet "regtest" + posix + "[backup.encryption]\npassphrase_file = \"/run/secrets/pass\"\n")
+      [
+        "lsp.toml: backup.encryption.passphrase_file is set while backup.encryption.enable = false: set it to true, or remove passphrase_file."
+      ]
+    ];
+    testnet4ProxyRgs = [
+      (wallet "testnet4" + proxy + vhost "rgs")
+      [ (testnet4Rgs "[proxy.rgs]") ]
+    ];
+  };
+
+  # Each rejected file, beside a twin that differs only in the mistake.
+  strict =
+    let
+      off = head "wallet-backend" "regtest" + "[proxy]\nenable = false\n";
+    in
+    {
+      unknownUnderDisabled = [
+        (off + "[proxy.acme]\nnope = 1\n")
+        (off + "[proxy.acme]\nenable = false\n")
+      ];
+      typeUnderDisabled = [
+        (off + "http_redirect = \"no\"\n")
+        (off + "http_redirect = false\n")
+      ];
+      unknownTopLevel = [
+        (wallet "regtest" + "nope = 1\n")
+        (wallet "regtest")
+      ];
+      schemaVersion = [
+        (lib.replaceStrings [ "schema_version = 1" ] [ "schema_version = 2" ] (wallet "regtest"))
+        (wallet "regtest")
+      ];
+      moduleKey = [
+        (wallet "regtest" + "[_module]\ncheck = false\n")
+        (wallet "regtest" + "[host]\n")
+      ];
+      stringForTable = [
+        (wallet "regtest" + "host = \"${moduleString}\"\n")
+        (wallet "regtest" + "[host]\n")
+      ];
+      stringForOptionalTable = [
+        (wallet "regtest" + "backup = \"${moduleString}\"\n")
+        (wallet "regtest")
+      ];
+      secretInStore = [
+        (
+          wallet "regtest"
+          + posix
+          + "[backup.encryption]\nenable = true\npassphrase_file = \"${moduleString}\"\n"
+        )
+        (wallet "regtest" + posix + encryption)
+      ];
+    };
+
+  backupFacts =
+    c: net:
+    lib.genAttrs [ "vss-server" "rgs" ] (
+      service:
+      let
+        inherit (c.services.lsp.${service}.${net}) backup;
+      in
+      {
+        inherit (backup) enable type directory;
+        inherit (backup.encryption) passphraseFile;
+        encrypted = backup.encryption.enable;
+        path = backup.s3.path or null;
+      }
+    );
+
+  wrong = lib.runTests {
+    testPrivateFixture = {
+      expr =
+        let
+          c = fixture "private";
+          node = c.services.lsp.ldk-server.regtest;
+        in
+        {
+          enabled = enabled c;
+          failing = failing c;
+          inherit (node) alias;
+          lsps2 = node.lsps2.enable;
+          hardened = c.services.lsp.profiles.hardenedHost.enable;
+          status = c.services.lsp.status.enable;
+        };
+      expected = {
+        enabled = [
+          "bitcoind.regtest"
+          "ldk-server.regtest"
+        ];
+        failing = [ ];
+        alias = null;
+        lsps2 = false;
+        hardened = true;
+        status = true;
+      };
+    };
+
+    testRoutingFixture = {
+      expr =
+        let
+          c = fixture "routing";
+        in
+        {
+          enabled = enabled c;
+          failing = failing c;
+          inherit (c.services.lsp.ldk-server.regtest) alias announcementAddresses;
+        };
+      expected = {
+        enabled = [
+          "bitcoind.regtest"
+          "ldk-server.regtest"
+        ];
+        failing = [ ];
+        alias = "routing";
+        announcementAddresses = [ "203.0.113.10:9735" ];
+      };
+    };
+
+    testWalletFixture = {
+      expr =
+        let
+          c = fixture "wallet";
+        in
+        {
+          enabled = enabled c;
+          failing = failing c;
+          backup = c.services.lsp.vss-server.regtest.backup.directory;
+        };
+      expected = {
+        enabled = [
+          "bitcoind.regtest"
+          "esplora.regtest"
+          "vss-server.regtest"
+        ];
+        failing = [ ];
+        backup = "/mnt/backup/vss-regtest-postgresql";
+      };
+    };
+
+    testFullFixture = {
+      expr =
+        let
+          c = fixture "full";
+          node = c.services.lsp.ldk-server.regtest;
+        in
+        {
+          enabled = enabled c;
+          failing = failing c;
+          backup = c.services.lsp.vss-server.regtest.backup.directory;
+          inherit (node) rgsServerUrl;
+          terms = {
+            inherit (node.lsps2)
+              enable
+              advertiseService
+              openingFeePpm
+              minOpeningFeeMsat
+              minPaymentSizeMsat
+              maxPaymentSizeMsat
+              overProvisioningPpm
+              ;
+          };
+        };
+      expected = {
+        enabled = [
+          "bitcoind.regtest"
+          "esplora.regtest"
+          "ldk-server.regtest"
+          "vss-server.regtest"
+        ];
+        failing = [ ];
+        backup = "/mnt/backup/vss-regtest-postgresql";
+        rgsServerUrl = null;
+        terms = {
+          enable = true;
+          advertiseService = false;
+          openingFeePpm = 10000;
+          minOpeningFeeMsat = 0;
+          minPaymentSizeMsat = 1010102;
+          maxPaymentSizeMsat = 250000000;
+          overProvisioningPpm = 1000000;
+        };
+      };
+    };
+
+    testServiceKeys = {
+      expr =
+        let
+          c = evalToml (
+            full "regtest"
+            + ''
+              advertise_service = true
+              min_channel_lifetime = 100
+              max_client_to_self_delay = 200
+              client_trusts_lsp = false
+              disable_client_reserve = false
+              existing_client_buys = "open"
+              inbound_splice_min_depth = 3
+              [bitcoind]
+              txindex = true
+              db_cache = 512
+              [bitcoind.p2p]
+              listen = true
+              port = 12345
+              bind = ["127.0.0.2"]
+              [node]
+              alias = "full"
+              announcement_addresses = ["203.0.113.10:9735"]
+              bind_address = "127.0.0.3"
+              log_level = "Debug"
+              [wallet_backend.fulcrum]
+              enable = true
+              [wallet_backend.rgs]
+              enable = true
+              ${peers}
+            ''
+          ) { };
+          btc = c.services.lsp.bitcoind.regtest;
+          node = c.services.lsp.ldk-server.regtest;
+        in
+        {
+          failing = failing c;
+          bitcoind = {
+            inherit (btc) txindex dbCache;
+            inherit (btc.p2p) listen port bind;
+          };
+          node = {
+            inherit (node)
+              alias
+              announcementAddresses
+              bindAddress
+              logLevel
+              ;
+          };
+          lsps2 = {
+            inherit (node.lsps2)
+              advertiseService
+              minChannelLifetime
+              maxClientToSelfDelay
+              clientTrustsLsp
+              disableClientReserve
+              existingClientBuys
+              inboundSpliceMinDepth
+              ;
+          };
+          fulcrum = c.services.lsp.fulcrum.regtest.enable;
+          rgs = {
+            inherit (c.services.lsp.rgs.regtest) enable peers;
+          };
+        };
+      expected = {
+        failing = [ ];
+        bitcoind = {
+          txindex = true;
+          dbCache = 512;
+          listen = true;
+          port = 12345;
+          bind = [ "127.0.0.2" ];
+        };
+        node = {
+          alias = "full";
+          announcementAddresses = [ "203.0.113.10:9735" ];
+          bindAddress = "127.0.0.3";
+          logLevel = "Debug";
+        };
+        lsps2 = {
+          advertiseService = true;
+          minChannelLifetime = 100;
+          maxClientToSelfDelay = 200;
+          clientTrustsLsp = false;
+          disableClientReserve = false;
+          existingClientBuys = "open";
+          inboundSpliceMinDepth = 3;
+        };
+        fulcrum = true;
+        rgs = {
+          enable = true;
+          peers = [ peer ];
+        };
+      };
+    };
+
+    testWalletRouting = {
+      expr =
+        let
+          c = evalToml (
+            wallet "regtest"
+            + "[host]\nhardened = false\n[wallet_backend.fulcrum]\nenable = true\n"
+            + "[wallet_backend.rgs]\nenable = true\n"
+            + peers
+          ) { };
+        in
+        {
+          failing = failing c;
+          hardened = c.services.lsp.profiles.hardenedHost.enable;
+          fulcrum = c.services.lsp.fulcrum.regtest.enable;
+          rgs = {
+            inherit (c.services.lsp.rgs.regtest) enable peers;
+          };
+        };
+      expected = {
+        failing = [ ];
+        hardened = false;
+        fulcrum = true;
+        rgs = {
+          enable = true;
+          peers = [ peer ];
+        };
+      };
+    };
+
+    testExposedListeners = {
+      expr =
+        let
+          c = evalToml (
+            head "private-node" "regtest"
+            + ''
+              [bitcoind.p2p]
+              listen = true
+              firewall_interfaces = ["eth0"]
+              [node]
+              bind_address = "0.0.0.0"
+              firewall_interfaces = ["eth1"]
+            ''
+          ) { };
+        in
+        {
+          failing = failing c;
+          bitcoind = c.services.lsp.bitcoind.regtest.p2p.firewall.interfaces;
+          node = c.services.lsp.ldk-server.regtest.firewall.interfaces;
+        };
+      expected = {
+        failing = [ ];
+        bitcoind = [ "eth0" ];
+        node = [ "eth1" ];
+      };
+    };
+
+    testUnset = {
+      expr =
+        let
+          c = evalFile null { };
+        in
+        {
+          enabled = enabled c;
+          failing = failing c;
+          inherit (c.networking) hostName;
+          hardened = c.services.lsp.profiles.hardenedHost.enable;
+          proxy = c.services.lsp.proxy.enable;
+          status = c.services.lsp.status.enable;
+        };
+      expected = {
+        enabled = [ ];
+        failing = [ ];
+        hostName = "nixos";
+        hardened = false;
+        proxy = false;
+        status = false;
+      };
+    };
+
+    testProblems = {
+      expr = lib.mapAttrs (_: case: failing (evalToml (lib.head case) { })) refused;
+      expected = lib.mapAttrs (_: lib.last) refused;
+    };
+
+    testClientTrustsWithBesideChannels = {
+      expr = lib.genAttrs [ "open" "splice_or_open" ] (buys: failing (evalToml (clientTrusts buys) { }));
+      expected = {
+        open = [ ];
+        splice_or_open = [ ];
+      };
+    };
+
+    testStrict = {
+      expr = lib.mapAttrs (_: map accepts) strict;
+      expected = lib.mapAttrs (_: _: [
+        false
+        true
+      ]) strict;
+    };
+
+    testOtherNetworks = {
+      expr = {
+        mainnet = failing (evalToml (wallet "mainnet" + posix + encryption) { });
+        testnet4 = failing (evalToml (wallet "testnet4" + posix + encryption) { });
+        disabledProxy = failing (
+          evalToml (wallet "testnet4" + "[proxy]\nenable = false\n" + vhost "rgs") { }
+        );
+      };
+      expected = {
+        mainnet = [ ];
+        testnet4 = [ ];
+        disabledProxy = [ ];
+      };
+    };
+
+    testEncryptedPosix = {
+      expr =
+        let
+          c = evalToml (full "mutinynet" + posix + encryption) { };
+        in
+        {
+          failing = failing c;
+          backup = backupFacts c "mutinynet";
+        };
+      expected = {
+        failing = [ ];
+        backup = lib.genAttrs [ "vss-server" "rgs" ] (service: {
+          enable = true;
+          type = "posix";
+          directory = "/mnt/backup/${if service == "rgs" then "rgs" else "vss"}-mutinynet-postgresql";
+          passphraseFile = "/run/secrets/pass";
+          encrypted = true;
+          path = null;
+        });
+      };
+    };
+
+    testS3 = {
+      expr =
+        let
+          c = evalToml (full "mutinynet" + s3 + "uri_style = \"path\"\n") {
+            services.lsp.vss-server.mutinynet.backup.s3.region = "eu-west-1";
+          };
+          vss = c.services.lsp.vss-server.mutinynet.backup.s3;
+        in
+        {
+          failing = failing c;
+          backup = backupFacts c "mutinynet";
+          timers = map (cluster: c.systemd.timers ? "${cluster}-backup") [
+            "vss-mutinynet-postgresql"
+            "rgs-mutinynet-postgresql"
+          ];
+          overridden = {
+            inherit (vss)
+              region
+              bucket
+              endpoint
+              keyFile
+              secretKeyFile
+              uriStyle
+              ;
+          };
+        };
+      expected = {
+        failing = [ ];
+        backup = lib.genAttrs [ "vss-server" "rgs" ] (service: {
+          enable = true;
+          type = "s3";
+          directory = null;
+          passphraseFile = "/run/secrets/pass";
+          encrypted = true;
+          path = "/node-a/${if service == "rgs" then "rgs" else "vss"}-mutinynet-postgresql";
+        });
+        timers = [
+          true
+          true
+        ];
+        overridden = {
+          region = "eu-west-1";
+          bucket = "lsp-backups";
+          endpoint = "s3.example.test";
+          keyFile = "/run/secrets/key";
+          secretKeyFile = "/run/secrets/secret";
+          uriStyle = "path";
+        };
+      };
+    };
+
+    testProxy = {
+      expr =
+        let
+          file = extra: wallet "regtest" + proxy + vhost "vss" + extra;
+          c = evalToml (file "") { };
+          custom = evalToml (file "max_request_body_size = 1048576\n") { };
+        in
+        {
+          failing = failing c;
+          default = c.services.lsp.vss-server.regtest.maxRequestBodySize;
+          custom = custom.services.lsp.vss-server.regtest.maxRequestBodySize;
+          inherit (c.services.lsp.proxy.vss.regtest) enable domain;
+          rgsOff = failing (evalToml (wallet "regtest" + proxy + vhost "rgs") { });
+        };
+      expected = {
+        failing = [ ];
+        default = 4194304;
+        custom = 1048576;
+        enable = true;
+        domain = "vss.example.test";
+        rgsOff = [
+          "services.lsp.proxy.rgs.regtest requires its backend service to be enabled: set services.lsp.rgs.regtest.enable = true."
+        ];
+      };
+    };
+
+    testProxyAcme = {
+      expr =
+        let
+          c = evalToml (
+            wallet "regtest"
+            + "[wallet_backend.rgs]\nenable = true\n"
+            + peers
+            + ''
+              [proxy]
+              bind_addresses = ["0.0.0.0"]
+              firewall_interfaces = ["eth0"]
+              http_redirect = true
+              [proxy.acme]
+              accept_terms = true
+              email = "ops@example.test"
+              dns_provider = "cloudflare"
+              environment_file = "/run/secrets/acme-env"
+              [proxy.esplora]
+              domain = "esplora.example.test"
+              [proxy.rgs]
+              domain = "rgs.example.test"
+            ''
+          ) { };
+          inherit (c.services.lsp) proxy;
+        in
+        {
+          failing = failing c;
+          inherit (proxy) enable bindAddresses httpRedirect;
+          interfaces = proxy.firewall.interfaces;
+          acme = {
+            inherit (proxy.acme)
+              enable
+              acceptTerms
+              email
+              dnsProvider
+              environmentFile
+              ;
+          };
+          esplora = {
+            inherit (proxy.esplora.regtest) enable domain;
+          };
+          rgs = {
+            inherit (proxy.rgs.regtest) enable domain;
+          };
+        };
+      expected = {
+        failing = [ ];
+        enable = true;
+        bindAddresses = [ "0.0.0.0" ];
+        httpRedirect = true;
+        interfaces = [ "eth0" ];
+        acme = {
+          enable = true;
+          acceptTerms = true;
+          email = "ops@example.test";
+          dnsProvider = "cloudflare";
+          environmentFile = "/run/secrets/acme-env";
+        };
+        esplora = {
+          enable = true;
+          domain = "esplora.example.test";
+        };
+        rgs = {
+          enable = true;
+          domain = "rgs.example.test";
+        };
+      };
+    };
+
+    testProxyCertificates = {
+      expr =
+        let
+          c = evalToml (
+            wallet "regtest"
+            + "[wallet_backend.rgs]\nenable = true\n"
+            + peers
+            + proxy
+            + lib.concatMapStrings vhost [
+              "vss"
+              "esplora"
+              "rgs"
+            ]
+          ) { };
+        in
+        {
+          failing = failing c;
+          certificates = lib.genAttrs [ "vss" "esplora" "rgs" ] (kind: {
+            inherit (c.services.lsp.proxy.${kind}.regtest) sslCertificate sslCertificateKey;
+          });
+        };
+      expected = {
+        failing = [ ];
+        certificates = lib.genAttrs [ "vss" "esplora" "rgs" ] (kind: {
+          sslCertificate = "/etc/ssl/certs/${kind}.crt";
+          sslCertificateKey = "/run/secrets/${kind}.key";
+        });
+      };
+    };
+
+    testLsps2OffLeavesNoTerms = {
+      expr = failing (
+        evalToml (
+          full "regtest"
+          + ''
+            min_channel_lifetime = 100
+            client_trusts_lsp = false
+            existing_client_buys = "open"
+            inbound_splice_min_depth = 3
+          ''
+        ) { services.lsp.ldk-server.regtest.lsps2.enable = false; }
+      );
+      expected = [ ];
+    };
+
+    testHostname = {
+      expr =
+        let
+          toml = wallet "regtest" + "[host]\nhostname = \"node-a\"\n";
+        in
+        {
+          overDefault = (evalToml toml { networking.hostName = lib.mkDefault ""; }).networking.hostName;
+          underHost = (evalToml toml { networking.hostName = "host-wins"; }).networking.hostName;
+        };
+      expected = {
+        overDefault = "node-a";
+        underHost = "host-wins";
+      };
+    };
+  };
+in
+pkgs.runCommand "deployment-assertions" { } (
+  if wrong == [ ] then
+    "touch $out"
+  else
+    "echo ${lib.escapeShellArg (builtins.toJSON wrong)} >&2; exit 1"
+)
