@@ -9,7 +9,10 @@ fn generate(args: &[&str]) -> Result<Deployment, E> {
     let mut all = vec!["--non-interactive", "--toml-only", "-"];
     all.extend(args);
     run(&all).map(|c| match c {
-        Command::Generate { deployment, .. } => *deployment,
+        Command::Write {
+            source: Source::Flags(deployment),
+            ..
+        } => *deployment,
         other => panic!("{other:?}"),
     })
 }
@@ -43,11 +46,14 @@ fn output_target() {
         let mut all = args.to_vec();
         all.extend(["--profile", "private-node", "--network", "regtest"]);
         match run(&all) {
-            Ok(Command::Generate { output, .. }) => output,
+            Ok(Command::Write { target, .. }) => target,
             other => panic!("{other:?}"),
         }
     };
-    let file = |p: &str| Output::File(PathBuf::from(p));
+    let file = |p: &str| Target::File {
+        path: PathBuf::from(p),
+        overwrite: Overwrite::Refuse,
+    };
     assert_eq!(
         output(&["--non-interactive", "--toml-only"]),
         file("lsp.toml")
@@ -58,7 +64,7 @@ fn output_target() {
     );
     assert_eq!(
         output(&["--non-interactive", "--toml-only", "-"]),
-        Output::Stdout
+        Target::Stdout
     );
     assert_eq!(
         output(&["--non-interactive", "--toml-only", "a.toml"]),
@@ -80,9 +86,63 @@ fn modes() {
             Err(E::UnexpectedValue { flag })
         );
     }
-    assert_eq!(run(&[]), Err(E::ScaffoldUnavailable));
-    assert_eq!(run(&["somewhere"]), Err(E::ScaffoldUnavailable));
-    assert_eq!(run(&["--toml-only"]), Err(E::InteractiveUnavailable));
+    assert_eq!(run(&[]), Err(E::MissingTarget));
+    assert_eq!(run(&[""]), Err(E::MissingTarget));
+    let asks = |target| {
+        Ok(Command::Write {
+            source: Source::Questions,
+            target,
+            downgrade: Downgrade::Refuse,
+        })
+    };
+    let repository = |overwrite, git| Target::Repository {
+        dir: PathBuf::from("somewhere"),
+        overwrite,
+        git,
+    };
+    assert_eq!(
+        run(&["somewhere"]),
+        asks(repository(Overwrite::Refuse, Git::Stage))
+    );
+    assert_eq!(
+        run(&["--force", "somewhere", "--no-git"]),
+        asks(repository(Overwrite::Force, Git::Skip))
+    );
+    assert_eq!(
+        run(&["somewhere", "--profile", "full-lsp"]),
+        Err(E::FlagRequires {
+            flag: "--profile",
+            requires: "--non-interactive"
+        })
+    );
+    assert_eq!(
+        run(&["somewhere", "--allow-fork-downgrade"]),
+        Err(E::FlagRequires {
+            flag: "--allow-fork-downgrade",
+            requires: "--force"
+        })
+    );
+    assert!(matches!(
+        run(&["somewhere", "--force", "--allow-fork-downgrade"]),
+        Ok(Command::Write {
+            downgrade: Downgrade::Allow,
+            ..
+        })
+    ));
+    assert_eq!(
+        run(&["--toml-only", "--no-git"]),
+        Err(E::ConflictingFlags {
+            first: "--no-git",
+            second: "--toml-only"
+        })
+    );
+    assert_eq!(
+        run(&["--toml-only", "-", "--force"]),
+        Err(E::ConflictingFlags {
+            first: "--force",
+            second: "--toml-only -"
+        })
+    );
     assert_eq!(
         run(&["somewhere", "--toml-only", "-"]),
         Err(E::ConflictingFlags {

@@ -6,6 +6,10 @@ described by `lsp.toml`.
 
 ## Quickstart
 
+A repository made with `lsp-init` already has its `lsp.toml` and, unless
+made with `--no-git`, a git repository with its files staged: skip to
+`nix develop`. By hand instead:
+
 ```sh
 nix flake init -t github:amackillop/lightning-service-provider
 git init && git add -A   # right away: the flake sees only files git tracks

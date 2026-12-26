@@ -93,11 +93,122 @@ fn an_invalid_deployment_writes_nothing() {
 fn a_usage_error_exits_2() {
     let dir = Scratch::new("usage");
     assert_eq!(
-        run(&dir, &["--toml-only"]),
+        run(&dir, &[]),
         (
             Some(2),
             String::new(),
-            "lsp-init: --non-interactive is required: lsp-init asks no questions\n".into()
+            "lsp-init: name the directory to create, or pass --toml-only\n".into()
+        )
+    );
+}
+
+#[test]
+fn questions_need_a_terminal() {
+    let dir = Scratch::new("tty");
+    for args in [&["repo"][..], &["--toml-only"]] {
+        assert_eq!(
+            run(&dir, args),
+            (
+                Some(2),
+                String::new(),
+                "lsp-init: standard input is not a terminal: pass --non-interactive\n".into()
+            )
+        );
+    }
+    assert!(!dir.0.join("repo").exists());
+    assert!(!dir.0.join("lsp.toml").exists());
+}
+
+fn scaffold<'a>(profile: &'a str, rest: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "repo",
+        "--non-interactive",
+        "--network",
+        "regtest",
+        "--profile",
+        profile,
+    ];
+    if profile == "full-lsp" {
+        args.extend(["--lsps2-preset", "default"]);
+    }
+    args.extend(rest);
+    args
+}
+
+#[test]
+fn a_scaffold_ignores_git_variables() {
+    let dir = Scratch::new("git-env");
+    let output = Command::new(env!("CARGO_BIN_EXE_lsp-init"))
+        .args(scaffold("private-node", &[]))
+        .current_dir(&dir.0)
+        .env("GIT_DIR", dir.0.join("elsewhere"))
+        .env("GIT_WORK_TREE", &dir.0)
+        .env("GIT_INDEX_FILE", dir.0.join("index"))
+        .stdin(Stdio::null())
+        .output()
+        .expect("lsp-init runs");
+    assert!(output.status.success(), "{output:?}");
+    assert!(dir.0.join("repo/.git/index").exists());
+    assert!(!dir.0.join("elsewhere").exists());
+    assert!(!dir.0.join("index").exists());
+}
+
+#[test]
+fn a_fork_downgrade_needs_its_flag() {
+    let dir = Scratch::new("fork");
+    assert_eq!(
+        run(&dir, &scaffold("full-lsp", &[])),
+        (Some(0), String::new(), String::new())
+    );
+    let path = dir.0.join("repo/lsp.toml");
+    let full = fs::read_to_string(&path).expect("lsp.toml");
+
+    let (code, _, stderr) = run(&dir, &scaffold("private-node", &["--force"]));
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.starts_with(
+            "lsp-init: refusing to replace repo/lsp.toml: the existing file is full-lsp:"
+        ),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&path).expect("lsp.toml"), full);
+
+    let allowed = scaffold("private-node", &["--force", "--allow-fork-downgrade"]);
+    assert_eq!(run(&dir, &allowed).0, Some(0));
+    let written = fs::read_to_string(&path).expect("lsp.toml");
+    assert!(
+        written.contains("profile = \"private-node\"\n"),
+        "{written}"
+    );
+}
+
+#[test]
+fn toml_only_force_keeps_the_fork_guard() {
+    let dir = Scratch::new("toml-fork");
+    let path = dir.0.join("lsp.toml");
+    fs::write(&path, "profile = \"full-lsp\"\n").expect("writes");
+    let mut args = PRIVATE.to_vec();
+    args.push("--force");
+    assert_eq!(run(&dir, &args).0, Some(1));
+    assert_eq!(
+        fs::read_to_string(&path).expect("lsp.toml"),
+        "profile = \"full-lsp\"\n"
+    );
+    args.push("--allow-fork-downgrade");
+    assert_eq!(run(&dir, &args), (Some(0), String::new(), String::new()));
+}
+
+#[test]
+fn force_reports_untracked_kept_files() {
+    let dir = Scratch::new("notice");
+    fs::create_dir(dir.0.join("repo")).expect("a directory");
+    fs::write(dir.0.join("repo/host.nix"), "{ }").expect("writes");
+    assert_eq!(
+        run(&dir, &scaffold("private-node", &["--force"])),
+        (
+            Some(0),
+            String::new(),
+            "lsp-init: kept files that git does not track, which the flake cannot see. Add them with:\n  git -C repo add -f -- host.nix\n".into()
         )
     );
 }

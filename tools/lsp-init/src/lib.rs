@@ -1,6 +1,12 @@
-//! Spec 11: the pure core of `lsp-init`.
+//! Spec 11: `lsp-init`, a pure core and the thin effects around it.
 
 pub mod cli;
+pub mod detect;
 pub mod model;
+pub mod prompt;
 pub mod render;
+pub mod scaffold;
 pub mod validate;
+
+#[cfg(test)]
+mod test_dir;

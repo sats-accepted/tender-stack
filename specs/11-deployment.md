@@ -109,12 +109,50 @@ bucket can be told apart. Encryption applies to VSS and, while
 
 ### lsp-init
 
-`packages.<system>.lsp-init` writes an `lsp.toml` from its flags, as
-`lsp-init --non-interactive --toml-only [path|-]`, without writing Nix.
-The path defaults to `lsp.toml` and `-` is stdout. `--help` lists the
-flags.
+`packages.<system>.lsp-init` writes a deployment without writing Nix.
+`lsp-init <dir>` makes its repository from `templates/default`, and
+`lsp-init --toml-only [path|-]` writes `lsp.toml` alone, where the path
+defaults to `lsp.toml` and `-` is stdout. `--help` lists the flags.
 
-- It refuses to write over an existing file or symlink.
+Without `--non-interactive` it asks for the deployment:
+
+- Questions go to stderr, and only those of the chosen profile are asked.
+- An answer a rule refuses is asked again.
+- Input that ends early writes nothing.
+- It shows the file and writes only once that is confirmed.
+- It asks for the paths of secrets, never their values.
+- Standard input that is not a terminal is refused.
+
+With `--non-interactive` the deployment comes from the flags, and a flag
+that states part of a deployment is refused without it.
+
+A repository holds the template's files, with the written `lsp.toml` in
+place of the template's. Files it writes there are 0644 and directories it
+creates 0755.
+Unless `--no-git` is given, it runs `git init -b main` where `<dir>` has no
+`.git` and `git add -f` on the files it wrote, with every `GIT_*` variable
+removed from git's environment.
+
+- Without `--force` it refuses to write over any file or symlink, and
+  checks every name before writing the first.
+- `--force` replaces `lsp.toml`, atomically, and adds the template files
+  that are missing. It changes no other existing file, and names those it
+  kept that git does not track, with the command that adds them.
+- It refuses to replace a symlinked `lsp.toml`, and one it cannot read or
+  that is not UTF-8.
+- `--toml-only` follows the same rules for the one file it writes.
+
+Before replacing an `lsp.toml`, it refuses to move from `full-lsp` to
+`private-node` or `routing-node` on the same network (see Failure modes)
+unless `--allow-fork-downgrade` is given or, when asking, `downgrade` is
+typed. It reads `profile` and `network` above the first table. A profile it
+cannot make out counts as `full-lsp`, a network it cannot make out or that
+is absent as the same one. The guard sees only the file being replaced: not
+the node's state, a file written elsewhere or to stdout, or an earlier
+move through `wallet-backend`.
+
+In either mode:
+
 - It refuses a value or a combination that would fail a rule above or an
   assertion of the modules the file configures, and writes nothing.
 - A flag that the profile does not take, a repeated scalar flag, two flags
@@ -124,8 +162,9 @@ flags.
   prints the value of a secret path, an unknown flag is named without
   anything attached to it, and a stray argument is reported by its
   position.
-- A command line it cannot read exits 2; a refused deployment and a failed
-  write exit 1.
+- A command line it cannot read, and questions without a terminal, exit 2;
+  a refused deployment, an abandoned questionnaire and a failed write exit
+  1.
 - A listener beyond loopback without a firewall interface is written, with
   a warning that its port stays closed.
 
@@ -217,6 +256,14 @@ Checked 2026-12-27 for `lsp-init`:
   `nix/ldk-server/module.nix`, `nix/proxy/module.nix`,
   `nix/rgs/module.nix` and `nix/profiles/module.nix`; its unit tests run
   in the package's build.
+
+- git reads `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` in place of
+  the repository around its working directory (git(1), Environment
+  Variables); `tools/lsp-init/tests/binary.rs` runs a scaffold with all
+  three set.
+- `tools/lsp-init` tests run the scaffold, `--force`, the guard and the
+  questionnaire in the package's build. The terminal check itself is tested
+  only in its refusing direction.
 
 ## Open questions
 

@@ -901,7 +901,7 @@ fn ip_list(field: &'static str, values: &[String], e: &mut Errors) {
     }
 }
 
-fn is_loopback(s: &str) -> bool {
+pub(crate) fn is_loopback(s: &str) -> bool {
     match parse_ipv4(s) {
         Some(a) => a.is_loopback(),
         None => parse_ipv6(s).is_ok_and(|a| a.is_loopback()),

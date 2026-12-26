@@ -548,6 +548,7 @@
           lsp-init-lint =
             pkgs.runCommand "lsp-init-lint"
               {
+                env.LSP_TEMPLATE_DIR = "${./templates/default}";
                 nativeBuildInputs = [
                   pkgs.cargo
                   pkgs.clippy

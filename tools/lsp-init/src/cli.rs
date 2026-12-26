@@ -4,22 +4,25 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::detect::Downgrade;
 use crate::model::*;
+use crate::scaffold::{Git, Overwrite, Target};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Help,
     Version,
-    Generate {
-        deployment: Box<Deployment>,
-        output: Output,
+    Write {
+        source: Source,
+        target: Target,
+        downgrade: Downgrade,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Output {
-    Stdout,
-    File(PathBuf),
+pub enum Source {
+    Flags(Box<Deployment>),
+    Questions,
 }
 
 /// No variant holds a secret flag's path, an unknown flag's value or a stray argument.
@@ -66,8 +69,7 @@ pub enum CliError {
         flag: &'static str,
         requires: &'static str,
     },
-    InteractiveUnavailable,
-    ScaffoldUnavailable,
+    MissingTarget,
 }
 
 impl fmt::Display for CliError {
@@ -100,12 +102,7 @@ impl fmt::Display for CliError {
                 write!(f, "{first} conflicts with {second}")
             }
             Self::FlagRequires { flag, requires } => write!(f, "{flag} requires {requires}"),
-            Self::InteractiveUnavailable => {
-                f.write_str("--non-interactive is required: lsp-init asks no questions")
-            }
-            Self::ScaffoldUnavailable => {
-                f.write_str("--toml-only is required: lsp-init writes lsp.toml alone")
-            }
+            Self::MissingTarget => f.write_str("name the directory to create, or pass --toml-only"),
         }
     }
 }
@@ -113,11 +110,17 @@ impl fmt::Display for CliError {
 impl std::error::Error for CliError {}
 
 pub const HELP: &str = "\
-Usage: lsp-init --non-interactive --toml-only [path|-] --profile <p> --network <n> [flags]
+Usage: lsp-init <dir> [flags]
+       lsp-init --toml-only [path|-] [flags]
 
-Writes the lsp.toml of spec 11. The path defaults to lsp.toml, - is stdout,
-and an existing file is never overwritten. Secrets are named by the path of a
-file outside /nix/store, never given.
+Asks for a deployment and creates its repository in <dir>, or writes the
+lsp.toml of spec 11 alone, to lsp.toml unless a path or - for stdout is given.
+Secrets are named by the path of a file outside /nix/store, never given.
+
+  --force                 replace lsp.toml, adding any missing template file
+  --allow-fork-downgrade  with --force: replace a full-lsp deployment with a node
+  --no-git                leave git alone
+  --non-interactive       take the deployment from the flags below
 
   --profile <private-node|routing-node|wallet-backend|full-lsp>
       wallet-backend: zero-sats server for self-custodial ldk-node wallets
@@ -209,6 +212,9 @@ flags! {
     "--help" Switch Any,
     "--version" Switch Any,
     "--non-interactive" Switch Any,
+    "--force" Switch Any,
+    "--no-git" Switch Any,
+    "--allow-fork-downgrade" Switch Any,
     "--toml-only" OptionalValue Any,
     "--profile" Value Any,
     "--network" Value Any,
@@ -355,16 +361,16 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
             .map(|a| (i + 1, a))
     });
     let mut given = Given(Vec::new());
-    let mut directory = false;
+    let mut directory = None;
     let mut pending = args.next().transpose()?;
     while let Some((position, argument)) = pending.take() {
         pending = args.next().transpose()?;
         if !argument.starts_with("--") {
             // Single-dash arguments too: a short flag could carry its value attached.
-            if directory || (argument.starts_with('-') && argument != "-") {
+            if directory.is_some() || (argument.starts_with('-') && argument != "-") {
                 return Err(CliError::UnexpectedPositional { position });
             }
-            directory = true;
+            directory = Some(argument);
             continue;
         }
         let (name, attached) = match argument.split_once('=') {
@@ -415,32 +421,91 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
     command(&given, directory)
 }
 
-fn command(given: &Given, directory: bool) -> Result<Command, CliError> {
-    let Some(output) = given.get("--toml-only") else {
-        return Err(CliError::ScaffoldUnavailable);
+/// The flags that say where and how to write, not what.
+const MODE_FLAGS: [&str; 5] = [
+    "--toml-only",
+    "--non-interactive",
+    "--force",
+    "--no-git",
+    "--allow-fork-downgrade",
+];
+
+fn command(given: &Given, directory: Option<String>) -> Result<Command, CliError> {
+    let target = target(given, directory)?;
+    if given.has("--allow-fork-downgrade") && !given.has("--force") {
+        return Err(CliError::FlagRequires {
+            flag: "--allow-fork-downgrade",
+            requires: "--force",
+        });
+    }
+    let downgrade = if given.has("--allow-fork-downgrade") {
+        Downgrade::Allow
+    } else {
+        Downgrade::Refuse
     };
-    if directory {
+    let source = if given.has("--non-interactive") {
+        Source::Flags(Box::new(deployment(given)?))
+    } else if let Some(flag) = given.first(|n| !MODE_FLAGS.contains(&n)) {
+        return Err(CliError::FlagRequires {
+            flag,
+            requires: "--non-interactive",
+        });
+    } else {
+        Source::Questions
+    };
+    Ok(Command::Write {
+        source,
+        target,
+        downgrade,
+    })
+}
+
+fn target(given: &Given, directory: Option<String>) -> Result<Target, CliError> {
+    let overwrite = if given.has("--force") {
+        Overwrite::Force
+    } else {
+        Overwrite::Refuse
+    };
+    let Some(output) = given.get("--toml-only") else {
+        return match directory {
+            Some(dir) if !dir.is_empty() => Ok(Target::Repository {
+                dir: PathBuf::from(dir),
+                overwrite,
+                git: if given.has("--no-git") {
+                    Git::Skip
+                } else {
+                    Git::Stage
+                },
+            }),
+            _ => Err(CliError::MissingTarget),
+        };
+    };
+    if directory.is_some() {
         return Err(CliError::ConflictingFlags {
             first: "[dir]",
             second: "--toml-only",
         });
     }
-    let output = match output.as_str() {
-        "-" => Output::Stdout,
-        "" => {
-            return Err(CliError::MissingValue {
-                flag: "--toml-only",
-            });
-        }
-        path => Output::File(PathBuf::from(path)),
-    };
-    if !given.has("--non-interactive") {
-        return Err(CliError::InteractiveUnavailable);
+    if given.has("--no-git") {
+        return Err(CliError::ConflictingFlags {
+            first: "--no-git",
+            second: "--toml-only",
+        });
     }
-    Ok(Command::Generate {
-        deployment: Box::new(deployment(given)?),
-        output,
-    })
+    match output.as_str() {
+        "-" if overwrite == Overwrite::Force => Err(CliError::ConflictingFlags {
+            first: "--force",
+            second: "--toml-only -",
+        }),
+        "-" => Ok(Target::Stdout),
+        "" => Err(CliError::MissingValue {
+            flag: "--toml-only",
+        }),
+        path => Ok(Target::File {
+            path: PathBuf::from(path),
+            overwrite,
+        }),
+    }
 }
 
 fn deployment(given: &Given) -> Result<Deployment, CliError> {
