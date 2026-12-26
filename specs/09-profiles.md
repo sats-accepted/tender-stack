@@ -3,11 +3,11 @@
 ## Motivation
 
 A host that runs the services otherwise repeats the same settings: which
-services a wallet backend or an LSP needs, how they reach each other, and
-how the host under them is hardened. Profiles are those settings as
-defaults, so a host states its network and its own choices. They are
-defaults and never assertions about taste: a host changes one by setting
-the option it sets.
+services a node, a wallet backend or an LSP needs, how they reach each
+other, and how the host under them is hardened. Profiles are those
+settings as defaults, so a host states its network and its own choices.
+They are defaults and never assertions about taste: a host changes one by
+setting the option it sets.
 
 The services' units set `ProtectProc = "invisible"`, which hides other
 users' processes in the unit's own `/proc`. systemd also lists a unit's
@@ -28,8 +28,14 @@ Every profile is off by default, and `nixosModules.profiles` works without
 listener off loopback. What a profile sets yields to the host's plain
 definition of the same option, with the exception under Boundaries.
 
-`walletBackend` and `fullLsp` also set `services.lsp.status.enable`
-(spec 10).
+`privateNode`, `routingNode`, `walletBackend` and `fullLsp` also set
+`services.lsp.status.enable` (spec 10).
+
+`privateNode`, `routingNode` and `fullLsp` each configure the one
+`ldk-server` of their network, so enabling two of them on the same network
+fails evaluation. On different networks they coexist, and any of them may
+share a network with `walletBackend`, except that `fullLsp` sets
+`walletBackend` itself.
 
 ### hardenedHost
 
@@ -53,6 +59,31 @@ set these sysctls:
 `kernel.core_pattern` discards core dumps even with
 `systemd.coredump.enable = true`: NixOS applies it after systemd's
 `50-coredump.conf`, so `systemd-coredump` receives none.
+
+### privateNode
+
+With `privateNode.enable`, the module must enable `bitcoind` and
+`ldk-server` on `privateNode.network`, which has no default, and no other
+chain or wallet service. It sets neither `alias` nor `lsps2.enable`, whose
+defaults leave the node unannounced, without LSPS2, and on upstream's
+package. It sets no `rgsServerUrl`, so the node takes gossip from its
+peers.
+
+- mainnet is not offered: `ldk-server` has no mainnet instance.
+
+### routingNode
+
+With `routingNode.enable`, the module must enable `bitcoind` and
+`ldk-server` on `routingNode.network`, which has no default, and no other
+chain or wallet service. It leaves `lsps2.enable` and `rgsServerUrl` at
+their defaults, as `privateNode` does.
+
+- `alias` is required and forwards to
+  `services.lsp.ldk-server.<network>.alias`.
+- `announcementAddresses` forwards to
+  `services.lsp.ldk-server.<network>.announcementAddresses`. It is empty by
+  default.
+- mainnet is not offered.
 
 ### walletBackend
 
@@ -131,6 +162,8 @@ open the system bus socket, which takes `AF_UNIX` and a visible
 - Turning `lsps2.enable` off under `fullLsp` moves the node to upstream's
   package. On a node that has already run the fork that is unsafe
   (spec 05).
+- So does replacing `fullLsp` with `privateNode` or `routingNode` on the
+  same network: both run upstream's package over the same state directory.
 - A monitoring program that lists processes through systemd, run as neither
   root nor a member of `proc`, gets `AccessDenied`. Add it to `proc`.
 - A systemd release that adds another process listing method leaves it open

@@ -13,9 +13,9 @@ until something consumes them.
 ## Behaviour
 
 `services.lsp.status.enable` (default off; on by default under spec 09's
-`walletBackend` and `fullLsp`) must install `lsp-status`. The command
-reads a manifest, written at build time, of what the configuration
-enables:
+`privateNode`, `routingNode`, `walletBackend` and `fullLsp`) must install
+`lsp-status`. The command reads a manifest, written at build time, of what
+the configuration enables:
 
 - the daemons `bitcoind-<net>`, `esplora-<net>`, `fulcrum-<net>`,
   `vss-server-<net>`, `vss-<net>-postgresql`, `rgs-<net>`,

@@ -1,4 +1,4 @@
-# Spec 09: operator profiles, defaults for a hardened host and for the services a wallet backend or an LSP runs.
+# Spec 09: operator profiles, defaults for a hardened host and for the services a node, a wallet backend or an LSP runs.
 {
   config,
   lib,
@@ -22,6 +22,8 @@ let
   hardened = cfg.hardenedHost;
   wallet = cfg.walletBackend;
   full = cfg.fullLsp;
+  private = cfg.privateNode;
+  routing = cfg.routingNode;
 
   # null on testnet4, which services.lsp.rgs does not declare.
   rgsOf = net: config.services.lsp.rgs.${net} or null;
@@ -71,6 +73,25 @@ in
 {
   options.services.lsp.profiles = {
     hardenedHost.enable = mkEnableOption "host hardening defaults: the firewall, spec 09's D-Bus restriction and kernel sysctls";
+
+    privateNode = {
+      enable = mkEnableOption "a private unannounced Lightning node: bitcoind and bare ldk-server without LSPS2";
+      # mainnet waits for services.lsp.ldk-server.mainnet.
+      network = networkOption lspNetworks;
+    };
+
+    routingNode = {
+      enable = mkEnableOption "a public routing Lightning node: bitcoind and bare ldk-server with an alias and without LSPS2";
+      network = networkOption lspNetworks;
+      alias = mkOption {
+        type = types.strMatching ".{1,32}";
+        description = "`services.lsp.ldk-server.<network>.alias`.";
+      };
+      announcementAddresses = mkOption {
+        inherit (options.services.lsp.ldk-server.regtest.announcementAddresses) type default;
+        description = "`services.lsp.ldk-server.<network>.announcementAddresses`.";
+      };
+    };
 
     walletBackend = {
       enable = mkEnableOption "what an ldk-node wallet reaches: bitcoind, Esplora, VSS and, where it has public peers, RGS";
@@ -143,9 +164,15 @@ in
 
     {
       services.lsp = {
-        status.enable = mkIf (wallet.enable || full.enable) (mkDefault true);
+        status.enable = mkIf (private.enable || routing.enable || wallet.enable || full.enable) (
+          mkDefault true
+        );
 
-        bitcoind = optionalAttrs wallet.enable { ${wallet.network}.enable = mkDefault true; };
+        bitcoind = mkMerge [
+          (optionalAttrs private.enable { ${private.network}.enable = mkDefault true; })
+          (optionalAttrs routing.enable { ${routing.network}.enable = mkDefault true; })
+          (optionalAttrs wallet.enable { ${wallet.network}.enable = mkDefault true; })
+        ];
 
         esplora = optionalAttrs wallet.enable { ${wallet.network}.enable = mkDefault true; };
 
@@ -183,24 +210,47 @@ in
           backupDir = mkDefault full.backupDir;
         };
 
-        ldk-server = optionalAttrs full.enable {
-          ${full.network} =
-            let
-              node = config.services.lsp.ldk-server.${full.network};
-            in
-            {
+        ldk-server = mkMerge [
+          (optionalAttrs private.enable { ${private.network}.enable = mkDefault true; })
+          # Without the fullLsp guard, both aliases collide in a merge error before the assertion can report.
+          (optionalAttrs (routing.enable && !(full.enable && full.network == routing.network)) {
+            ${routing.network} = {
               enable = mkDefault true;
-              alias = mkDefault full.alias;
-              lsps2 = {
-                enable = mkDefault true;
-              }
-              # A definition left behind with lsps2 off would trip ldk-server's downgrade guard.
-              // lib.mapAttrs (_: value: mkIf node.lsps2.enable (mkDefault value)) full.lsps2;
+              alias = mkDefault routing.alias;
+              announcementAddresses = mkDefault routing.announcementAddresses;
             };
-        };
+          })
+          (optionalAttrs full.enable {
+            ${full.network} =
+              let
+                node = config.services.lsp.ldk-server.${full.network};
+              in
+              {
+                enable = mkDefault true;
+                alias = mkDefault full.alias;
+                lsps2 = {
+                  enable = mkDefault true;
+                }
+                # A definition left behind with lsps2 off would trip ldk-server's downgrade guard.
+                // lib.mapAttrs (_: value: mkIf node.lsps2.enable (mkDefault value)) full.lsps2;
+              };
+          })
+        ];
       };
 
       assertions = [
+        {
+          assertion = !(private.enable && routing.enable && private.network == routing.network);
+          message = "services.lsp.profiles.privateNode and routingNode are both on one network, where there is one node: enable one, or set different networks.";
+        }
+        {
+          assertion = !(private.enable && full.enable && private.network == full.network);
+          message = "services.lsp.profiles.privateNode and fullLsp are both on one network, where there is one node: enable one, or set different networks.";
+        }
+        {
+          assertion = !(routing.enable && full.enable && routing.network == full.network);
+          message = "services.lsp.profiles.routingNode and fullLsp are both on one network, where there is one node: enable one, or set different networks.";
+        }
         {
           assertion = !(wallet.enable && full.enable) || wallet.network == full.network;
           message = "services.lsp.profiles.walletBackend.network and fullLsp.network differ: fullLsp runs the wallet backend on its own network, so set both to one or leave walletBackend.network unset.";

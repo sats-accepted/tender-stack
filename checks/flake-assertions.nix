@@ -318,6 +318,8 @@ let
       lsp.security.dbusHideProcessInformation
       lsp.status.enable
       lsp.profiles.hardenedHost.enable
+      lsp.profiles.privateNode.enable
+      lsp.profiles.routingNode.enable
       lsp.profiles.walletBackend.enable
       lsp.profiles.fullLsp.enable
     ]

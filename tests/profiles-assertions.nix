@@ -58,6 +58,29 @@ let
       } extra
     );
 
+  private =
+    network: extra:
+    eval (
+      lib.recursiveUpdate {
+        services.lsp.profiles.privateNode = {
+          enable = true;
+          inherit network;
+        };
+      } extra
+    );
+
+  routing =
+    network: extra:
+    eval (
+      lib.recursiveUpdate {
+        services.lsp.profiles.routingNode = {
+          enable = true;
+          inherit network;
+          alias = "routing";
+        };
+      } extra
+    );
+
   # Every service instance a configuration enables, as "<service>.<network>".
   enabled =
     c:
@@ -92,6 +115,50 @@ let
     ++ [ "ldk-server.${network}" ]
     ++ lib.optional rgs "rgs.${network}"
     ++ [ "vss-server.${network}" ];
+
+  nodeNetworks = [
+    "mutinynet"
+    "testnet4"
+    "signet"
+    "regtest"
+  ];
+  nodeFacts =
+    network: c:
+    let
+      node = c.services.lsp.ldk-server.${network};
+      bitcoind = c.services.lsp.bitcoind.${network};
+    in
+    {
+      enabled = enabled c;
+      failing = failing c;
+      lsps2 = node.lsps2.enable;
+      rgs = node.rgsServerUrl;
+      inherit (node) alias announcementAddresses;
+      upstream = node.package.drvPath == c.services.lsp.internal.packages.ldk-server-upstream.drvPath;
+      status = c.services.lsp.status.enable;
+      bind = node.bindAddress;
+      p2pListen = bitcoind.p2p.listen;
+      rpcBind = bitcoind.rpc.bind;
+      tcp = c.networking.firewall.allowedTCPPorts;
+      interfaces = lib.concatMap (i: i.allowedTCPPorts) (lib.attrValues c.networking.firewall.interfaces);
+    };
+  expectedNode = network: alias: announcementAddresses: {
+    enabled = [
+      "bitcoind.${network}"
+      "ldk-server.${network}"
+    ];
+    failing = [ ];
+    lsps2 = false;
+    rgs = null;
+    inherit alias announcementAddresses;
+    upstream = true;
+    status = true;
+    bind = "127.0.0.1";
+    p2pListen = false;
+    rpcBind = [ ];
+    tcp = [ ];
+    interfaces = [ ];
+  };
 
   lspSysctls = c: {
     inherit (c.boot.kernel.sysctl)
@@ -131,6 +198,9 @@ let
 
   rgsRefusal = "services.lsp.profiles.walletBackend runs RGS on a network without public peers: set services.lsp.profiles.walletBackend.rgs.peers (fullLsp.rgs.peers under fullLsp).";
   testnet4Refusal = "services.lsp.profiles.walletBackend.rgs.enable is on for testnet4, which services.lsp.rgs does not serve: turn it off.";
+  oneNodeRefusal =
+    a: b:
+    "services.lsp.profiles.${a} and ${b} are both on one network, where there is one node: enable one, or set different networks.";
   mismatchRefusal = "services.lsp.profiles.walletBackend.network and fullLsp.network differ: fullLsp runs the wallet backend on its own network, so set both to one or leave walletBackend.network unset.";
 
   wrong = lib.runTests {
@@ -290,6 +360,123 @@ let
             signet = false;
             regtest = false;
           };
+    };
+
+    testPrivateNodeNetworks = {
+      expr = lib.genAttrs nodeNetworks (network: nodeFacts network (private network { }));
+      expected = lib.genAttrs nodeNetworks (network: expectedNode network null [ ]);
+    };
+
+    testRoutingNodeNetworks = {
+      expr = lib.genAttrs nodeNetworks (
+        network:
+        nodeFacts network (
+          routing network {
+            services.lsp.profiles.routingNode.announcementAddresses = [ "203.0.113.10:9735" ];
+          }
+        )
+      );
+      expected = lib.genAttrs nodeNetworks (
+        network: expectedNode network "routing" [ "203.0.113.10:9735" ]
+      );
+    };
+
+    testRoutingNodeAliasRequired = {
+      expr =
+        (builtins.tryEval
+          (eval {
+            services.lsp.profiles.routingNode = {
+              enable = true;
+              network = "regtest";
+            };
+          }).services.lsp.ldk-server.regtest.alias
+        ).success;
+      expected = false;
+    };
+
+    testOneNodePerNetwork = {
+      expr = {
+        privateRouting = failing (
+          private "regtest" {
+            services.lsp.profiles.routingNode = {
+              enable = true;
+              network = "regtest";
+              alias = "routing";
+            };
+          }
+        );
+        privateFull = failing (
+          full "regtest" {
+            services.lsp.profiles.privateNode = {
+              enable = true;
+              network = "regtest";
+            };
+          }
+        );
+        routingFull = failing (
+          full "regtest" {
+            services.lsp.profiles = {
+              fullLsp.alias = "full";
+              routingNode = {
+                enable = true;
+                network = "regtest";
+                alias = "routing";
+              };
+            };
+          }
+        );
+      };
+      expected = {
+        privateRouting = [ (oneNodeRefusal "privateNode" "routingNode") ];
+        privateFull = [ (oneNodeRefusal "privateNode" "fullLsp") ];
+        routingFull = [ (oneNodeRefusal "routingNode" "fullLsp") ];
+      };
+    };
+
+    testNodesOnSeparateNetworks = {
+      expr =
+        let
+          c = private "regtest" {
+            services.lsp.profiles.routingNode = {
+              enable = true;
+              network = "mutinynet";
+              alias = "routing";
+            };
+          };
+        in
+        {
+          enabled = enabled c;
+          failing = failing c;
+        };
+      expected = {
+        enabled = [
+          "bitcoind.mutinynet"
+          "bitcoind.regtest"
+          "ldk-server.mutinynet"
+          "ldk-server.regtest"
+        ];
+        failing = [ ];
+      };
+    };
+
+    testPrivateNodeBesideWalletBackend = {
+      expr =
+        let
+          c = private "regtest" {
+            services.lsp.profiles.walletBackend = {
+              enable = true;
+              network = "regtest";
+            };
+          };
+        in
+        {
+          enabled = enabled c;
+          failing = failing c;
+        };
+      expected = {
+        enabled = expectedFull "regtest" false;
+        failing = [ ];
+      };
     };
 
     testNothingBeyondLoopback = {

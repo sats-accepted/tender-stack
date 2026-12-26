@@ -25,6 +25,17 @@ configuration.
 A profile turns on the services one kind of host needs, all on loopback
 ([spec 09](specs/09-profiles.md)):
 
+| Profile | Services |
+| ------- | -------- |
+| `privateNode` | bitcoind and an unannounced Lightning node without LSPS2 |
+| `routingNode` | bitcoind and a Lightning node with an `alias` and without LSPS2 |
+| `walletBackend` | bitcoind, Esplora, VSS and, where it has public peers, RGS |
+| `fullLsp` | `walletBackend` and the LSP node serving LSPS2 |
+
+`privateNode`, `routingNode` and `fullLsp` each configure their network's
+node, so a network takes only one of them. `hardenedHost` hardens the host
+under any of them.
+
 ```nix
 services.lsp.profiles = {
   hardenedHost.enable = true;
@@ -39,7 +50,7 @@ services.lsp.profiles = {
 
 ## Status
 
-The wallet and LSP profiles install `lsp-status`
+The four service profiles install `lsp-status`
 ([spec 10](specs/10-status.md)):
 
 ```sh
