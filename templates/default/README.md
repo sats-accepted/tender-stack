@@ -1,14 +1,16 @@
 # Lightning deployment
 
-One host running
-[lightning-service-provider](https://github.com/amackillop/lightning-service-provider),
-described by `lsp.toml`.
+This repository describes one host running
+[lightning-service-provider](https://github.com/amackillop/lightning-service-provider).
+Its configuration is in `lsp.toml`.
 
 ## Quickstart
 
-A repository made with `lsp init` already has its `lsp.toml` and, unless
-made with `--no-git`, a git repository with its files staged: `cd <dir>`
-and skip to `nix develop`. By hand instead:
+If you made this repository with `lsp init`, it already has its `lsp.toml`.
+Unless you passed `--no-git`, it is also a git repository with its files
+staged. Run `cd <dir>` and skip to `nix develop`.
+
+To create it by hand instead:
 
 ```sh
 mkdir <dir> && cd <dir>
@@ -20,23 +22,26 @@ just check
 just vm
 ```
 
-Commit `flake.lock` with the rest; `nix flake update lsp` moves to a newer
-commit of the modules.
+Commit `flake.lock` with the other files. To move to a newer commit of the
+modules, run `nix flake update lsp`.
 
 ## Local VM
 
-`just vm` boots the deployment under QEMU without root, on any Linux host
-with Nix, with 4 cores, 8 GiB of memory and a disk of up to 40 GiB. The
-console logs in as root; `lsp status` reports the services, and Ctrl-a x
-quits. No port is forwarded into the VM, and SSH is off.
+`just vm` boots the deployment under QEMU on any Linux host with Nix, without
+root. The VM has 4 cores, 8 GiB of memory and a disk of up to 40 GiB.
+
+- The console logs in as root.
+- `lsp status` reports on the services.
+- Ctrl-a x quits.
+- No port is forwarded into the VM, and SSH is off.
 
 The disk is `$XDG_STATE_HOME/lsp-vm/node.qcow2` (`~/.local/state` when
-unset) and is kept between runs. It holds the node's keys, so deleting it
-loses any funds they control. `[backup]` does not cover them.
+unset) and is kept between runs. It holds the node's keys, so if you delete
+it you lose any funds they control. `[backup]` does not cover the keys.
 
 Back up the node's seed (`keys_mnemonic`) off the machine. As root, pipe
-`ldk-server-export-seed-<network>` into encryption such as `age` or `gpg`.
-`wallet-backend` runs no node and has none.
+`ldk-server-export-seed-<network>` into an encryption tool such as `age` or
+`gpg`. `wallet-backend` does not run a node, so it has no seed.
 
 ## A real host
 
@@ -54,8 +59,8 @@ file. On the host:
 nixos-rebuild switch --flake .#node
 ```
 
-A host that runs the node does not get `vm.nix`, so no console logs in by
-itself.
+A real host does not include `vm.nix`, so no console logs in
+automatically.
 
 ## Secrets
 

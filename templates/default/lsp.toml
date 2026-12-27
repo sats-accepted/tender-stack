@@ -1,6 +1,6 @@
 # The deployment (spec 11 of github:amackillop/lightning-service-provider).
-# This file is copied to the world-readable Nix store: secrets are named by
-# the path of a file outside it, never written here. An unknown key or a
+# This file is copied to the world-readable Nix store. Never write a secret
+# here: give the path of a file outside the store instead. An unknown key or a
 # wrong type stops evaluation.
 
 schema_version = 1
@@ -11,12 +11,12 @@ profile = "full-lsp"
 network = "mutinynet"
 
 # Every listener is on loopback and no port is open unless [node],
-# [bitcoind.p2p] or [proxy] says so.
+# [bitcoind.p2p] or [proxy] changes that.
 [host]
 hardened = true
 # hostname = "node"
 
-# The LSPS2 fee terms: full-lsp requires them, the other profiles refuse them.
+# The LSPS2 fee terms. full-lsp requires them, and other profiles reject them.
 [lsps2]
 opening_fee_ppm = 10000
 min_opening_fee_msat = 0
@@ -25,14 +25,14 @@ max_payment_size_msat = 250000000
 over_provisioning_ppm = 1000000
 
 # Do not move a node that has run full-lsp to private-node or routing-node on
-# the same network: they run another build over the same state, which is
-# untested and unsafe.
+# the same network. Those profiles run a different build on the same state,
+# which is untested and unsafe.
 
 # private-node: a node that stays unannounced. Set profile = "private-node"
 # and remove [lsps2].
 
 # routing-node: a public node. Set profile = "routing-node", remove [lsps2]
-# and name it. To accept connections, also listen beyond loopback.
+# and set an alias. To accept connections, also listen beyond loopback.
 # [node]
 # alias = "my-node"
 # announcement_addresses = ["203.0.113.10:39735"]
@@ -40,10 +40,11 @@ over_provisioning_ppm = 1000000
 # firewall_interfaces = ["eth0"]
 
 # wallet-backend: a zero-sats server for self-custodial hardware and mobile
-# ldk-node wallets. Your own Esplora, VSS holding what the wallet encrypts,
-# and RGS where available (on by default on mainnet and mutinynet, optional
-# with your own peers on signet and regtest, absent on testnet4). It holds no
-# hot keys: pair it with manual channels or any LSPS2 LSP.
+# ldk-node wallets. It provides your own Esplora, VSS (which stores what the
+# wallet encrypts), and RGS where available (on by default on mainnet and
+# mutinynet, optional with your own peers on signet and regtest, absent on
+# testnet4). It has no hot keys, so pair it with manual channels or any LSPS2
+# LSP.
 # Set profile = "wallet-backend" and remove [lsps2].
 
 # [bitcoind.p2p] accepts inbound peers. listen = true without bind makes
@@ -52,7 +53,7 @@ over_provisioning_ppm = 1000000
 # listen = true
 # bind = ["127.0.0.1"]
 
-# Database backups, for wallet-backend and full-lsp. They do not cover the
+# Database backups for wallet-backend and full-lsp. They do not cover the
 # Lightning node's state. Use a directory on another disk:
 # [backup]
 # directory = "/mnt/backup"

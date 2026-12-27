@@ -1,10 +1,9 @@
 # lightning-service-provider
 
-A Lightning service provider's infrastructure, on mutinynet first and
-mainnet later. Each service is an upstream program that this flake
-packages and exports as a NixOS module. A host imports the module and
-sets its options, so a desktop and a dedicated host run the same
-configuration.
+NixOS infrastructure for a Lightning service provider, on mutinynet first
+and mainnet later. This flake packages each upstream service and exports it
+as a NixOS module. A host imports the module and sets its options, so a
+desktop and a dedicated host run the same configuration.
 
 | Service | Upstream | Module | Spec | Caller |
 | ------- | -------- | ------ | ---- | ------ |
@@ -18,14 +17,14 @@ configuration.
 | Proxy | `nginx` + `security.acme` (nixpkgs) | `nixosModules.proxy` | [08](specs/08-proxy.md) | TLS clients reaching VSS, Esplora, or RGS |
 | Host hardening | `dbus-broker` policy (nixpkgs) | `nixosModules.security` | [09](specs/09-profiles.md) | hosts running the services |
 | Profiles | the modules above | `nixosModules.profiles` | [09](specs/09-profiles.md) | hosts running the services |
-| Status | `lsp status` over systemd and the services | `nixosModules.status` | [10](specs/10-status.md) | operators and monitors |
+| Status | `lsp status`, which reads systemd and the services | `nixosModules.status` | [10](specs/10-status.md) | operators and monitors |
 | Metrics | `node_exporter` and `vmagent` (nixpkgs) | `nixosModules.metrics` | [13](specs/13-metrics.md) | a Prometheus server or remote write endpoint |
-| Deployment | one typed `lsp.toml` over the profiles and services | `nixosModules.deployment` | [11](specs/11-deployment.md) | operators describing a host without Nix options |
-| Bootstrap | `lsp bootstrap` over `lsp status`, bitcoind and LDK Server | `nixosModules.deployment` | [12](specs/12-bootstrap.md) | operators taking a booted host to ready |
+| Deployment | one typed `lsp.toml` that configures the profiles and services | `nixosModules.deployment` | [11](specs/11-deployment.md) | operators describing a host without Nix options |
+| Bootstrap | `lsp bootstrap`, which uses `lsp status`, bitcoind and LDK Server | `nixosModules.deployment` | [12](specs/12-bootstrap.md) | operators bringing a booted host to ready |
 
 ## Profiles
 
-A profile turns on the services one kind of host needs, all on loopback
+A profile enables the services for one kind of host, all on loopback
 ([spec 09](specs/09-profiles.md)):
 
 | Profile | Services |
@@ -36,14 +35,18 @@ A profile turns on the services one kind of host needs, all on loopback
 | `fullLsp` | `walletBackend` and the LSP node serving LSPS2 |
 
 `walletBackend` is a zero-sats server for self-custodial hardware and
-mobile `ldk-node` wallets: your own Esplora, VSS holding what the wallet
-encrypts, and RGS where available (on by default on mainnet and mutinynet,
-optional with named peers on signet and regtest, absent on testnet4). It
-holds no hot keys, so pair it with manual channels or any LSPS2 LSP.
+mobile `ldk-node` wallets. It provides:
 
-`privateNode`, `routingNode` and `fullLsp` each configure their network's
-node, so a network takes only one of them. `hardenedHost` hardens the host
-under any of them.
+- your own Esplora
+- VSS, which stores what the wallet encrypts
+- RGS where available: on by default on mainnet and mutinynet, optional
+  with named peers on signet and regtest, and absent on testnet4
+
+It has no hot keys, so pair it with manual channels or any LSPS2 LSP.
+
+`privateNode`, `routingNode` and `fullLsp` each configure the node for their
+network, so enable only one of them per network. You can add `hardenedHost`
+to any profile to harden the host.
 
 ```nix
 services.lsp.profiles = {
@@ -59,24 +62,24 @@ services.lsp.profiles = {
 
 ## Before you start
 
-Decide before running `lsp init`:
+Decide these before you run `lsp init`:
 
-- Profile. `wallet-backend` runs no Lightning node and holds no sats or
-  hot keys.
+- Profile. `wallet-backend` does not run a Lightning node and does not hold
+  sats or hot keys.
 - Network. `mainnet` is `wallet-backend` only.
-- Directory of the deployment repository.
-- `routing-node`: the node's alias. `full-lsp`: the alias and the LSPS2
-  fee terms.
+- The directory of the deployment repository.
+- For `routing-node`, the node's alias. For `full-lsp`, the alias and the
+  LSPS2 fee terms.
 - RGS peers, if you want RGS on `signet` or `regtest`.
-- Channel peers, if any, on a node profile: each one's node id, address and
-  capacity.
+- Channel peers, if any, on a node profile: the node id, address and
+  capacity of each.
 - Backups, if any: a directory on another disk, or S3 (bucket, endpoint,
   region, path prefix, and the host paths of the access key, secret key
   and encryption passphrase files).
 - TLS proxy, if any: the domain names, and either an ACME email (with a
   DNS provider for DNS-01) or certificate and key paths.
 
-Can wait until afterwards:
+These can wait:
 
 - `hardware-configuration.nix` (`git add` it), and the bootloader and SSH
   key in `host.nix`.
@@ -88,24 +91,25 @@ Can wait until afterwards:
 - Funding, channels, and a copy of the node's seed
   (`ldk-server-export-seed-<network>`): see [Bootstrap](#bootstrap).
 
-Hard or unsafe to change after the first start on a real host:
+These are hard or unsafe to change after the first start on a real host:
 
-- `network`: each network has its own state, and funds stay with the old
-  one.
-- `full-lsp` to `private-node` or `routing-node` on the same network is
-  untested and unsafe ([spec 05](specs/05-ldk-server.md)).
-- A blank `full-lsp` alias: channels opened without one are unannounced
-  for good.
-- Backup encryption and path prefix: a change starts a new repository.
-- Never restore an old copy of `/var/lib/ldk-server-<network>`: it can
-  lose the channels' funds. `[backup]` does not cover that directory.
+- `network`: each network has its own state, and funds stay on the old
+  network.
+- Moving `full-lsp` to `private-node` or `routing-node` on the same network
+  is untested and unsafe ([spec 05](specs/05-ldk-server.md)).
+- A blank `full-lsp` alias: channels opened without an alias stay
+  unannounced permanently.
+- Backup encryption and path prefix: changing either starts a new backup
+  repository.
+- Never restore an old copy of `/var/lib/ldk-server-<network>`: you can
+  lose the funds in your channels. `[backup]` does not cover that directory.
 
 ## Deployment template
 
-`nixosModules.deployment` reads a host's profile, network and few choices
-from `lsp.toml` ([spec 11](specs/11-deployment.md)). The template is a
-deployment repository around that file, with a local VM. `lsp init` asks
-for the choices and writes that repository:
+`nixosModules.deployment` reads a host's profile, network and a few other
+choices from `lsp.toml` ([spec 11](specs/11-deployment.md)). The template is
+a deployment repository built around that file, with a local VM. `lsp init`
+asks for the choices and writes the repository:
 
 ```sh
 nix run github:amackillop/lightning-service-provider -- init my-node
@@ -113,19 +117,19 @@ nix run github:amackillop/lightning-service-provider -- init my-node
 
 `lsp init --help` lists the flags that skip the questions. AI agents: run
 `lsp skill` for the agent deployment workflow (`nix run
-github:amackillop/lightning-service-provider -- skill`). To write `lsp.toml` by
-hand, start from the bare template:
+github:amackillop/lightning-service-provider -- skill`). To write `lsp.toml`
+by hand, start from the bare template:
 
 ```sh
 nix flake init -t github:amackillop/lightning-service-provider
 git init && git add -A
 ```
 
-Its [README](templates/default/README.md) takes it from there.
+Then follow the [template README](templates/default/README.md).
 
 ## Status
 
-The four service profiles install `lsp`, whose `status` subcommand reports
+The four service profiles install `lsp`. Its `status` subcommand reports
 on the host ([spec 10](specs/10-status.md)):
 
 ```sh
@@ -135,17 +139,19 @@ lsp status --check   # exit 1 if a unit or timer is unhealthy
 lsp status --prometheus  # the same as Prometheus metrics
 ```
 
-`--check` measures unit and timer health, not whether a service has
-synced: an Esplora still indexing passes. A check marked
-`dependency_failed_trigger` (its timer fired while, say, the backup disk
-was missing) stays so until the service next completes; after fixing the
-cause, `systemctl start <service>` clears it.
+`--check` tests whether units and timers are healthy, not whether a service
+has synced. An Esplora that is still indexing passes.
+
+A check is marked `dependency_failed_trigger` if its timer fired while a
+dependency was unavailable, such as a missing backup disk. The mark stays
+until the service next completes. After you fix the cause, run
+`systemctl start <service>` to clear it.
 
 ## Metrics
 
-A `[metrics]` table in `lsp.toml` serves `lsp status --prometheus` and the
-host's metrics from node_exporter on `127.0.0.1:9100`. With
-`remote_write_url`, vmagent also pushes them ([spec 13](specs/13-metrics.md)):
+With a `[metrics]` table in `lsp.toml`, node_exporter serves the host's
+metrics and the `lsp status --prometheus` output on `127.0.0.1:9100`. If you
+set `remote_write_url`, vmagent also pushes them ([spec 13](specs/13-metrics.md)):
 
 ```toml
 [metrics]
@@ -156,14 +162,15 @@ remote_write_bearer_token_file = "/run/secrets/metrics-token"
 environment = "staging"
 ```
 
-`lsp init --metrics` writes the table, and the `--metrics-*` flags its keys.
+`lsp init --metrics` writes the table, and the `--metrics-*` flags set its
+keys.
 
 ## Bootstrap
 
 A host deployed from `lsp.toml` has `lsp bootstrap`
-([spec 12](specs/12-bootstrap.md)). Run it as root; it takes the host through
-chain sync, the seed backup, funding and the channels to the declared peers,
-and stops where only you can act:
+([spec 12](specs/12-bootstrap.md)). Run it as root. It takes the host through
+chain sync, the seed backup, funding and opening channels to the declared
+peers, and pauses when you need to act. Declare peers in `lsp.toml`:
 
 ```toml
 [[peers]]
@@ -181,38 +188,44 @@ lsp bootstrap --retry-peer <pubkey>  # open again after a failed or unresolved o
 lsp bootstrap --reopen-peer <pubkey> # open again after the channel closed
 ```
 
-It exits 0 when ready, 10 when paused, 1 on a runtime, lock or state error and
-2 on a bad command line. It pauses for you to back up the seed and to send
-funds, and it never repeats an open by itself. An open that timed out or whose
-outcome is unknown may still fund, so `--retry-peer` then can open a second
-channel. `wallet-backend` only waits for the chain to sync.
+The exit codes are:
+
+- 0: ready
+- 10: paused
+- 1: runtime, lock or state error
+- 2: bad command line
+
+It pauses for you to back up the seed and to send funds, and it never repeats
+a channel open by itself. An open that timed out or has an unknown outcome
+may still fund. If you use `--retry-peer` then, you can end up with a second
+channel. On `wallet-backend`, it only waits for the chain to sync.
 
 ## Flake outputs
 
-- `nixosModules.default` imports all twelve modules without enabling any
-  service. Every exported module carries a deduplicating `key`, so
-  `nixosModules.default` may be imported alongside individual
-  `nixosModules.*`.
+- `nixosModules.default` imports all the modules without enabling any
+  service. Every exported module has a deduplicating `key`, so you can import
+  `nixosModules.default` alongside individual `nixosModules.*`.
 - `overlays.default` adds `pkgs.lsp` with the eight service packages
   (`bitcoind`, `bitcoind-mutinynet`, `blockstream-electrs`, `fulcrum`,
   `ldk-server`, `ldk-server-upstream`, `rapid-gossip-sync-server`, and
-  `vss-server`) and the `lsp` command, without shadowing `pkgs.bitcoind` or `pkgs.fulcrum`. Put
-  `overlays.default` before any overlay that references `final.lsp.*`.
-  Do not combine an overlay that replaces `pkgs.bitcoind` with
-  `final.lsp.bitcoind-mutinynet` with `services.lsp.useVersionLockedPkgs = false`:
-  `mkPackages` would then receive the already-patched `pkgs.bitcoind`.
+  `vss-server`) and the `lsp` command, without shadowing `pkgs.bitcoind` or
+  `pkgs.fulcrum`. Put `overlays.default` before any overlay that references
+  `final.lsp.*`. If an overlay replaces `pkgs.bitcoind` with
+  `final.lsp.bitcoind-mutinynet`, do not set
+  `services.lsp.useVersionLockedPkgs = false`: `mkPackages` would then receive
+  the already-patched `pkgs.bitcoind`.
 - `packages.<system>.lsp`, also the default package, is the `lsp` command:
   `init`, `bootstrap`, `status` and `skill`
   ([spec 11](specs/11-deployment.md)).
-- `services.lsp.useVersionLockedPkgs` defaults to `true`, picking this
-  flake's pinned `packages.<system>` as each module's default `package`.
-  Set it to `false` to build default service packages from the host's
-  `pkgs`, with two exceptions that always stay fixed:
-  `blockstream-electrs` comes from this flake's `electrs` input (so the
-  crate and its linked RocksDB stay matched), and runtime helpers
-  (`postgresql_18`, `nginx`, `pgbackrest`, `coreutils`, `openssl`,
-  `iproute2`, `util-linux`, `jq`, and regtest's `bitcoind`, `socat`, and
-  `curl`) always follow the host's `pkgs`.
+- `services.lsp.useVersionLockedPkgs` defaults to `true`, which makes this
+  flake's pinned `packages.<system>` each module's default `package`. Set it
+  to `false` to build the default service packages from the host's `pkgs`.
+  Two things do not change with this option:
+  - `blockstream-electrs` always comes from this flake's `electrs` input, so
+    the crate and its linked RocksDB stay matched.
+  - Runtime helpers (`postgresql_18`, `nginx`, `pgbackrest`, `coreutils`,
+    `openssl`, `iproute2`, `util-linux`, `jq`, and regtest's `bitcoind`,
+    `socat`, and `curl`) always come from the host's `pkgs`.
 - Flake outputs target `x86_64-linux` and `aarch64-linux`. On
   `x86_64-linux`, `just check` evaluates `aarch64-linux` derivations for
   the eight service packages without building or VM-testing them on
@@ -222,23 +235,23 @@ channel. `wallet-backend` only waits for the chain to sync.
 
 ```sh
 just cve-scan                      # flags go to vulnix
-just cve-scan -w whitelist.toml    # leave out advisories already triaged
+just cve-scan -w whitelist.toml    # skip advisories already triaged
 ```
 
-It builds `nixosConfigurations.cve-scan`, a representative LSP host on
-mutinynet ([nix/cve-scan.nix](nix/cve-scan.nix)), and runs
-`vulnix --closure` over the result, matching the names and versions of
-the runtime closure's derivations (glibc, OpenSSL, nginx, PostgreSQL,
-pgBackRest and so on) against NVD. `just check` only evaluates that host.
+The recipe builds `nixosConfigurations.cve-scan`, a representative LSP host
+on mutinynet ([nix/cve-scan.nix](nix/cve-scan.nix)), and runs
+`vulnix --closure` on the result. vulnix matches the names and versions of
+the derivations in the runtime closure, such as glibc, OpenSSL, nginx,
+PostgreSQL and pgBackRest, against NVD. `just check` only evaluates that host.
 
-A clean result covers less than it may seem to:
+A clean result has gaps:
 - The Linux kernel is not checked: vulnix 1.12.5 reads only NVD's
   application entries, and NVD files the kernel as an operating system.
 - Rust crates compiled into `electrs`, `ldk-server`, RGS and `vss-server`
-  are not checked; that takes `cargo-audit` on each `Cargo.lock`.
-- Names match literally, so a package named unlike its NVD product, such
-  as `bitcoind-mutinynet`, matches nothing. The reverse also happens: an
-  unrelated product with the same name is reported.
+  are not checked. To check them, run `cargo-audit` on each `Cargo.lock`.
+- Names match literally, so a package whose name differs from its NVD
+  product, such as `bitcoind-mutinynet`, matches nothing. The reverse also
+  happens: vulnix reports an unrelated product with the same name.
 - Store paths without a local deriver are skipped; `-vv` lists them.
 
 The recipe exits 2 when an advisory is not whitelisted. vulnix also exits
@@ -248,8 +261,8 @@ The recipe exits 2 when an advisory is not whitelisted. vulnix also exits
 
 `nixosModules.regtest` runs these modules as one regtest network: bitcoind
 with a wallet, Esplora, the LSP with spec 05's LSPS2 schedule, a payer node,
-RGS and VSS ([spec 07](specs/07-regtest.md)). On a Linux host with Nix, a
-user runs the network in a local VM without root, under KVM where they can
+RGS and VSS ([spec 07](specs/07-regtest.md)). On a Linux host with Nix, you
+can run the network in a local VM without root. The VM uses KVM if you can
 open `/dev/kvm`:
 
 ```sh
@@ -258,31 +271,36 @@ just regtest-up                    # from another repository: nix run <this flak
 just regtest-down
 ```
 
-`up` starts on a new disk and returns once every service answers. By default
-every port is forwarded on 127.0.0.1 alone; `--client-bind IPV4` binds the
-four client ports (`esplora`, `lsp_p2p`, `rgs`, `vss`) to that interface
-address (refusing `0.0.0.0`) while keeping the five admin ports on 127.0.0.1.
-`--offset N` moves all ports by N, past a port that is taken, and
-`nix run .#regtest-vm -- ports` lists them. A second copy takes both
-`--offset N` and its own `--dir DIR`, and so do its `down` and `ssh`.
-`--keep` reuses the last disk.
+`up` starts on a new disk and returns once every service responds. The flags
+are:
 
-A client's tests drive it from the host:
+- `--client-bind IPV4`: by default every port is forwarded on 127.0.0.1 only.
+  This flag binds the four client ports (`esplora`, `lsp_p2p`, `rgs`, `vss`)
+  to that interface address and keeps the five admin ports on 127.0.0.1. It
+  refuses `0.0.0.0`.
+- `--offset N`: moves all ports by N, for when a port is taken.
+  `nix run .#regtest-vm -- ports` lists them.
+- `--keep`: reuses the last disk.
+
+To run a second copy, give it `--offset N` and its own `--dir DIR`. Pass both
+to its `down` and `ssh` too.
+
+A client's tests drive the network from the host:
 - Mine and fund through bitcoind's RPC as `$REGTEST_BITCOIND_RPC_USER`:
-  `createwallet`, `getnewaddress`, `generatetoaddress` 101 blocks to that
-  address so its first coinbase matures, then `sendtoaddress` to a node's
-  address and mine a block to confirm it. After an `up --keep`,
-  `loadwallet` the wallet again.
+  run `createwallet` and `getnewaddress`, then `generatetoaddress` 101 blocks
+  to that address so the first coinbase matures. Then `sendtoaddress` to a
+  node's address and mine a block to confirm it. After an `up --keep`, run
+  `loadwallet` to load the wallet again.
 - Call the LSP and the payer at `$REGTEST_LSP_GRPC` and `$REGTEST_PAYER_GRPC`
   with the certificate and macaroon the env file names, as
   `ldk-server-cli -b "$REGTEST_LSP_GRPC" -t "$REGTEST_LSP_TLS_CERT" -m "$(cat "$REGTEST_LSP_MACAROON")"`.
 - Point the client's own nodes at `$REGTEST_LSP_P2P`, `$REGTEST_ESPLORA_URL`,
   `$REGTEST_RGS_URL` and `$REGTEST_VSS_URL`.
 - Run a command in the guest with `nix run .#regtest-vm -- ssh -- <command>`,
-  for instance `systemctl restart rgs-regtest` for a snapshot with the
-  channels announced since its start.
+  for example `systemctl restart rgs-regtest` to get a snapshot that includes
+  the channels announced since RGS last started.
 
-How to work on this repository is in [AGENTS.md](AGENTS.md).
+To work on this repository, read [AGENTS.md](AGENTS.md).
 
 ## License
 
