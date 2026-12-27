@@ -5,9 +5,24 @@ network = "mainnet"
 
 [host]
 hardened = true
+# hostname = "node"  # example
+
+# [bitcoind]  # Bitcoin Core
+# txindex = true  # default with Fulcrum
+# db_cache = 4096  # example, MiB; default is Bitcoin Core's
+
+# [bitcoind.p2p]  # inbound peers; listen = true without bind listens on every interface
+# listen = false  # default
+# port = 8333  # default
+# bind = ["127.0.0.1"]  # example; default is every interface
+# firewall_interfaces = ["eth0"]  # example; default none
 
 [wallet_backend.fulcrum]
 enable = true
+
+# [wallet_backend.rgs]  # rapid gossip sync
+# enable = true  # default
+# peers = ["<node id>@203.0.113.10:9735"]  # example; default is public peers
 
 [backup]
 type = "posix"
@@ -16,3 +31,20 @@ directory = "/mnt/backup"
 [backup.encryption]
 enable = true
 passphrase_file = "/run/secrets/backup-passphrase"
+
+# [proxy]  # example; TLS proxy with ACME certificates
+# bind_addresses = ["0.0.0.0"]  # example; default is loopback
+# firewall_interfaces = ["eth0"]  # example; default none
+
+# [proxy.acme]  # certificate account
+# email = "admin@example.com"  # example
+# accept_terms = true  # example; accepts the CA's terms
+
+# [proxy.vss]  # example
+# domain = "vss.example.com"  # example
+
+# [proxy.esplora]  # example
+# domain = "esplora.example.com"  # example
+
+# [proxy.rgs]  # example
+# domain = "rgs.example.com"  # example

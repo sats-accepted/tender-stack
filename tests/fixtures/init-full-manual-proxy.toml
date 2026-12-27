@@ -5,6 +5,24 @@ network = "regtest"
 
 [host]
 hardened = true
+# hostname = "node"  # example
+
+# [bitcoind]  # Bitcoin Core
+# txindex = false  # default
+# db_cache = 4096  # example, MiB; default is Bitcoin Core's
+
+# [bitcoind.p2p]  # inbound peers; listen = true without bind listens on every interface
+# listen = false  # default
+# port = 18444  # default
+# bind = ["127.0.0.1"]  # example; default is every interface
+# firewall_interfaces = ["eth0"]  # example; default none
+
+# [node]  # the Lightning node
+# alias = "my-node"  # example; default none
+# announcement_addresses = ["203.0.113.10:19735"]  # example; default none
+# bind_address = "127.0.0.1"  # default
+# firewall_interfaces = ["eth0"]  # example; default none
+# log_level = "Info"  # default
 
 [lsps2]
 advertise_service = false
@@ -15,6 +33,36 @@ max_payment_size_msat = 100000000
 over_provisioning_ppm = 500000
 client_trusts_lsp = true
 existing_client_buys = "open"
+# min_channel_lifetime = 4320  # default, blocks
+# max_client_to_self_delay = 1440  # default, blocks
+# disable_client_reserve = true  # default
+# inbound_splice_min_depth = 1  # default, confirmations
+
+# [wallet_backend.fulcrum]  # Electrum server
+# enable = false  # default
+
+# [wallet_backend.rgs]  # rapid gossip sync
+# enable = false  # default
+# peers = ["<node id>@203.0.113.10:19735"]  # example; needs enable = true
+
+# [backup]  # example; backs up PostgreSQL only, never the node's keys_mnemonic
+# directory = "/mnt/backup"  # example, on another disk
+
+# [backup]  # or S3 instead, which must be encrypted
+# type = "s3"  # example
+
+# [backup.encryption]  # required for S3
+# enable = true  # example
+# passphrase_file = "/run/secrets/backup-passphrase"  # example
+
+# [backup.s3]  # example
+# bucket = "my-bucket"  # example
+# endpoint = "s3.example.com"  # example
+# region = "us-east-1"  # example
+# key_file = "/run/secrets/s3-key"  # example
+# secret_key_file = "/run/secrets/s3-secret-key"  # example
+# uri_style = "host"  # default
+# path_prefix = "/my-node"  # example
 
 [proxy]
 

@@ -5,3 +5,19 @@ network = "regtest"
 
 [host]
 hardened = true
+# hostname = "node"  # example
+
+# [bitcoind]  # Bitcoin Core
+# txindex = false  # default
+# db_cache = 4096  # example, MiB; default is Bitcoin Core's
+
+# [bitcoind.p2p]  # inbound peers; listen = true without bind listens on every interface
+# listen = false  # default
+# port = 18444  # default
+# bind = ["127.0.0.1"]  # example; default is every interface
+# firewall_interfaces = ["eth0"]  # example; default none
+
+# [node]  # the Lightning node
+# bind_address = "127.0.0.1"  # default
+# firewall_interfaces = ["eth0"]  # example; default none
+# log_level = "Info"  # default

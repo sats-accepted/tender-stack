@@ -232,7 +232,7 @@ fn stdout_carries_the_file_and_stderr_the_warnings() {
     let (code, stdout, stderr) = run(&dir, &args);
     assert_eq!(code, Some(0));
     assert!(
-        stdout.ends_with("[node]\nbind_address = \"0.0.0.0\"\n"),
+        stdout.contains("\n[node]\nbind_address = \"0.0.0.0\"\n"),
         "{stdout}"
     );
     assert_eq!(

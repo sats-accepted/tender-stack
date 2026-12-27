@@ -15,26 +15,33 @@ pub fn render(d: &Deployment) -> String {
     out.table("host");
     out.value("hardened", d.host.hardened);
     out.optional_string("hostname", d.host.hostname.as_deref());
+    out.unset_if(d.host.hostname.is_none(), "hostname", "\"node\"", "example");
 
-    bitcoind(&mut out, &d.bitcoind);
+    bitcoind(&mut out, d);
     match &d.profile {
-        ProfileConfig::PrivateNode(n) => node(&mut out, None, None, &n.listener),
+        ProfileConfig::PrivateNode(n) => node(&mut out, d.network, NodeKeys::Private, &n.listener),
         ProfileConfig::RoutingNode(n) => node(
             &mut out,
-            Some(&n.alias),
-            n.announcement_addresses.as_deref(),
+            d.network,
+            NodeKeys::Routing {
+                alias: &n.alias,
+                announce: n.announcement_addresses.as_deref(),
+            },
             &n.listener,
         ),
-        ProfileConfig::WalletBackend(stack) => wallet_stack(&mut out, stack),
+        ProfileConfig::WalletBackend(stack) => wallet_stack(&mut out, d.network, stack),
         ProfileConfig::FullLsp(full) => {
             node(
                 &mut out,
-                full.alias.as_deref(),
-                full.announcement_addresses.as_deref(),
+                d.network,
+                NodeKeys::Full {
+                    alias: full.alias.as_deref(),
+                    announce: full.announcement_addresses.as_deref(),
+                },
                 &full.listener,
             );
             lsps2(&mut out, &full.lsps2);
-            wallet_stack(&mut out, &full.stack);
+            wallet_stack(&mut out, d.network, &full.stack);
         }
     }
     out.0
@@ -47,8 +54,27 @@ impl Toml {
         let _ = write!(self.0, "\n[{name}]\n");
     }
 
-    fn comment(&mut self, text: &str) {
-        let _ = writeln!(self.0, "# {text}");
+    fn table_if(&mut self, set: bool, name: &str, hint: &str) {
+        if set {
+            self.table(name);
+        } else {
+            self.unset_table(name, hint);
+        }
+    }
+
+    fn unset_table(&mut self, name: &str, hint: &str) {
+        let _ = write!(self.0, "\n# [{name}]  # {hint}\n");
+    }
+
+    /// `value` is already TOML: uncommenting the line must leave a valid one.
+    fn unset(&mut self, key: &str, value: impl std::fmt::Display, hint: &str) {
+        let _ = writeln!(self.0, "# {key} = {value}  # {hint}");
+    }
+
+    fn unset_if(&mut self, unset: bool, key: &str, value: impl std::fmt::Display, hint: &str) {
+        if unset {
+            self.unset(key, value, hint);
+        }
     }
 
     /// For booleans and integers, whose `Display` is their TOML form.
@@ -60,6 +86,11 @@ impl Toml {
         if let Some(v) = value {
             self.value(key, v);
         }
+    }
+
+    fn trail(&mut self, hint: &str) {
+        self.0.pop();
+        let _ = writeln!(self.0, "  # {hint}");
     }
 
     fn string(&mut self, key: &str, value: &str) {
@@ -102,34 +133,136 @@ fn quote(value: &str) -> String {
     out
 }
 
-fn bitcoind(out: &mut Toml, b: &BitcoindConfig) {
-    if b.txindex.is_some() || b.db_cache.is_some() {
-        out.table("bitcoind");
-        out.optional("txindex", b.txindex);
-        out.optional("db_cache", b.db_cache);
+fn bitcoind(out: &mut Toml, d: &Deployment) {
+    let b = &d.bitcoind;
+    let fulcrum = d
+        .profile
+        .wallet_stack()
+        .is_some_and(|s| s.wallet.fulcrum_enable);
+    out.table_if(
+        b.txindex.is_some() || b.db_cache.is_some(),
+        "bitcoind",
+        "Bitcoin Core",
+    );
+    out.optional("txindex", b.txindex);
+    out.unset_if(
+        b.txindex.is_none(),
+        "txindex",
+        fulcrum,
+        if fulcrum {
+            "default with Fulcrum"
+        } else {
+            "default"
+        },
+    );
+    out.optional("db_cache", b.db_cache);
+    out.unset_if(
+        b.db_cache.is_none(),
+        "db_cache",
+        4096,
+        "example, MiB; default is Bitcoin Core's",
+    );
+
+    let unset = BitcoindP2pConfig::default();
+    let p2p = b.p2p.as_ref().unwrap_or(&unset);
+    out.table_if(
+        b.p2p.is_some(),
+        "bitcoind.p2p",
+        "inbound peers; listen = true without bind listens on every interface",
+    );
+    out.optional("listen", p2p.listen);
+    if p2p.listen == Some(true) && p2p.bind.is_none() {
+        out.trail("without bind, Bitcoin Core listens on every interface");
     }
-    if let Some(p2p) = &b.p2p {
-        out.table("bitcoind.p2p");
-        if p2p.listen == Some(true) && p2p.bind.is_none() {
-            out.comment("listen = true without bind: Bitcoin Core listens on every interface.");
-        }
-        out.optional("listen", p2p.listen);
-        out.optional("port", p2p.port);
-        out.optional_list("bind", p2p.bind.as_deref());
-        out.optional_list("firewall_interfaces", p2p.firewall_interfaces.as_deref());
-    }
+    out.unset_if(p2p.listen.is_none(), "listen", false, "default");
+    out.optional("port", p2p.port);
+    out.unset_if(
+        p2p.port.is_none(),
+        "port",
+        d.network.bitcoind_p2p_port(),
+        "default",
+    );
+    out.optional_list("bind", p2p.bind.as_deref());
+    out.unset_if(
+        p2p.bind.is_none(),
+        "bind",
+        "[\"127.0.0.1\"]",
+        "example; default is every interface",
+    );
+    out.optional_list("firewall_interfaces", p2p.firewall_interfaces.as_deref());
+    out.unset_if(
+        p2p.firewall_interfaces.is_none(),
+        "firewall_interfaces",
+        "[\"eth0\"]",
+        "example; default none",
+    );
 }
 
-fn node(out: &mut Toml, alias: Option<&str>, announce: Option<&[String]>, l: &NodeListener) {
-    if alias.is_none() && announce.is_none() && *l == NodeListener::default() {
-        return;
+/// The `[node]` keys that differ by profile.
+enum NodeKeys<'a> {
+    Private,
+    Routing {
+        alias: &'a str,
+        announce: Option<&'a [String]>,
+    },
+    Full {
+        alias: Option<&'a str>,
+        announce: Option<&'a [String]>,
+    },
+}
+
+fn node(out: &mut Toml, network: Network, keys: NodeKeys, l: &NodeListener) {
+    let listener_set = *l != NodeListener::default();
+    let set = match keys {
+        NodeKeys::Private => listener_set,
+        NodeKeys::Routing { .. } => true,
+        NodeKeys::Full { alias, announce } => listener_set || alias.is_some() || announce.is_some(),
+    };
+    out.table_if(set, "node", "the Lightning node");
+    match keys {
+        NodeKeys::Private => {}
+        NodeKeys::Routing { alias, announce } => {
+            out.string("alias", alias);
+            announcement_addresses(out, network, announce);
+        }
+        NodeKeys::Full { alias, announce } => {
+            out.optional_string("alias", alias);
+            out.unset_if(
+                alias.is_none(),
+                "alias",
+                "\"my-node\"",
+                "example; default none",
+            );
+            announcement_addresses(out, network, announce);
+        }
     }
-    out.table("node");
-    out.optional_string("alias", alias);
-    out.optional_list("announcement_addresses", announce);
     out.optional_string("bind_address", l.bind_address.as_deref());
+    out.unset_if(
+        l.bind_address.is_none(),
+        "bind_address",
+        "\"127.0.0.1\"",
+        "default",
+    );
     out.optional_list("firewall_interfaces", l.firewall_interfaces.as_deref());
+    out.unset_if(
+        l.firewall_interfaces.is_none(),
+        "firewall_interfaces",
+        "[\"eth0\"]",
+        "example; default none",
+    );
     out.optional_string("log_level", l.log_level.map(LogLevel::as_str));
+    out.unset_if(l.log_level.is_none(), "log_level", "\"Info\"", "default");
+}
+
+fn announcement_addresses(out: &mut Toml, network: Network, announce: Option<&[String]>) {
+    out.optional_list("announcement_addresses", announce);
+    if let (None, Some(port)) = (announce, network.node_p2p_port()) {
+        out.unset(
+            "announcement_addresses",
+            format_args!("[\"203.0.113.10:{port}\"]"),
+            "example; default none",
+        );
+    }
 }
 
 fn lsps2(out: &mut Toml, l: &Lsps2Config) {
@@ -149,21 +282,62 @@ fn lsps2(out: &mut Toml, l: &Lsps2Config) {
         l.existing_client_buys.map(ExistingClientBuys::as_str),
     );
     out.optional("inbound_splice_min_depth", l.inbound_splice_min_depth);
+    // The defaults of nix/ldk-server/module.nix with its own LSPS2 package.
+    out.unset_if(
+        l.min_channel_lifetime.is_none(),
+        "min_channel_lifetime",
+        4320,
+        "default, blocks",
+    );
+    out.unset_if(
+        l.max_client_to_self_delay.is_none(),
+        "max_client_to_self_delay",
+        1440,
+        "default, blocks",
+    );
+    out.unset_if(
+        l.client_trusts_lsp.is_none(),
+        "client_trusts_lsp",
+        false,
+        "default",
+    );
+    out.unset_if(
+        l.disable_client_reserve.is_none(),
+        "disable_client_reserve",
+        true,
+        "default",
+    );
+    out.unset_if(
+        l.existing_client_buys.is_none(),
+        "existing_client_buys",
+        "\"splice_or_fail\"",
+        "default",
+    );
+    out.unset_if(
+        l.inbound_splice_min_depth.is_none(),
+        "inbound_splice_min_depth",
+        1,
+        "default, confirmations",
+    );
 }
 
-fn wallet_stack(out: &mut Toml, stack: &WalletStack) {
+fn wallet_stack(out: &mut Toml, network: Network, stack: &WalletStack) {
     let w = &stack.wallet;
+    out.table_if(
+        w.fulcrum_enable,
+        "wallet_backend.fulcrum",
+        "Electrum server",
+    );
     if w.fulcrum_enable {
-        out.table("wallet_backend.fulcrum");
         out.value("enable", true);
+    } else {
+        out.unset("enable", false, "default");
     }
-    if w.rgs_enable.is_some() || w.rgs_peers.is_some() {
-        out.table("wallet_backend.rgs");
-        out.optional("enable", w.rgs_enable);
-        out.optional_list("peers", w.rgs_peers.as_deref());
+    if network != Network::Testnet4 {
+        rgs(out, network, w);
     }
     match &stack.backup {
-        None => {}
+        None => unset_backup(out),
         Some(BackupConfig::Posix {
             directory,
             encryption_passphrase_file,
@@ -189,8 +363,82 @@ fn wallet_stack(out: &mut Toml, stack: &WalletStack) {
             out.string("path_prefix", &s3.path_prefix);
         }
     }
-    if let Some(p) = &stack.proxy {
-        proxy(out, p);
+    match &stack.proxy {
+        Some(p) => proxy(out, p),
+        None => unset_proxy(out, w.rgs_on(network)),
+    }
+}
+
+fn rgs(out: &mut Toml, network: Network, w: &WalletBackendConfig) {
+    out.table_if(
+        w.rgs_enable.is_some() || w.rgs_peers.is_some(),
+        "wallet_backend.rgs",
+        "rapid gossip sync",
+    );
+    out.optional("enable", w.rgs_enable);
+    let public_peers = matches!(network, Network::Mainnet | Network::Mutinynet);
+    out.unset_if(w.rgs_enable.is_none(), "enable", public_peers, "default");
+    out.optional_list("peers", w.rgs_peers.as_deref());
+    // Peers are refused while RGS is off, and an explicit `false` keeps it off.
+    if w.rgs_peers.is_none() && w.rgs_enable != Some(false) {
+        let port = network.node_p2p_port().unwrap_or(9735);
+        out.unset(
+            "peers",
+            format_args!("[\"<node id>@203.0.113.10:{port}\"]"),
+            if public_peers {
+                "example; default is public peers"
+            } else {
+                "example; needs enable = true"
+            },
+        );
+    }
+}
+
+/// POSIX, then S3: alternatives, so only one of them can be uncommented.
+fn unset_backup(out: &mut Toml) {
+    out.unset_table(
+        "backup",
+        "example; backs up PostgreSQL only, never the node's keys_mnemonic",
+    );
+    out.unset("directory", "\"/mnt/backup\"", "example, on another disk");
+    out.unset_table("backup", "or S3 instead, which must be encrypted");
+    out.unset("type", "\"s3\"", "example");
+    out.unset_table("backup.encryption", "required for S3");
+    out.unset("enable", true, "example");
+    out.unset(
+        "passphrase_file",
+        "\"/run/secrets/backup-passphrase\"",
+        "example",
+    );
+    out.unset_table("backup.s3", "example");
+    out.unset("bucket", "\"my-bucket\"", "example");
+    out.unset("endpoint", "\"s3.example.com\"", "example");
+    out.unset("region", "\"us-east-1\"", "example");
+    out.unset("key_file", "\"/run/secrets/s3-key\"", "example");
+    out.unset(
+        "secret_key_file",
+        "\"/run/secrets/s3-secret-key\"",
+        "example",
+    );
+    out.unset("uri_style", "\"host\"", "default");
+    out.unset("path_prefix", "\"/my-node\"", "example");
+}
+
+fn unset_proxy(out: &mut Toml, rgs: bool) {
+    out.unset_table("proxy", "example; TLS proxy with ACME certificates");
+    out.unset(
+        "bind_addresses",
+        "[\"0.0.0.0\"]",
+        "example; default is loopback",
+    );
+    out.unset("firewall_interfaces", "[\"eth0\"]", "example; default none");
+    out.unset_table("proxy.acme", "certificate account");
+    out.unset("email", "\"admin@example.com\"", "example");
+    out.unset("accept_terms", true, "example; accepts the CA's terms");
+    let vhosts = [VhostKind::Vss, VhostKind::Esplora, VhostKind::Rgs];
+    for kind in vhosts.into_iter().filter(|k| rgs || *k != VhostKind::Rgs) {
+        out.unset_table(&format!("proxy.{kind}"), "example");
+        out.unset("domain", format_args!("\"{kind}.example.com\""), "example");
     }
 }
 

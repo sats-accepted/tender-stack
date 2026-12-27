@@ -65,6 +65,7 @@ db_cache = 4096
 listen = true
 port = 18444
 bind = ["127.0.0.1", "::1"]
+# firewall_interfaces = ["eth0"]  # example; default none
 
 [node]
 bind_address = "0.0.0.0"
@@ -86,12 +87,12 @@ fn listening_everywhere_is_commented() {
     });
     let out = render(&d);
     assert!(
-        out.ends_with(
-            "[bitcoind.p2p]\n# listen = true without bind: Bitcoin Core listens on every interface.\nlisten = true\n"
+        out.contains(
+            "\n[bitcoind.p2p]\nlisten = true  # without bind, Bitcoin Core listens on every interface\n# port = 18444  # default\n"
         ),
         "{out}"
     );
-    assert!(!out.contains("[node]"), "{out}");
+    assert!(!out.contains("\n[node]"), "{out}");
 }
 
 #[test]
@@ -151,10 +152,24 @@ network = "mutinynet"
 
 [host]
 hardened = true
+# hostname = "node"  # example
+
+# [bitcoind]  # Bitcoin Core
+# txindex = true  # default with Fulcrum
+# db_cache = 4096  # example, MiB; default is Bitcoin Core's
+
+# [bitcoind.p2p]  # inbound peers; listen = true without bind listens on every interface
+# listen = false  # default
+# port = 38333  # default
+# bind = ["127.0.0.1"]  # example; default is every interface
+# firewall_interfaces = ["eth0"]  # example; default none
 
 [node]
 alias = "lsp"
 announcement_addresses = ["203.0.113.10:9735"]
+# bind_address = "127.0.0.1"  # default
+# firewall_interfaces = ["eth0"]  # example; default none
+# log_level = "Info"  # default
 
 [lsps2]
 advertise_service = false
@@ -175,6 +190,7 @@ enable = true
 
 [wallet_backend.rgs]
 enable = true
+# peers = ["<node id>@203.0.113.10:39735"]  # example; default is public peers
 
 [backup]
 type = "s3"
@@ -243,6 +259,24 @@ network = "mainnet"
 
 [host]
 hardened = true
+# hostname = "node"  # example
+
+# [bitcoind]  # Bitcoin Core
+# txindex = false  # default
+# db_cache = 4096  # example, MiB; default is Bitcoin Core's
+
+# [bitcoind.p2p]  # inbound peers; listen = true without bind listens on every interface
+# listen = false  # default
+# port = 8333  # default
+# bind = ["127.0.0.1"]  # example; default is every interface
+# firewall_interfaces = ["eth0"]  # example; default none
+
+# [wallet_backend.fulcrum]  # Electrum server
+# enable = false  # default
+
+# [wallet_backend.rgs]  # rapid gossip sync
+# enable = true  # default
+# peers = ["<node id>@203.0.113.10:9735"]  # example; default is public peers
 
 [backup]
 type = "posix"
@@ -265,4 +299,141 @@ environment_file = "/run/secrets/env"
 domain = "esplora.example.test"
 "#;
     assert_eq!(render(&d), format!("{HEADER}{expected}"));
+}
+
+fn minimal(network: Network, kind: ProfileKind) -> Deployment {
+    let profile = match kind {
+        ProfileKind::PrivateNode => ProfileConfig::PrivateNode(PrivateNodeConfig::default()),
+        ProfileKind::RoutingNode => ProfileConfig::RoutingNode(RoutingNodeConfig {
+            alias: s("routing"),
+            announcement_addresses: None,
+            listener: NodeListener::default(),
+        }),
+        ProfileKind::WalletBackend => ProfileConfig::WalletBackend(WalletStack::default()),
+        ProfileKind::FullLsp => ProfileConfig::FullLsp(FullLspConfig {
+            alias: None,
+            announcement_addresses: None,
+            listener: NodeListener::default(),
+            lsps2: Lsps2Config::default_preset(),
+            stack: WalletStack::default(),
+        }),
+    };
+    deployment(network, profile)
+}
+
+/// Each table named in the output, commented or not, and each commented key as `table.key`.
+fn tables_and_unset_keys(out: &str) -> (Vec<&str>, Vec<String>) {
+    let (mut tables, mut keys, mut table) = (Vec::new(), Vec::new(), "");
+    for line in out.lines().skip(1) {
+        let (commented, text) = match line.strip_prefix("# ") {
+            Some(text) => (true, text),
+            None => (false, line),
+        };
+        if let Some((name, _)) = text.strip_prefix('[').and_then(|t| t.split_once(']')) {
+            table = name;
+            tables.push(name);
+        } else if commented {
+            let (key, value) = text.split_once(" = ").expect("a commented key or table");
+            assert!(value.contains("  # "), "no hint: {line}");
+            keys.push(format!("{table}.{key}"));
+        }
+    }
+    (tables, keys)
+}
+
+#[test]
+fn comments_only_what_the_profile_and_network_accept() {
+    for &network in Network::ALL {
+        for &kind in ProfileKind::ALL {
+            let out = render(&minimal(network, kind));
+            let (tables, keys) = tables_and_unset_keys(&out);
+            let has = |table: &str| tables.contains(&table);
+            let case = format!("{network} {kind}: {out}");
+            let node = kind != ProfileKind::WalletBackend;
+            let stack = matches!(kind, ProfileKind::WalletBackend | ProfileKind::FullLsp);
+            let rgs = network != Network::Testnet4;
+            assert_eq!(has("node"), node, "{case}");
+            assert_eq!(has("lsps2"), kind == ProfileKind::FullLsp, "{case}");
+            for table in ["wallet_backend.fulcrum", "backup", "proxy"] {
+                assert_eq!(has(table), stack, "{table} {case}");
+            }
+            assert_eq!(has("wallet_backend.rgs"), stack && rgs, "{case}");
+            let rgs_on = matches!(network, Network::Mainnet | Network::Mutinynet);
+            assert_eq!(has("proxy.rgs"), stack && rgs_on, "{case}");
+            assert_eq!(
+                keys.contains(&s("node.alias")),
+                kind == ProfileKind::FullLsp,
+                "{case}"
+            );
+            assert_eq!(
+                keys.contains(&s("node.announcement_addresses")),
+                matches!(kind, ProfileKind::RoutingNode | ProfileKind::FullLsp)
+                    && network != Network::Mainnet,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn examples_use_the_networks_ports() {
+    for (network, node, bitcoind) in [
+        (Network::Mutinynet, 39735, 38333),
+        (Network::Testnet4, 49735, 48333),
+        (Network::Signet, 59735, 58333),
+        (Network::Regtest, 19735, 18444),
+    ] {
+        let out = render(&minimal(network, ProfileKind::FullLsp));
+        for line in [
+            format!("\n# announcement_addresses = [\"203.0.113.10:{node}\"]  # "),
+            format!("\n# port = {bitcoind}  # default\n"),
+        ] {
+            assert!(out.contains(&line), "{line}: {out}");
+        }
+    }
+}
+
+#[test]
+fn unset_keys_are_never_active() {
+    let out = render(&minimal(Network::Mutinynet, ProfileKind::FullLsp));
+    let active: Vec<&str> = out
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    assert_eq!(
+        active,
+        [
+            "schema_version = 1",
+            "profile = \"full-lsp\"",
+            "network = \"mutinynet\"",
+            "[host]",
+            "hardened = true",
+            "[lsps2]",
+            "advertise_service = false",
+            "opening_fee_ppm = 10000",
+            "min_opening_fee_msat = 0",
+            "min_payment_size_msat = 1010102",
+            "max_payment_size_msat = 250000000",
+            "over_provisioning_ppm = 1000000",
+        ]
+    );
+}
+
+#[test]
+fn txindex_hint_follows_fulcrum() {
+    let mut stack = WalletStack::default();
+    let off = render(&deployment(
+        Network::Mainnet,
+        ProfileConfig::WalletBackend(stack.clone()),
+    ));
+    assert!(off.contains("\n# txindex = false  # default\n"), "{off}");
+    stack.wallet.fulcrum_enable = true;
+    let on = render(&deployment(
+        Network::Mainnet,
+        ProfileConfig::WalletBackend(stack),
+    ));
+    assert!(
+        on.contains("\n# txindex = true  # default with Fulcrum\n"),
+        "{on}"
+    );
 }

@@ -172,6 +172,13 @@ move through `wallet-backend`.
 
 In either mode:
 
+- The file shows unset optional keys and tables as comments, only those
+  the profile and network accept, each with its default or an example
+  and with that network's ports. The S3 and POSIX backup examples are
+  alternatives. A `[backup]` or `[proxy]` table that is set lists none
+  of its unset keys or tables. An unset key is never written as an
+  active one, which would override the modules' own default, such as
+  Fulcrum's `txindex`.
 - It refuses a value or a combination that would fail a rule above or an
   assertion of the modules the file configures, and writes nothing.
 - A flag that the profile does not take, a repeated scalar flag, two flags

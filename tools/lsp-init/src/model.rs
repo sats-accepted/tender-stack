@@ -75,6 +75,17 @@ keyword_enum!(S3UriStyle {
 });
 
 impl Network {
+    /// `p2pPort` of nix/bitcoind/module.nix.
+    pub fn bitcoind_p2p_port(self) -> u16 {
+        match self {
+            Self::Mainnet => 8333,
+            Self::Mutinynet => 38333,
+            Self::Testnet4 => 48333,
+            Self::Signet => 58333,
+            Self::Regtest => 18444,
+        }
+    }
+
     /// `p2pPort` of nix/ldk-server/module.nix, which has no mainnet instance.
     pub fn node_p2p_port(self) -> Option<u16> {
         match self {
