@@ -1,0 +1,35 @@
+# Written by lsp-init (spec 11). Secrets are named by file path, never written here.
+schema_version = 1
+profile = "routing-node"
+network = "regtest"
+
+[host]
+hardened = true
+# hostname = "node"  # example
+
+# [bitcoind]  # Bitcoin Core
+# txindex = false  # default
+# db_cache = 4096  # example, MiB; default is Bitcoin Core's
+
+# [bitcoind.p2p]  # inbound peers; listen = true without bind listens on every interface
+# listen = false  # default
+# port = 18444  # default
+# bind = ["127.0.0.1"]  # example; default is every interface
+# firewall_interfaces = ["eth0"]  # example; default none
+
+[node]
+alias = "routing"
+# announcement_addresses = ["203.0.113.10:19735"]  # example; default none
+# bind_address = "127.0.0.1"  # default
+# firewall_interfaces = ["eth0"]  # example; default none
+# log_level = "Info"  # default
+
+[[peers]]
+uri = "02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@203.0.113.10:9735"
+capacity_sats = 100000
+announce = true
+min_channel_sats = 40000
+
+[[peers]]
+uri = "03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@node.example.test:9735"
+capacity_sats = 200000

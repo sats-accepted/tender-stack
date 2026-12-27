@@ -149,11 +149,15 @@ fn vhost(p: &mut ProxyConfig, kind: VhostKind) -> Option<&mut VhostConfig> {
 fn draft(kind: ProfileKind) -> Deployment {
     let listener = NodeListener::default();
     let profile = match kind {
-        ProfileKind::PrivateNode => ProfileConfig::PrivateNode(PrivateNodeConfig { listener }),
+        ProfileKind::PrivateNode => ProfileConfig::PrivateNode(PrivateNodeConfig {
+            listener,
+            peers: Vec::new(),
+        }),
         ProfileKind::RoutingNode => ProfileConfig::RoutingNode(RoutingNodeConfig {
             alias: String::new(),
             announcement_addresses: None,
             listener,
+            peers: Vec::new(),
         }),
         ProfileKind::WalletBackend => ProfileConfig::WalletBackend(WalletStack::default()),
         ProfileKind::FullLsp => ProfileConfig::FullLsp(FullLspConfig {
@@ -162,6 +166,7 @@ fn draft(kind: ProfileKind) -> Deployment {
             listener,
             lsps2: Lsps2Config::default_preset(),
             stack: WalletStack::default(),
+            peers: Vec::new(),
         }),
     };
     Deployment {

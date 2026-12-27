@@ -44,6 +44,7 @@ pub fn render(d: &Deployment) -> String {
             wallet_stack(&mut out, d.network, &full.stack);
         }
     }
+    peers(&mut out, d);
     out.0
 }
 
@@ -262,6 +263,30 @@ fn announcement_addresses(out: &mut Toml, network: Network, announce: Option<&[S
             format_args!("[\"203.0.113.10:{port}\"]"),
             "example; default none",
         );
+    }
+}
+
+/// Last, so that no key of another table can follow a `[[peers]]` header.
+fn peers(out: &mut Toml, d: &Deployment) {
+    for p in d.profile.peers() {
+        out.table("[peers]");
+        out.string("uri", &p.uri);
+        out.value("capacity_sats", p.capacity_sats);
+        out.optional("announce", p.announce);
+        out.optional("min_channel_sats", p.min_channel_sats);
+    }
+    let node = d.profile.kind() != ProfileKind::WalletBackend;
+    if let Some(port) = d.network.node_p2p_port()
+        && node
+        && d.profile.peers().is_empty()
+    {
+        out.unset_table("[peers]", "example; a channel to open");
+        out.unset(
+            "uri",
+            format_args!("\"<node id>@203.0.113.10:{port}\""),
+            "example",
+        );
+        out.unset("capacity_sats", 100_000, "example");
     }
 }
 

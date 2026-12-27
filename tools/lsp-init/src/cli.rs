@@ -77,6 +77,34 @@ pub enum CliError {
         requires: &'static str,
     },
     MissingTarget,
+    InvalidPeer {
+        value: String,
+        problem: PeerSyntax,
+    },
+}
+
+/// Why a `--peer` value does not parse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeerSyntax {
+    MissingCapacity,
+    NotSats { key: &'static str },
+    NotBool { key: &'static str },
+    NotKeyValue { part: String },
+    UnknownKey { key: String },
+    DuplicateKey { key: &'static str },
+}
+
+impl fmt::Display for PeerSyntax {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingCapacity => f.write_str("the capacity in sats is missing"),
+            Self::NotSats { key } => write!(f, "{key} is not a number of sats"),
+            Self::NotBool { key } => write!(f, "{key} is not true or false"),
+            Self::NotKeyValue { part } => write!(f, "{part:?} is not key=value"),
+            Self::UnknownKey { key } => write!(f, "{key:?} is not announce or min"),
+            Self::DuplicateKey { key } => write!(f, "{key} is given more than once"),
+        }
+    }
 }
 
 impl fmt::Display for CliError {
@@ -110,6 +138,10 @@ impl fmt::Display for CliError {
             }
             Self::FlagRequires { flag, requires } => write!(f, "{flag} requires {requires}"),
             Self::MissingTarget => f.write_str("name the directory to create, or pass --toml-only"),
+            Self::InvalidPeer { value, problem } => write!(
+                f,
+                "--peer takes <uri>,<capacity_sats>[,announce=<bool>][,min=<sats>], not {value:?}: {problem}"
+            ),
         }
     }
 }
@@ -132,6 +164,7 @@ impl CliError {
             Self::ConflictingFlags { .. } => "conflicting_flags",
             Self::FlagRequires { .. } => "flag_requires",
             Self::MissingTarget => "missing_target",
+            Self::InvalidPeer { .. } => "invalid_peer",
         }
     }
 
@@ -148,6 +181,7 @@ impl CliError {
             | Self::FlagNotAllowedForProfile { flag, .. }
             | Self::FlagRequires { flag, .. } => Some(flag),
             Self::ConflictingFlags { first, .. } => Some(first),
+            Self::InvalidPeer { .. } => Some("--peer"),
             Self::UnexpectedPositional { .. }
             | Self::NonUtf8Argument { .. }
             | Self::MissingTarget => None,
@@ -194,6 +228,7 @@ bitcoind:
 node (not wallet-backend; no alias or address on private-node):
   --alias <name>  --announcement-address <addr>*  --node-bind <ip>
   --node-firewall-interface <iface>*  --node-log-level <Off|Error|Warn|Info|Debug|Trace>
+  --peer <pubkey@host:port>,<capacity_sats>[,announce=<bool>][,min=<sats>]*
 
 LSPS2 (full-lsp):
   --lsps2-preset default  --lsps2-advertise  --lsps2-opening-fee-ppm <n>
@@ -292,6 +327,7 @@ flags! {
     "--node-bind" Value Node,
     "--node-firewall-interface" Repeated Node,
     "--node-log-level" Value Node,
+    "--peer" Repeated Node,
     "--lsps2-preset" Value Lsps2,
     "--lsps2-advertise" Switch Lsps2,
     "--lsps2-opening-fee-ppm" Value Lsps2,
@@ -696,14 +732,23 @@ fn profile_config(given: &Given, profile: ProfileKind) -> Result<ProfileConfig, 
         log_level: given.parsed("--node-log-level", "a log level", LogLevel::parse)?,
     };
     let announcement_addresses = given.list("--announcement-address");
+    let peers = given
+        .list("--peer")
+        .unwrap_or_default()
+        .into_iter()
+        .map(peer)
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(match profile {
-        ProfileKind::PrivateNode => ProfileConfig::PrivateNode(PrivateNodeConfig { listener }),
+        ProfileKind::PrivateNode => {
+            ProfileConfig::PrivateNode(PrivateNodeConfig { listener, peers })
+        }
         ProfileKind::RoutingNode => ProfileConfig::RoutingNode(RoutingNodeConfig {
             alias: given
                 .get("--alias")
                 .ok_or(CliError::MissingFlag { flag: "--alias" })?,
             announcement_addresses,
             listener,
+            peers,
         }),
         ProfileKind::WalletBackend => ProfileConfig::WalletBackend(wallet_stack(given)?),
         ProfileKind::FullLsp => ProfileConfig::FullLsp(FullLspConfig {
@@ -712,7 +757,51 @@ fn profile_config(given: &Given, profile: ProfileKind) -> Result<ProfileConfig, 
             listener,
             lsps2: lsps2(given)?,
             stack: wallet_stack(given)?,
+            peers,
         }),
+    })
+}
+
+fn peer(value: String) -> Result<Peer, CliError> {
+    peer_fields(&value).map_err(|problem| CliError::InvalidPeer { value, problem })
+}
+
+fn peer_fields(value: &str) -> Result<Peer, PeerSyntax> {
+    let sats = |key, text: &str| text.parse::<u64>().map_err(|_| PeerSyntax::NotSats { key });
+    let mut parts = value.split(',');
+    let uri = parts.next().unwrap_or_default().to_owned();
+    let capacity = parts.next().ok_or(PeerSyntax::MissingCapacity)?;
+    let capacity_sats = sats("capacity_sats", capacity)?;
+    let (mut announce, mut min) = (None, None);
+    for part in parts {
+        let (key, text) = part
+            .split_once('=')
+            .ok_or_else(|| PeerSyntax::NotKeyValue {
+                part: part.to_owned(),
+            })?;
+        let (key, repeated) = match key {
+            "min" => ("min", min.replace(sats("min", text)?).is_some()),
+            "announce" => {
+                let flag = text
+                    .parse::<bool>()
+                    .map_err(|_| PeerSyntax::NotBool { key: "announce" })?;
+                ("announce", announce.replace(flag).is_some())
+            }
+            _ => {
+                return Err(PeerSyntax::UnknownKey {
+                    key: key.to_owned(),
+                });
+            }
+        };
+        if repeated {
+            return Err(PeerSyntax::DuplicateKey { key });
+        }
+    }
+    Ok(Peer {
+        uri,
+        capacity_sats,
+        announce,
+        min_channel_sats: min,
     })
 }
 

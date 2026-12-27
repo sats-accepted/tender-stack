@@ -126,6 +126,13 @@ let
     peers = ["${peer}"]
   '';
 
+  peerTable = keys: ''
+    [[peers]]
+    uri = "${peer}"
+    capacity_sats = 100000
+    ${keys}
+  '';
+
   scenarios = import ./init-scenarios.nix;
   byName = f: cases: lib.listToAttrs (map (c: lib.nameValuePair c.name (f c)) cases);
   typeRefused = lib.filter (c: c.nixMessages == null) scenarios.sharedRefused;
@@ -268,6 +275,12 @@ let
       (full "signet" + "[wallet_backend.rgs]\n" + peers)
       [ peersRefusal ]
     ];
+    walletPeers = [
+      (wallet "regtest" + peerTable "")
+      [
+        "lsp.toml: [[peers]] is not allowed with profile = \"wallet-backend\", which runs no Lightning node: remove it."
+      ]
+    ];
     posixWithoutDirectory = [
       (wallet "regtest" + "[backup]\n")
       [ "lsp.toml: backup.type = \"posix\" requires backup.directory." ]
@@ -329,6 +342,14 @@ let
       schemaVersion = [
         (lib.replaceStrings [ "schema_version = 1" ] [ "schema_version = 2" ] (wallet "regtest"))
         (wallet "regtest")
+      ];
+      unknownPeerKey = [
+        (head "private-node" "regtest" + peerTable "nope = 1")
+        (head "private-node" "regtest" + peerTable "")
+      ];
+      stringForPeer = [
+        (head "private-node" "regtest" + "peers = [\"${moduleString}\"]\n")
+        (head "private-node" "regtest" + "peers = []\n")
       ];
       moduleKey = [
         (wallet "regtest" + "[_module]\ncheck = false\n")

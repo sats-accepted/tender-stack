@@ -34,6 +34,7 @@ fn private_node_with_every_bitcoind_and_node_key() {
                 firewall_interfaces: Some(vec![s("eth0")]),
                 log_level: Some(LogLevel::Debug),
             },
+            peers: Vec::new(),
         }),
     );
     d.host = HostConfig {
@@ -71,6 +72,10 @@ bind = ["127.0.0.1", "::1"]
 bind_address = "0.0.0.0"
 firewall_interfaces = ["eth0"]
 log_level = "Debug"
+
+# [[peers]]  # example; a channel to open
+# uri = "<node id>@203.0.113.10:19735"  # example
+# capacity_sats = 100000  # example
 "#;
     assert_eq!(render(&d), format!("{HEADER}{expected}"));
 }
@@ -145,6 +150,7 @@ fn full_lsp_with_s3_and_manual_tls() {
                     rgs: None,
                 }),
             },
+            peers: Vec::new(),
         }),
     );
     let expected = r#"profile = "full-lsp"
@@ -220,6 +226,10 @@ domain = "vss.example.test"
 ssl_certificate = "/etc/ssl/vss.crt"
 ssl_certificate_key = "/run/secrets/vss.key"
 max_request_body_size = 1024
+
+# [[peers]]  # example; a channel to open
+# uri = "<node id>@203.0.113.10:39735"  # example
+# capacity_sats = 100000  # example
 "#;
     assert_eq!(render(&d), format!("{HEADER}{expected}"));
 }
@@ -308,6 +318,7 @@ fn minimal(network: Network, kind: ProfileKind) -> Deployment {
             alias: s("routing"),
             announcement_addresses: None,
             listener: NodeListener::default(),
+            peers: Vec::new(),
         }),
         ProfileKind::WalletBackend => ProfileConfig::WalletBackend(WalletStack::default()),
         ProfileKind::FullLsp => ProfileConfig::FullLsp(FullLspConfig {
@@ -316,6 +327,7 @@ fn minimal(network: Network, kind: ProfileKind) -> Deployment {
             listener: NodeListener::default(),
             lsps2: Lsps2Config::default_preset(),
             stack: WalletStack::default(),
+            peers: Vec::new(),
         }),
     };
     deployment(network, profile)
@@ -329,7 +341,8 @@ fn tables_and_unset_keys(out: &str) -> (Vec<&str>, Vec<String>) {
             Some(text) => (true, text),
             None => (false, line),
         };
-        if let Some((name, _)) = text.strip_prefix('[').and_then(|t| t.split_once(']')) {
+        let header = text.strip_prefix("[[").or_else(|| text.strip_prefix('['));
+        if let Some((name, _)) = header.and_then(|t| t.split_once(']')) {
             table = name;
             tables.push(name);
         } else if commented {
@@ -436,4 +449,56 @@ fn txindex_hint_follows_fulcrum() {
         on.contains("\n# txindex = true  # default with Fulcrum\n"),
         "{on}"
     );
+}
+
+fn peer() -> Peer {
+    Peer {
+        uri: format!("02{}@203.0.113.10:9735", "a".repeat(64)),
+        capacity_sats: 100_000,
+        announce: None,
+        min_channel_sats: None,
+    }
+}
+
+#[test]
+fn peers_render_last_with_only_the_keys_set() {
+    let second = Peer {
+        announce: Some(false),
+        min_channel_sats: Some(40_000),
+        ..peer()
+    };
+    let out = render(&deployment(
+        Network::Regtest,
+        ProfileConfig::PrivateNode(PrivateNodeConfig {
+            listener: NodeListener::default(),
+            peers: vec![peer(), second],
+        }),
+    ));
+    let uri = peer().uri;
+    let tables = format!(
+        "\n[[peers]]\nuri = \"{uri}\"\ncapacity_sats = 100000\n\
+         \n[[peers]]\nuri = \"{uri}\"\ncapacity_sats = 100000\nannounce = false\nmin_channel_sats = 40000\n"
+    );
+    assert!(out.ends_with(&tables), "{out}");
+    assert!(!out.contains("# [[peers]]"), "{out}");
+}
+
+#[test]
+fn the_peer_example_is_for_node_profiles_on_a_node_network() {
+    for &network in Network::ALL {
+        for &kind in ProfileKind::ALL {
+            let out = render(&minimal(network, kind));
+            let example = network.node_p2p_port().map(|port| {
+                format!(
+                    "\n# [[peers]]  # example; a channel to open\n\
+                     # uri = \"<node id>@203.0.113.10:{port}\"  # example\n\
+                     # capacity_sats = 100000  # example\n"
+                )
+            });
+            match example.filter(|_| kind != ProfileKind::WalletBackend) {
+                Some(example) => assert!(out.ends_with(&example), "{network} {kind}: {out}"),
+                None => assert!(!out.contains("[[peers]]"), "{network} {kind}: {out}"),
+            }
+        }
+    }
 }

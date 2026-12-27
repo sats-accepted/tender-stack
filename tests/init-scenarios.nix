@@ -48,6 +48,13 @@ let
 
   storeSecret = "/nix/store/00000000000000000000000000000000-x";
   unhashedStoreSecret = "/nix/store/foo";
+  nodeId = "02${builtins.concatStringsSep "" (builtins.genList (_: "aa") 32)}";
+  peerUri = "${nodeId}@203.0.113.10:9735";
+  peerTable = keys: ''
+    [[peers]]
+    uri = "${peerUri}"
+    ${keys}
+  '';
   badPortPeer = "02${builtins.concatStringsSep "" (builtins.genList (_: "00") 32)}@127.0.0.1:65536";
 in
 {
@@ -231,6 +238,29 @@ in
             vss = "vss.example.test";
           };
         };
+      }
+    )
+
+    (accept "routing-peers"
+      (
+        flags "routing-node" "regtest"
+        ++ [
+          "--alias"
+          "routing"
+          "--peer"
+          "${peerUri},100000,announce=true,min=40000"
+          "--peer"
+          "03${builtins.substring 2 64 nodeId}@node.example.test:9735,200000"
+        ]
+      )
+      {
+        enabled = [
+          "bitcoind.regtest"
+          "ldk-server.regtest"
+        ];
+        alias = "routing";
+        backup = null;
+        proxy = null;
       }
     )
   ];
@@ -454,6 +484,108 @@ in
       nixMessages = [
         "lsp.toml: proxy.acme.dns_provider is not a lego provider code, such as cloudflare, route53 or rfc2136."
       ];
+    }
+    {
+      name = "duplicatePeer";
+      args = flags "private-node" "regtest" ++ [
+        "--peer"
+        "${peerUri},100000"
+        "--peer"
+        "${peerUri},200000"
+      ];
+      cliError = "peers lists node ${nodeId} more than once";
+      toml =
+        head "private-node" "regtest"
+        + peerTable "capacity_sats = 100000"
+        + peerTable "capacity_sats = 200000";
+      nixMessages = [
+        "lsp.toml: [[peers]] lists node ${nodeId} more than once: keep one entry for each node."
+      ];
+    }
+    {
+      name = "peerBelowMinimum";
+      args = flags "private-node" "regtest" ++ [
+        "--peer"
+        "${peerUri},100000,min=100001"
+      ];
+      cliError = "capacity_sats 100000 is below min_channel_sats 100001";
+      toml =
+        head "private-node" "regtest"
+        + peerTable ''
+          capacity_sats = 100000
+          min_channel_sats = 100001
+        '';
+      nixMessages = [
+        "lsp.toml: [[peers]] ${nodeId}: capacity_sats 100000 is below min_channel_sats 100001."
+      ];
+    }
+    {
+      name = "peerAnnouncePrivate";
+      args = flags "private-node" "regtest" ++ [
+        "--peer"
+        "${peerUri},100000,announce=true"
+      ];
+      cliError = "announce = true needs a node that can announce";
+      toml =
+        head "private-node" "regtest"
+        + peerTable ''
+          capacity_sats = 100000
+          announce = true
+        '';
+      nixMessages = [
+        "lsp.toml: [[peers]] ${nodeId}: announce = true needs a node that can announce: set node.alias on routing-node or full-lsp, or remove announce."
+      ];
+    }
+    {
+      name = "peerAnnounceNoAlias";
+      args =
+        flags "full-lsp" "regtest"
+        ++ preset
+        ++ [
+          "--peer"
+          "${peerUri},100000,announce=true"
+        ];
+      cliError = "announce = true needs a node that can announce";
+      toml =
+        head "full-lsp" "regtest"
+        + lsps2
+        + peerTable ''
+          capacity_sats = 100000
+          announce = true
+        '';
+      nixMessages = [
+        "lsp.toml: [[peers]] ${nodeId}: announce = true needs a node that can announce: set node.alias on routing-node or full-lsp, or remove announce."
+      ];
+    }
+    {
+      name = "peerCapacityRange";
+      args = flags "private-node" "regtest" ++ [
+        "--peer"
+        "${peerUri},999"
+      ];
+      cliError = "peers.capacity_sats 999 is outside 1000 to 100000000000";
+      toml = head "private-node" "regtest" + peerTable "capacity_sats = 999";
+      nixMessages = null;
+      passingTwin =
+        head "private-node" "regtest"
+        + peerTable ''
+          capacity_sats = 2000
+        '';
+    }
+    {
+      name = "peerUriPort";
+      args = flags "private-node" "regtest" ++ [
+        "--peer"
+        "${badPortPeer},100000"
+      ];
+      cliError = "peers.uri";
+      toml = head "private-node" "regtest" + ''
+        [[peers]]
+        uri = "${badPortPeer}"
+        capacity_sats = 100000
+      '';
+      nixMessages = null;
+      passingTwin = head "private-node" "regtest" + peerTable "capacity_sats = 100000";
     }
     {
       name = "p2pPortZero";

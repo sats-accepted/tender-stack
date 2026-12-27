@@ -22,6 +22,7 @@ fn full() -> Deployment {
         listener: NodeListener::default(),
         lsps2: Lsps2Config::default_preset(),
         stack: WalletStack::default(),
+        peers: Vec::new(),
     }))
 }
 

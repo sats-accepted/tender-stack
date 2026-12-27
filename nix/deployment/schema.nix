@@ -145,6 +145,13 @@ in
       esplora = optionalTable vhost;
       rgs = optionalTable vhost;
     };
+
+    peers = withDefault (types.listOf (table {
+      uri = required address.peerUriType;
+      capacity_sats = required (types.ints.between 1000 100000000000);
+      announce = nullable types.bool;
+      min_channel_sats = nullable (types.ints.between 1000 100000000000);
+    })) [ ];
   };
 
   # One message per broken rule, over a value of `type` alone: reading `config` here would recurse.
@@ -182,6 +189,21 @@ in
       backupType = backup.type or null;
       encrypted = backup.encryption.enable or false;
       passphrase = backup.encryption.passphrase_file or null;
+
+      nodeId = peer: lib.head (lib.splitString "@" peer.uri);
+      nodeIds = map nodeId d.peers;
+      repeated = lib.unique (lib.filter (id: lib.count (other: other == id) nodeIds > 1) nodeIds);
+      unannounced = isPrivate || (isFull && (d.node.alias or null) == null);
+      peerRules =
+        peer:
+        let
+          at = "[[peers]] ${nodeId peer}";
+        in
+        rule (peer.min_channel_sats != null && peer.capacity_sats < peer.min_channel_sats)
+          "${at}: capacity_sats ${toString peer.capacity_sats} is below min_channel_sats ${toString peer.min_channel_sats}."
+        ++
+          rule (peer.announce == true && unannounced)
+            "${at}: announce = true needs a node that can announce: set node.alias on routing-node or full-lsp, or remove announce.";
     in
     rule (network == "mainnet" && !isWallet)
       "network = \"mainnet\" is not offered with profile = \"${profile}\", since ldk-server has no mainnet instance: set network to mutinynet, testnet4, signet or regtest."
@@ -265,5 +287,12 @@ in
     ) "proxy.acme.email is not an address such as admin@example.com."
     ++ rule (
       acmeOn && provider != null && builtins.match "[A-Za-z0-9._-]+" provider == null
-    ) "proxy.acme.dns_provider is not a lego provider code, such as cloudflare, route53 or rfc2136.";
+    ) "proxy.acme.dns_provider is not a lego provider code, such as cloudflare, route53 or rfc2136."
+    ++
+      rule (isWallet && d.peers != [ ])
+        "[[peers]] is not allowed with profile = \"wallet-backend\", which runs no Lightning node: remove it."
+    ++ lib.concatMap (
+      id: rule true "[[peers]] lists node ${id} more than once: keep one entry for each node."
+    ) repeated
+    ++ lib.concatMap peerRules d.peers;
 }

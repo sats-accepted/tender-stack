@@ -23,3 +23,7 @@ announcement_addresses = ["203.0.113.10:9735"]
 bind_address = "0.0.0.0"
 firewall_interfaces = ["eth0"]
 # log_level = "Info"  # default
+
+# [[peers]]  # example; a channel to open
+# uri = "<node id>@203.0.113.10:59735"  # example
+# capacity_sats = 100000  # example

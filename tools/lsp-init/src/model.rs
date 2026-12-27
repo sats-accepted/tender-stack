@@ -139,6 +139,33 @@ impl ProfileConfig {
             Self::FullLsp(full) => Some(&full.stack),
         }
     }
+
+    /// The `[[peers]]` entries, which `wallet-backend` cannot hold.
+    pub fn peers(&self) -> &[Peer] {
+        match self {
+            Self::PrivateNode(n) => &n.peers,
+            Self::RoutingNode(n) => &n.peers,
+            Self::FullLsp(full) => &full.peers,
+            Self::WalletBackend(_) => &[],
+        }
+    }
+}
+
+/// A channel to open, one `[[peers]]` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peer {
+    /// `<node id>@host:port`.
+    pub uri: String,
+    pub capacity_sats: u64,
+    pub announce: Option<bool>,
+    pub min_channel_sats: Option<u64>,
+}
+
+impl Peer {
+    /// The whole `uri` when it has no `@`.
+    pub fn node_id(&self) -> &str {
+        self.uri.split_once('@').map_or(&self.uri, |(id, _)| id)
+    }
 }
 
 /// The `[node]` keys every profile with a node takes.
@@ -152,6 +179,7 @@ pub struct NodeListener {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PrivateNodeConfig {
     pub listener: NodeListener,
+    pub peers: Vec<Peer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +187,7 @@ pub struct RoutingNodeConfig {
     pub alias: String,
     pub announcement_addresses: Option<Vec<String>>,
     pub listener: NodeListener,
+    pub peers: Vec<Peer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,6 +197,7 @@ pub struct FullLspConfig {
     pub listener: NodeListener,
     pub lsps2: Lsps2Config,
     pub stack: WalletStack,
+    pub peers: Vec<Peer>,
 }
 
 /// `msat` fields are Nix's signed 64-bit integers, so 0 to `i64::MAX` is valid.

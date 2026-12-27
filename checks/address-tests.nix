@@ -4,7 +4,37 @@ let
   inherit (pkgs) lib;
   address = import ../nix/address.nix lib;
 
+  nodeId = "02${lib.fixedWidthString 64 "a" ""}";
+
   wrong = lib.runTests {
+    testSocketAddress = {
+      expr = map address.isSocketAddress [
+        "203.0.113.10:9735"
+        "[2001:db8::1]:9735"
+        "node.example.test:9735"
+        "${lib.fixedWidthString 56 "a" ""}.onion:9735"
+        "203.0.113.10"
+        "203.0.113.10:0"
+        "203.0.113.10:65536"
+        "[fe80::1]:9735"
+        "999.0.0.1:9735"
+        "short.onion:9735"
+      ];
+      expected = lib.replicate 4 true ++ lib.replicate 6 false;
+    };
+    testPeerUri = {
+      expr = map address.peerUriType.check [
+        "${nodeId}@203.0.113.10:9735"
+        "${nodeId}@node.example.test:9735"
+        nodeId
+        "${nodeId}@203.0.113.10"
+        "${nodeId}a@203.0.113.10:9735"
+        "${lib.toUpper nodeId}@203.0.113.10:9735"
+        "04${lib.fixedWidthString 64 "a" ""}@203.0.113.10:9735"
+        [ "${nodeId}@203.0.113.10:9735" ]
+      ];
+      expected = lib.replicate 2 true ++ lib.replicate 6 false;
+    };
     testIPv4Valid = {
       expr = map address.isIPv4 [
         "127.0.0.1"

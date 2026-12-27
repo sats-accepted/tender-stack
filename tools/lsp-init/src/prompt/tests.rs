@@ -224,6 +224,7 @@ fn routing_node_with_every_advanced_key() {
                 firewall_interfaces: Some(vec!["eth0".into()]),
                 log_level: Some(LogLevel::Debug),
             },
+            peers: Vec::new(),
         })
     );
 }

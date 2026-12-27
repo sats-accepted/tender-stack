@@ -302,6 +302,7 @@ fn every_flag_reaches_the_model() {
                         rgs: Some(vhost("r.test")),
                     }),
                 },
+                peers: Vec::new(),
             }),
         }
     );
@@ -730,4 +731,87 @@ fn json_is_wanted_wherever_it_stands() {
     assert!(wants(&["--bogus", "--json"]));
     assert!(wants(&["--json=yes"]));
     assert!(!wants(&["--jsonx", "--alias=--json"]));
+}
+
+#[test]
+fn peer_flags_repeat_and_keep_their_order() {
+    let d = on(
+        "private-node",
+        &[
+            "--peer",
+            "a@h:1,100000",
+            "--peer=b@h:2,200000,min=40000,announce=false",
+        ],
+    )
+    .expect("two peers");
+    assert_eq!(
+        d.profile.peers(),
+        [
+            Peer {
+                uri: "a@h:1".to_owned(),
+                capacity_sats: 100_000,
+                announce: None,
+                min_channel_sats: None,
+            },
+            Peer {
+                uri: "b@h:2".to_owned(),
+                capacity_sats: 200_000,
+                announce: Some(false),
+                min_channel_sats: Some(40_000),
+            },
+        ]
+    );
+    for profile in ["routing-node", "full-lsp"] {
+        let d = on(profile, &["--peer", "a@h:1,100000"]).expect("a peer");
+        assert_eq!(d.profile.peers().len(), 1, "{profile}");
+    }
+    assert_eq!(
+        on("wallet-backend", &["--peer", "a@h:1,100000"]),
+        Err(E::FlagNotAllowedForProfile {
+            flag: "--peer",
+            profile: ProfileKind::WalletBackend,
+        })
+    );
+}
+
+#[test]
+fn a_broken_peer_flag_names_its_problem() {
+    for (value, problem) in [
+        ("a@h:1", PeerSyntax::MissingCapacity),
+        (
+            "a@h:1,many",
+            PeerSyntax::NotSats {
+                key: "capacity_sats",
+            },
+        ),
+        ("a@h:1,1000,min=", PeerSyntax::NotSats { key: "min" }),
+        (
+            "a@h:1,1000,announce=yes",
+            PeerSyntax::NotBool { key: "announce" },
+        ),
+        (
+            "a@h:1,1000,min",
+            PeerSyntax::NotKeyValue {
+                part: "min".to_owned(),
+            },
+        ),
+        (
+            "a@h:1,1000,fee=1",
+            PeerSyntax::UnknownKey {
+                key: "fee".to_owned(),
+            },
+        ),
+        (
+            "a@h:1,1000,min=1,min=2",
+            PeerSyntax::DuplicateKey { key: "min" },
+        ),
+    ] {
+        assert_eq!(
+            on("private-node", &["--peer", value]),
+            Err(E::InvalidPeer {
+                value: value.to_owned(),
+                problem,
+            })
+        );
+    }
 }

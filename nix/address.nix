@@ -8,6 +8,7 @@ let
     foldl'
     genList
     hasInfix
+    hasSuffix
     head
     length
     match
@@ -16,6 +17,7 @@ let
     stringToCharacters
     sublist
     toIntBase10
+    toLower
     types
     ;
 
@@ -296,6 +298,57 @@ let
 
   formatHostPort =
     addr: port: if isIPv6 addr then "[${addr}]:${toString port}" else "${addr}:${toString port}";
+
+  ipType = types.addCheck types.str (s: isIPv4 s || (isIPv6 s && !isLinkLocal s)) // {
+    description = "IPv4 or non-link-local IPv6 address (excluding ::ffff:0:0/96 and fe80::/10)";
+  };
+
+  isPortNumber =
+    portStr:
+    let
+      p = toIntBase10 portStr;
+    in
+    p >= 1 && p <= 65535;
+  # Stricter than lightning SocketAddress::from_str (0.3.0-rc5 src/ln/msgs.rs:1285-1309, 1344-1369): rejects _, port 0, and numeric-TLD hostnames.
+  isSocketAddress =
+    s:
+    if !builtins.isString s then
+      false
+    else
+      let
+        v6 = match "^\\[([0-9a-fA-F:]+)]:([1-9][0-9]{0,4})$" s;
+        plain = match "^([^:]+):([1-9][0-9]{0,4})$" s;
+      in
+      if v6 != null then
+        let
+          host = builtins.elemAt v6 0;
+          port = builtins.elemAt v6 1;
+        in
+        isIPv6 host && ipType.check host && isPortNumber port
+      else if plain != null then
+        let
+          host = builtins.elemAt plain 0;
+          port = builtins.elemAt plain 1;
+        in
+        isPortNumber port
+        && (
+          isIPv4 host
+          || (
+            if hasSuffix ".onion" (toLower host) then
+              match "^[a-z2-7A-Z]{56}\\.onion$" host != null
+            else
+              isDnsHostname host
+          )
+        )
+      else
+        false;
+
+  isPeerUri =
+    s:
+    let
+      parts = if builtins.isString s then match "0[23][0-9a-f]{64}@(.+)" s else null;
+    in
+    parts != null && isSocketAddress (head parts);
 in
 {
   inherit
@@ -305,6 +358,7 @@ in
     isIPv4
     isIPv6
     isLoopback
+    isSocketAddress
     isWildcard
     normalizeIPv6
     ;
@@ -313,8 +367,10 @@ in
     description = "DNS hostname (RFC 1123/3696, non-numeric final label)";
   };
 
-  ipType = types.addCheck types.str (s: isIPv4 s || (isIPv6 s && !isLinkLocal s)) // {
-    description = "IPv4 or non-link-local IPv6 address (excluding ::ffff:0:0/96 and fe80::/10)";
+  inherit ipType;
+
+  peerUriType = types.addCheck types.str isPeerUri // {
+    description = "Lightning peer (<compressed node id in lowercase hex>@<SocketAddress>)";
   };
 
   cidrType = types.addCheck types.str isCIDR // {

@@ -80,6 +80,26 @@ pub enum ValidationError {
     InvalidRgsPeer {
         value: String,
     },
+    InvalidPeerUri {
+        value: String,
+    },
+    InvalidPeerSats {
+        field: &'static str,
+        value: u64,
+        min: u64,
+    },
+    DuplicatePeer {
+        node_id: String,
+    },
+    PeerCapacityBelowMinimum {
+        node_id: String,
+        capacity_sats: u64,
+        min_channel_sats: u64,
+    },
+    PeerAnnounceUnannouncedNode {
+        node_id: String,
+        profile: ProfileKind,
+    },
     /// Holds no value: a secret pasted where its file belongs must not be echoed.
     InvalidSecretPath {
         field: &'static str,
@@ -223,6 +243,28 @@ impl fmt::Display for ValidationError {
             Self::InvalidRgsPeer { value } => write!(
                 f,
                 "wallet_backend.rgs.peers {value:?} is not <node id: 02 or 03 and 64 lowercase hex>@host:port, port 1 to 65535"
+            ),
+            Self::InvalidPeerUri { value } => write!(
+                f,
+                "peers.uri {value:?} is not <node id: 02 or 03 and 64 lowercase hex>@host:port, port 1 to 65535"
+            ),
+            Self::InvalidPeerSats { field, value, min } => {
+                write!(f, "{field} {value} is outside {min} to {MAX_PEER_SATS}")
+            }
+            Self::DuplicatePeer { node_id } => {
+                write!(f, "peers lists node {node_id} more than once")
+            }
+            Self::PeerCapacityBelowMinimum {
+                node_id,
+                capacity_sats,
+                min_channel_sats,
+            } => write!(
+                f,
+                "peer {node_id}: capacity_sats {capacity_sats} is below min_channel_sats {min_channel_sats}"
+            ),
+            Self::PeerAnnounceUnannouncedNode { node_id, profile } => write!(
+                f,
+                "peer {node_id}: announce = true needs a node that can announce, which this {profile} is not: set node.alias on routing-node or full-lsp, or remove announce"
             ),
             Self::InvalidSecretPath { field, reason } => {
                 let why = match reason {
@@ -369,6 +411,11 @@ impl ValidationError {
             Self::InvalidSocketAddress { .. } => "invalid_socket_address",
             Self::TooManyDnsAnnouncements { .. } => "too_many_dns_announcements",
             Self::InvalidRgsPeer { .. } => "invalid_rgs_peer",
+            Self::InvalidPeerUri { .. } => "invalid_peer_uri",
+            Self::InvalidPeerSats { .. } => "invalid_peer_sats",
+            Self::DuplicatePeer { .. } => "duplicate_peer",
+            Self::PeerCapacityBelowMinimum { .. } => "peer_capacity_below_minimum",
+            Self::PeerAnnounceUnannouncedNode { .. } => "peer_announce_unannounced_node",
             Self::InvalidSecretPath { .. } => "invalid_secret_path",
             Self::InvalidDirectoryPath { .. } => "invalid_directory_path",
             Self::InvalidS3Bucket { .. } => "invalid_s3_bucket",
@@ -436,6 +483,11 @@ impl ValidationError {
             Self::InvalidSocketAddress { .. } => "node.announcement_addresses",
             Self::TooManyDnsAnnouncements { .. } => "node.announcement_addresses",
             Self::InvalidRgsPeer { .. } => "wallet_backend.rgs.peers",
+            Self::InvalidPeerUri { .. } => "peers.uri",
+            Self::InvalidPeerSats { field, .. } => field,
+            Self::DuplicatePeer { .. } => "peers",
+            Self::PeerCapacityBelowMinimum { .. } => "peers.capacity_sats",
+            Self::PeerAnnounceUnannouncedNode { .. } => "peers.announce",
             Self::InvalidS3Bucket { .. } => "backup.s3.bucket",
             Self::InvalidS3Endpoint { .. } => "backup.s3.endpoint",
             Self::InvalidS3Region { .. } => "backup.s3.region",
@@ -465,7 +517,7 @@ impl ValidationError {
 }
 
 /// A choice that is valid and probably not what the operator meant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
     ClosedNonLoopback {
         field: &'static str,
@@ -481,6 +533,10 @@ pub enum Warning {
         min_payment_size_msat: i64,
     },
     Lsps2ZeroSpliceDepth,
+    PeerCapacityBelowCommonMin {
+        node_id: String,
+        capacity_sats: u64,
+    },
 }
 
 impl fmt::Display for Warning {
@@ -510,6 +566,13 @@ impl fmt::Display for Warning {
             Self::Lsps2ZeroSpliceDepth => f.write_str(
                 "lsps2.inbound_splice_min_depth = 0: the client cannot fee-bump its own splices",
             ),
+            Self::PeerCapacityBelowCommonMin {
+                node_id,
+                capacity_sats,
+            } => write!(
+                f,
+                "peer {node_id}: capacity_sats {capacity_sats} is below {COMMON_MIN_CHANNEL_SATS}, LND's default minimum channel: it may refuse the channel"
+            ),
         }
     }
 }
@@ -522,6 +585,7 @@ impl Warning {
             Self::Lsps2FeeReachesTwoPercent { .. } => "lsps2_fee_reaches_two_percent",
             Self::Lsps2SmallMinPayment { .. } => "lsps2_small_min_payment",
             Self::Lsps2ZeroSpliceDepth => "lsps2_zero_splice_depth",
+            Self::PeerCapacityBelowCommonMin { .. } => "peer_capacity_below_common_min",
         }
     }
 }
@@ -565,7 +629,69 @@ pub fn validate(d: &Deployment) -> Errors {
             wallet_stack(d, &full.stack, &mut e);
         }
     }
+    peers(&d.profile, &mut e);
     e
+}
+
+/// The bounds nix/deployment/schema.nix types a peer's sat amounts with.
+const MIN_PEER_SATS: u64 = 1000;
+const MAX_PEER_SATS: u64 = 100_000_000_000;
+
+/// LND's default `minchansize` (v0.19.3-beta funding/manager.go `MinChanFundingSize`).
+const COMMON_MIN_CHANNEL_SATS: u64 = 20_000;
+
+fn peers(profile: &ProfileConfig, e: &mut Errors) {
+    let unannounced = match profile {
+        ProfileConfig::PrivateNode(_) => true,
+        ProfileConfig::FullLsp(full) => full.alias.is_none(),
+        ProfileConfig::RoutingNode(_) | ProfileConfig::WalletBackend(_) => false,
+    };
+    let (mut seen, mut repeated) = (Vec::new(), Vec::new());
+    for p in profile.peers() {
+        let node_id = p.node_id().to_owned();
+        if !is_peer_uri(&p.uri) {
+            e.push(ValidationError::InvalidPeerUri {
+                value: p.uri.clone(),
+            });
+        }
+        for (field, value) in [
+            ("peers.capacity_sats", Some(p.capacity_sats)),
+            ("peers.min_channel_sats", p.min_channel_sats),
+        ] {
+            if let Some(value) = value
+                && !(MIN_PEER_SATS..=MAX_PEER_SATS).contains(&value)
+            {
+                e.push(ValidationError::InvalidPeerSats {
+                    field,
+                    value,
+                    min: MIN_PEER_SATS,
+                });
+            }
+        }
+        if !seen.contains(&node_id) {
+            seen.push(node_id.clone());
+        } else if !repeated.contains(&node_id) {
+            repeated.push(node_id.clone());
+            e.push(ValidationError::DuplicatePeer {
+                node_id: node_id.clone(),
+            });
+        }
+        if let Some(min_channel_sats) = p.min_channel_sats
+            && p.capacity_sats < min_channel_sats
+        {
+            e.push(ValidationError::PeerCapacityBelowMinimum {
+                node_id: node_id.clone(),
+                capacity_sats: p.capacity_sats,
+                min_channel_sats,
+            });
+        }
+        if p.announce == Some(true) && unannounced {
+            e.push(ValidationError::PeerAnnounceUnannouncedNode {
+                node_id,
+                profile: profile.kind(),
+            });
+        }
+    }
 }
 
 pub fn warnings(d: &Deployment) -> Vec<Warning> {
@@ -619,6 +745,14 @@ pub fn warnings(d: &Deployment) -> Vec<Warning> {
         w.push(Warning::ClosedNonLoopback {
             field: "proxy.bind_addresses",
         });
+    }
+    for p in d.profile.peers() {
+        if p.capacity_sats < COMMON_MIN_CHANNEL_SATS {
+            w.push(Warning::PeerCapacityBelowCommonMin {
+                node_id: p.node_id().to_owned(),
+                capacity_sats: p.capacity_sats,
+            });
+        }
     }
     w
 }
@@ -758,7 +892,7 @@ fn wallet_stack(d: &Deployment, stack: &WalletStack, e: &mut Errors) {
                 field: "wallet_backend.rgs.peers",
             });
         }
-        for p in peers.iter().filter(|p| !is_rgs_peer(p)) {
+        for p in peers.iter().filter(|p| !is_peer_uri(p)) {
             e.push(ValidationError::InvalidRgsPeer { value: p.clone() });
         }
     }
@@ -1218,7 +1352,7 @@ enum SocketHost {
     Dns,
 }
 
-/// nix/ldk-server/module.nix `isSocketAddress`.
+/// nix/address.nix `isSocketAddress`.
 fn socket_host(s: &str) -> Option<SocketHost> {
     let (host, port) = s.rsplit_once(':')?;
     if !is_port(port) {
@@ -1249,8 +1383,8 @@ fn socket_host(s: &str) -> Option<SocketHost> {
     }
 }
 
-/// nix/rgs/module.nix `peers`, with the host and port held to `socket_host`.
-fn is_rgs_peer(s: &str) -> bool {
+/// nix/address.nix `peerUriType`, which is stricter than nix/rgs/module.nix `peers`.
+fn is_peer_uri(s: &str) -> bool {
     let Some((id, address)) = s.split_once('@') else {
         return false;
     };

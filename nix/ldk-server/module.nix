@@ -30,7 +30,6 @@ let
     nameValuePair
     optionalAttrs
     optionals
-    toIntBase10
     toLower
     types
     ;
@@ -151,46 +150,7 @@ let
       "gettxout"
     ];
 
-  isPortNumber =
-    portStr:
-    let
-      p = toIntBase10 portStr;
-    in
-    p >= 1 && p <= 65535;
-  # Stricter than lightning SocketAddress::from_str (0.3.0-rc5 src/ln/msgs.rs:1285-1309, 1344-1369): rejects _, port 0, and numeric-TLD hostnames.
-  isSocketAddress =
-    s:
-    if !builtins.isString s then
-      false
-    else
-      let
-        v6 = match "^\\[([0-9a-fA-F:]+)]:([1-9][0-9]{0,4})$" s;
-        plain = match "^([^:]+):([1-9][0-9]{0,4})$" s;
-      in
-      if v6 != null then
-        let
-          host = builtins.elemAt v6 0;
-          port = builtins.elemAt v6 1;
-        in
-        address.isIPv6 host && address.ipType.check host && isPortNumber port
-      else if plain != null then
-        let
-          host = builtins.elemAt plain 0;
-          port = builtins.elemAt plain 1;
-        in
-        isPortNumber port
-        && (
-          address.isIPv4 host
-          || (
-            if hasSuffix ".onion" (toLower host) then
-              match "^[a-z2-7A-Z]{56}\\.onion$" host != null
-            else
-              address.isDnsHostname host
-          )
-        )
-      else
-        false;
-  socketAddressType = types.addCheck types.str isSocketAddress // {
+  socketAddressType = types.addCheck types.str address.isSocketAddress // {
     description = "Lightning SocketAddress (ipv4:port, [ipv6]:port, v3 .onion:port, or hostname:port)";
   };
   isDnsSocketAddress =

@@ -80,3 +80,7 @@ over_provisioning_ppm = 1000000
 
 # [proxy.rgs]  # example
 # domain = "rgs.example.com"  # example
+
+# [[peers]]  # example; a channel to open
+# uri = "<node id>@203.0.113.10:39735"  # example
+# capacity_sats = 100000  # example

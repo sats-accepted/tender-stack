@@ -36,6 +36,7 @@ fn full_config() -> FullLspConfig {
         listener: NodeListener::default(),
         lsps2: Lsps2Config::default_preset(),
         stack: WalletStack::default(),
+        peers: Vec::new(),
     }
 }
 
@@ -46,7 +47,10 @@ fn full(network: Network, config: FullLspConfig) -> Deployment {
 fn with_node(listener: NodeListener) -> Vec<V> {
     validate(&deployment(
         Network::Regtest,
-        ProfileConfig::PrivateNode(PrivateNodeConfig { listener }),
+        ProfileConfig::PrivateNode(PrivateNodeConfig {
+            listener,
+            peers: Vec::new(),
+        }),
     ))
 }
 
@@ -57,6 +61,7 @@ fn routing(alias: &str, addresses: &[&str]) -> Vec<V> {
             alias: s(alias),
             announcement_addresses: list(addresses),
             listener: NodeListener::default(),
+            peers: Vec::new(),
         }),
     ))
 }
@@ -958,6 +963,7 @@ fn warnings_name_closed_listeners() {
                 bind_address: Some(s("0.0.0.0")),
                 ..Default::default()
             },
+            peers: Vec::new(),
         }),
     );
     assert_eq!(
@@ -1108,6 +1114,7 @@ fn announcing_from_loopback_is_warned_about() {
                 alias: s("n"),
                 announcement_addresses: list(addresses),
                 listener: listener.clone(),
+                peers: Vec::new(),
             }),
         );
         let mut config = full_config();
@@ -1159,5 +1166,158 @@ fn lsps2_terms_clients_refuse_are_warned_about() {
     assert_eq!(
         check(|l| l.inbound_splice_min_depth = Some(0)),
         [Warning::Lsps2ZeroSpliceDepth]
+    );
+}
+
+fn node_id(byte: char) -> String {
+    format!("02{}", byte.to_string().repeat(64))
+}
+
+fn peer_to(byte: char) -> Peer {
+    Peer {
+        uri: format!("{}@203.0.113.10:9735", node_id(byte)),
+        capacity_sats: 100_000,
+        announce: None,
+        min_channel_sats: None,
+    }
+}
+
+fn private_with(peers: Vec<Peer>) -> Deployment {
+    deployment(
+        Network::Regtest,
+        ProfileConfig::PrivateNode(PrivateNodeConfig {
+            listener: NodeListener::default(),
+            peers,
+        }),
+    )
+}
+
+#[test]
+fn a_peer_uri_is_a_node_id_and_a_socket_address() {
+    assert_eq!(validate(&private_with(vec![peer_to('a')])), []);
+    for uri in [
+        node_id('a'),
+        format!("{}@203.0.113.10", node_id('a')),
+        format!("{}@203.0.113.10:0", node_id('a')),
+        format!("04{}@203.0.113.10:9735", "a".repeat(64)),
+        format!("02{}@203.0.113.10:9735", "A".repeat(64)),
+    ] {
+        let d = private_with(vec![Peer {
+            uri: uri.clone(),
+            ..peer_to('a')
+        }]);
+        assert_eq!(validate(&d), [V::InvalidPeerUri { value: uri }]);
+    }
+}
+
+#[test]
+fn a_node_is_listed_once() {
+    let elsewhere = Peer {
+        uri: format!("{}@198.51.100.1:9735", node_id('a')),
+        ..peer_to('a')
+    };
+    let d = private_with(vec![peer_to('a'), elsewhere, peer_to('a'), peer_to('b')]);
+    assert_eq!(
+        validate(&d),
+        [V::DuplicatePeer {
+            node_id: node_id('a')
+        }]
+    );
+}
+
+#[test]
+fn a_capacity_covers_the_peers_minimum() {
+    let with = |min| {
+        validate(&private_with(vec![Peer {
+            min_channel_sats: Some(min),
+            ..peer_to('a')
+        }]))
+    };
+    assert_eq!(with(100_000), []);
+    assert_eq!(
+        with(100_001),
+        [V::PeerCapacityBelowMinimum {
+            node_id: node_id('a'),
+            capacity_sats: 100_000,
+            min_channel_sats: 100_001,
+        }]
+    );
+}
+
+#[test]
+fn peer_sats_are_bounded_as_the_schema_types_them() {
+    let d = private_with(vec![Peer {
+        capacity_sats: 100_000_000_001,
+        min_channel_sats: Some(999),
+        ..peer_to('a')
+    }]);
+    assert_eq!(
+        validate(&d),
+        [
+            V::InvalidPeerSats {
+                field: "peers.capacity_sats",
+                value: 100_000_000_001,
+                min: 1_000,
+            },
+            V::InvalidPeerSats {
+                field: "peers.min_channel_sats",
+                value: 999,
+                min: 1_000,
+            },
+        ]
+    );
+}
+
+#[test]
+fn only_a_node_with_an_alias_announces_a_channel() {
+    let announced = Peer {
+        announce: Some(true),
+        ..peer_to('a')
+    };
+    let refused = |profile| {
+        [V::PeerAnnounceUnannouncedNode {
+            node_id: node_id('a'),
+            profile,
+        }]
+    };
+    assert_eq!(
+        validate(&private_with(vec![announced.clone()])),
+        refused(ProfileKind::PrivateNode)
+    );
+    let mut config = full_config();
+    config.peers = vec![announced.clone()];
+    assert_eq!(
+        validate(&full(Network::Mutinynet, config.clone())),
+        refused(ProfileKind::FullLsp)
+    );
+    config.alias = Some(s("lsp"));
+    assert_eq!(validate(&full(Network::Mutinynet, config)), []);
+    let routing = deployment(
+        Network::Signet,
+        ProfileConfig::RoutingNode(RoutingNodeConfig {
+            alias: s("routing"),
+            announcement_addresses: None,
+            listener: NodeListener::default(),
+            peers: vec![announced],
+        }),
+    );
+    assert_eq!(validate(&routing), []);
+}
+
+#[test]
+fn a_small_channel_is_warned_about() {
+    let with = |capacity_sats| {
+        warnings(&private_with(vec![Peer {
+            capacity_sats,
+            ..peer_to('a')
+        }]))
+    };
+    assert_eq!(with(20_000), []);
+    assert_eq!(
+        with(19_999),
+        [Warning::PeerCapacityBelowCommonMin {
+            node_id: node_id('a'),
+            capacity_sats: 19_999,
+        }]
     );
 }

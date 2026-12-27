@@ -38,7 +38,8 @@ must set nothing. `nixosModules.deployment` works without
 `schema_version` (must be `1`), `profile` (`private-node`,
 `routing-node`, `wallet-backend` or `full-lsp`) and `network` (`mainnet`,
 `mutinynet`, `testnet4`, `signet` or `regtest`) are required. A new
-optional table keeps `schema_version = 1`.
+optional table keeps `schema_version = 1`, as does `[[peers]]`, an
+optional array of tables.
 
 | Table | Keys | Sets |
 | ----- | ---- | ---- |
@@ -56,6 +57,13 @@ optional table keeps `schema_version = 1`.
 | `[proxy]` | `enable` (default true), `bind_addresses`, `firewall_interfaces`, `http_redirect` | `proxy.*` |
 | `[proxy.acme]` | `enable` (default true), `accept_terms` (default false), `email`, `dns_provider`, `environment_file` | `proxy.acme.*` |
 | `[proxy.vss]`, `[proxy.esplora]`, `[proxy.rgs]` | required `domain`; `ssl_certificate`, `ssl_certificate_key`; `[proxy.vss]` also `max_request_body_size` (default 4194304) | the network's vhost; the body size on `vss-server.<net>` while the proxy is on |
+| `[[peers]]` | required `uri`, `capacity_sats`; `announce`, `min_channel_sats` | no option: channels to open, held to the rules below |
+
+`uri` is `<node id>@<address>`, the node id a compressed public key in 66
+lowercase hex characters and the address one that
+`node.announcement_addresses` would take. `capacity_sats` and
+`min_channel_sats` are 1,000 to 100,000,000,000. `min_channel_sats` is
+the smallest channel the peer is known to accept.
 
 Option names are under `services.lsp`, `<net>` is the file's `network`,
 and each value has the type of the option it sets, except four that are
@@ -82,6 +90,7 @@ host's plain definition of the same option wins.
 | `[node]` | without `alias` and `announcement_addresses` | `alias` required | refused | allowed |
 | `[lsps2]` | refused | refused | refused | required |
 | `[wallet_backend]`, `[backup]`, `[proxy]` | refused | refused | allowed | allowed |
+| `[[peers]]` | allowed | allowed | refused | allowed |
 
 ### Cross-key rules
 
@@ -101,6 +110,10 @@ host's plain definition of the same option wins.
   least two labels; `email` is `local@domain`, without whitespace, where
   `domain` is a DNS hostname of at least two labels; and `dns_provider`
   is one or more of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`.
+- No two `[[peers]]` entries have the same node id.
+- A peer's `capacity_sats` is at least its `min_channel_sats`.
+- `announce = true` is refused under `private-node`, and under `full-lsp`
+  without `node.alias`.
 
 ### Backups
 
@@ -230,6 +243,11 @@ In either mode:
   fee reaching 2% (`opening_fee_ppm` 20,000 or more, or a minimum fee of
   at least 2% of `min_payment_size_msat`), `min_payment_size_msat` under
   1,000,000, or `inbound_splice_min_depth = 0`.
+- A peer with `capacity_sats` under 20,000 is written, with a warning.
+- `--peer
+  <uri>,<capacity_sats>[,announce=<bool>][,min=<sats>]`,
+  once for each peer, writes `[[peers]]`. The questions do not ask for
+  peers. A node profile's file without any holds a commented example.
 
 It is stricter than the modules in these cases:
 - `node.alias` that is blank or holds a line break.
@@ -336,6 +354,15 @@ Checked 2026-12-27 for `lsp-init`:
 - `tools/lsp-init` tests run the scaffold, `--force`, the guard and the
   questionnaire in the package's build. The terminal check itself is tested
   only in its refusing direction.
+
+Checked 2026-12-27 for `[[peers]]`:
+
+- ldk-node opens an announced channel only with a node alias and listening
+  addresses, and fails it otherwise: `may_announce_channel`,
+  `src/config.rs:633-643` and `src/lib.rs:1885-1888` at `04b9ad35a2a2`,
+  which ldk-server `7da514d196ef` pins.
+- LND's default `minchansize` is 20,000 sat: `funding/manager.go`,
+  `MinChanFundingSize`, at `v0.19.3-beta`.
 
 ## Open questions
 
