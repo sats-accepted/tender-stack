@@ -175,6 +175,17 @@ let
           null;
     };
 
+  bootstrapOf =
+    c: lib.findFirst (p: (p.name or "") == "lsp-bootstrap") null c.environment.systemPackages;
+  manifestOf = c: (bootstrapOf c).passthru.manifest;
+
+  # One file of each shape, whose manifest the built lsp-bootstrap must read.
+  manifests = map (name: bootstrapOf (fixture name)) [
+    "full"
+    "private"
+    "wallet"
+  ];
+
   # Each broken file, beside the messages it must be refused with.
   refused = {
     mainnetPrivate = [
@@ -679,6 +690,139 @@ let
       };
     };
 
+    testBootstrapManifest = {
+      expr =
+        let
+          c = evalToml (
+            full "regtest"
+            + ''
+              [node]
+              alias = "full"
+            ''
+            + peerTable ""
+          ) { };
+        in
+        {
+          failing = failing c;
+          manifest = manifestOf c;
+          registered = lib.elem "/var/lib/lsp-bootstrap/regtest" c.services.lsp.internal.stateDirectories;
+        };
+      expected = {
+        failing = [ ];
+        registered = true;
+        manifest = {
+          anchor_reserve_per_channel_sats = 25000;
+          profile = "full-lsp";
+          network = "regtest";
+          alias = "full";
+          lsps2 = {
+            advertise_service = false;
+            opening_fee_ppm = 10000;
+            min_opening_fee_msat = 0;
+            min_payment_size_msat = 1010102;
+            max_payment_size_msat = 250000000;
+            over_provisioning_ppm = 1000000;
+          };
+          peers = [
+            {
+              uri = peer;
+              capacity_sats = 100000;
+              announce = true;
+              min_channel_sats = null;
+            }
+          ];
+          state_dir = "/var/lib/lsp-bootstrap/regtest";
+          tools = {
+            lsp_status = "/run/current-system/sw/bin/lsp-status";
+            bitcoin_cli = "/run/current-system/sw/bin/bitcoin-cli-regtest";
+            ldk_server_cli = "/run/current-system/sw/bin/ldk-server-cli-regtest";
+            ldk_server_export_seed = "/run/current-system/sw/bin/ldk-server-export-seed-regtest";
+          };
+        };
+      };
+    };
+
+    # A host's definition wins over the file, for the manifest as for the node.
+    testBootstrapFollowsHost = {
+      expr =
+        let
+          c =
+            evalToml
+              (
+                full "regtest"
+                + ''
+                  [node]
+                  alias = "full"
+                ''
+                + peerTable ""
+              )
+              {
+                services.lsp.ldk-server.regtest = {
+                  alias = lib.mkForce null;
+                  lsps2.openingFeePpm = 20000;
+                };
+              };
+          inherit (manifestOf c) alias lsps2 peers;
+        in
+        {
+          inherit alias;
+          fee = lsps2.opening_fee_ppm;
+          announce = map (p: p.announce) peers;
+        };
+      expected = {
+        alias = null;
+        fee = 20000;
+        announce = [ false ];
+      };
+    };
+
+    testBootstrapWallet = {
+      expr =
+        let
+          inherit (manifestOf (fixture "wallet")) lsps2 peers tools;
+        in
+        {
+          inherit lsps2 peers;
+          inherit (tools) ldk_server_cli ldk_server_export_seed;
+        };
+      expected = {
+        lsps2 = null;
+        peers = [ ];
+        ldk_server_cli = null;
+        ldk_server_export_seed = null;
+      };
+    };
+
+    testBootstrapUnsetFile = {
+      expr = bootstrapOf (evalFile null { });
+      expected = null;
+    };
+
+    testBootstrapNeedsStatus = {
+      expr = failing (
+        evalToml (head "private-node" "regtest") { services.lsp.status.enable = lib.mkForce false; }
+      );
+      expected = [
+        "lsp.toml: lsp-bootstrap reads lsp-status: set services.lsp.status.enable = true."
+      ];
+    };
+
+    testBootstrapAnnounceNeedsAlias = {
+      expr = failing (
+        evalToml (
+          full "regtest"
+          + ''
+            [node]
+            alias = "full"
+          ''
+          + peerTable "announce = true"
+        ) { services.lsp.ldk-server.regtest.alias = lib.mkForce null; }
+      );
+      expected = [
+        "lsp.toml: [[peers]] ${peer} has announce = true, but the node has no alias: set services.lsp.ldk-server.regtest.alias, or remove announce."
+      ];
+    };
+
     testInitAccepted = {
       expr = byName (s: initFacts (evalFile s.fixture { })) scenarios.accepted;
       expected = byName (s: s.expected // { failing = [ ]; }) scenarios.accepted;
@@ -972,7 +1116,15 @@ let
 in
 pkgs.runCommand "deployment-assertions" { } (
   if wrong == [ ] then
-    "touch $out"
+    # No lsp-status exists here, so reaching it shows the manifest was read.
+    lib.concatMapStrings (bootstrap: ''
+      status=0
+      ${bootstrap}/bin/lsp-bootstrap --json --state-dir "$TMPDIR/state" > out || status=$?
+      cat out
+      [ "$status" -eq 1 ]
+      grep -q '"code":"command_failed","message":"lsp-status --json failed: cannot run:' out
+    '') manifests
+    + "touch $out"
   else
     "echo ${lib.escapeShellArg (builtins.toJSON wrong)} >&2; exit 1"
 )

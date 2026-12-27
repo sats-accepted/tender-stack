@@ -3,6 +3,7 @@
   config,
   lib,
   options,
+  pkgs,
   ...
 }:
 let
@@ -79,6 +80,53 @@ let
     );
   };
 
+  # Spec 12's manifest, read only once `active` holds: `d` is null or unchecked before that.
+  isNode = !isWallet;
+  node = config.services.lsp.ldk-server.${d.network};
+  alias = if isNode then node.alias else null;
+  announced = peer: if peer.announce != null then peer.announce else alias != null;
+  stateDirectory = "/var/lib/lsp-bootstrap/${d.network}";
+  # The running system's wrappers, as lsp-status names them.
+  bin = name: "/run/current-system/sw/bin/${name}";
+  nodeBin = name: if isNode then bin "${name}-${d.network}" else null;
+  manifest = {
+    # ldk-node's `anchor_reserve_per_channel_sats` default.
+    anchor_reserve_per_channel_sats = 25000;
+    inherit (d) profile network;
+    inherit alias;
+    lsps2 =
+      if isNode && node.lsps2.enable then
+        {
+          advertise_service = node.lsps2.advertiseService;
+          opening_fee_ppm = node.lsps2.openingFeePpm;
+          min_opening_fee_msat = node.lsps2.minOpeningFeeMsat;
+          min_payment_size_msat = node.lsps2.minPaymentSizeMsat;
+          max_payment_size_msat = node.lsps2.maxPaymentSizeMsat;
+          over_provisioning_ppm = node.lsps2.overProvisioningPpm;
+        }
+      else
+        null;
+    peers = map (peer: peer // { announce = announced peer; }) d.peers;
+    state_dir = stateDirectory;
+    tools = {
+      lsp_status = bin "lsp-status";
+      bitcoin_cli = bin "bitcoin-cli-${d.network}";
+      ldk_server_cli = nodeBin "ldk-server-cli";
+      ldk_server_export_seed = nodeBin "ldk-server-export-seed";
+    };
+  };
+  lsp-bootstrap = pkgs.writeTextFile {
+    name = "lsp-bootstrap";
+    executable = true;
+    destination = "/bin/lsp-bootstrap";
+    text = ''
+      #!${pkgs.runtimeShell}
+      export LSP_BOOTSTRAP_MANIFEST=${pkgs.writeText "lsp-bootstrap.json" (builtins.toJSON manifest)}
+      exec ${lib.getExe config.services.lsp.internal.packages.lsp-bootstrap} "$@"
+    '';
+    passthru = { inherit manifest; };
+  };
+
   vhosts =
     kind: served:
     optionalAttrs (active && (d.proxy.${kind} or null) != null && served) {
@@ -109,16 +157,33 @@ in
   config = {
     services.lsp.deployment._settings = mkIf (cfg.configFile != null) (parse cfg.configFile);
 
-    assertions = map (message: {
-      assertion = false;
-      inherit message;
-    }) problems;
+    assertions =
+      map (message: {
+        assertion = false;
+        inherit message;
+      }) problems
+      ++ lib.optionals active (
+        [
+          {
+            assertion = config.services.lsp.status.enable;
+            message = "lsp.toml: lsp-bootstrap reads lsp-status: set services.lsp.status.enable = true.";
+          }
+        ]
+        ++ map (peer: {
+          assertion = peer.announce != true || alias != null;
+          message = "lsp.toml: [[peers]] ${peer.uri} has announce = true, but the node has no alias: set services.lsp.ldk-server.${d.network}.alias, or remove announce.";
+        }) d.peers
+      );
+
+    environment.systemPackages = mkIf active [ lsp-bootstrap ];
 
     # 900: above the mkDefault that cloud images and the VM test framework give it.
     networking.hostName = mkIf (active && d.host.hostname != null) (mkOverride 900 d.host.hostname);
 
     # Attribute names keyed by the network sit under optionalAttrs, and never under mkIf.
     services.lsp = {
+      internal.stateDirectories = mkIf active [ stateDirectory ];
+
       profiles = {
         hardenedHost.enable = when true d.host.hardened;
 

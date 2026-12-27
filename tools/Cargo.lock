@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "lsp-bootstrap"
+version = "0.1.0"
+dependencies = [
+ "lsp-core",
+]
+
+[[package]]
 name = "lsp-core"
 version = "0.1.0"
 

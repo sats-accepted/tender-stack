@@ -262,8 +262,16 @@ It is stricter than the modules in these cases:
 
 ## Boundaries
 
-The module only sets options of the profiles and services; what they do is
-specs 01 to 10's. It reads nothing but the file.
+The module sets options of the profiles and services; what they do is specs
+01 to 10's. Its only input is the file.
+
+With `configFile` set it also installs `lsp-bootstrap` (spec 12) with a
+manifest built from the file and, for `node.alias`, the LSPS2 terms and each
+peer's `announce`, from the node's options, so a host's definition wins there
+too. A peer without `announce` is announced when the node has an alias. It
+registers `/var/lib/lsp-bootstrap/<net>` as a state directory, and fails
+evaluation when `services.lsp.status.enable` is off or a peer has
+`announce = true` and the node has no alias.
 
 - `network` is changed in `lsp.toml` only. Overriding a profile's network
   in Nix leaves the service settings on the file's network.
