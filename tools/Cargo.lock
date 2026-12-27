@@ -19,3 +19,10 @@ version = "0.1.0"
 dependencies = [
  "lsp-core",
 ]
+
+[[package]]
+name = "lsp-status"
+version = "0.1.0"
+dependencies = [
+ "lsp-core",
+]

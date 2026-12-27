@@ -1,0 +1,128 @@
+//! Spec 10: the manifest the module writes, read back, and each way one is unusable.
+
+use super::*;
+
+const FULL: &str = r#"{
+  "tools": {"systemctl": "/bin/systemctl", "busctl": "/bin/busctl"},
+  "daemons": [
+    {"unit": "bitcoind-regtest.service", "kind": "bitcoind", "network": "regtest", "cli": "/b/cli"},
+    {"unit": "esplora-regtest.service", "kind": "esplora", "network": "regtest", "url": "http://127.0.0.1:1"},
+    {"unit": "fulcrum-regtest.service", "kind": "fulcrum", "network": "regtest"},
+    {"unit": "vss-server-regtest.service", "kind": "vss-server", "network": "regtest", "pgbackrest": null},
+    {"unit": "rgs-regtest.service", "kind": "rgs", "network": "regtest", "update_time": "/r/t"},
+    {"unit": "ldk-server-regtest.service", "kind": "ldk-server", "network": "regtest", "cli": "/l/cli"},
+    {"unit": "nginx.service"}
+  ],
+  "checks": [{"service": "a.service", "timer": "a.timer"}]
+}"#;
+
+fn daemon_of(unit: &str, kind: Kind) -> Daemon {
+    Daemon {
+        unit: unit.into(),
+        service: Some(Service {
+            network: "regtest".into(),
+            kind,
+        }),
+    }
+}
+
+#[test]
+fn every_kind_of_entry_is_read() {
+    let expected = Manifest {
+        tools: Tools {
+            systemctl: "/bin/systemctl".into(),
+            busctl: "/bin/busctl".into(),
+        },
+        daemons: vec![
+            daemon_of(
+                "bitcoind-regtest.service",
+                Kind::Bitcoind {
+                    cli: "/b/cli".into(),
+                },
+            ),
+            daemon_of(
+                "esplora-regtest.service",
+                Kind::Esplora {
+                    url: "http://127.0.0.1:1".into(),
+                },
+            ),
+            daemon_of("fulcrum-regtest.service", Kind::Other("fulcrum".into())),
+            daemon_of(
+                "vss-server-regtest.service",
+                Kind::VssServer { pgbackrest: None },
+            ),
+            daemon_of(
+                "rgs-regtest.service",
+                Kind::Rgs {
+                    update_time: "/r/t".into(),
+                },
+            ),
+            daemon_of(
+                "ldk-server-regtest.service",
+                Kind::LdkServer {
+                    cli: "/l/cli".into(),
+                },
+            ),
+            Daemon {
+                unit: "nginx.service".into(),
+                service: None,
+            },
+        ],
+        checks: vec![Check {
+            service: "a.service".into(),
+            timer: "a.timer".into(),
+        }],
+    };
+    assert_eq!(Manifest::parse(FULL), Ok(expected));
+}
+
+#[test]
+fn a_missing_or_mistyped_member_is_named() {
+    let cases = [
+        (r#"{}"#, "tools"),
+        (r#"{"tools":{"systemctl":"s"}}"#, "tools.busctl"),
+        (
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"checks":[]}"#,
+            "daemons",
+        ),
+        (
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[{"unit":"u","kind":"esplora","network":"n"}],"checks":[]}"#,
+            "daemons[0].url",
+        ),
+        (
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[{"unit":"u","kind":"vss-server","network":"n"}],"checks":[]}"#,
+            "daemons[0].pgbackrest",
+        ),
+        (
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[],"checks":[{"service":"s","timer":1}]}"#,
+            "checks[0].timer",
+        ),
+    ];
+    for (text, field) in cases {
+        assert_eq!(
+            Manifest::parse(text),
+            Err(ManifestErrorKind::Field(FieldError {
+                field: field.into()
+            })),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_or_unparsable_file_is_reported_with_its_path() {
+    let missing = Path::new("/nonexistent/status.json");
+    let error = Manifest::load(missing).unwrap_err();
+    assert_eq!(error.path, missing);
+    assert!(matches!(
+        error.kind,
+        ManifestErrorKind::Read {
+            kind: io::ErrorKind::NotFound,
+            ..
+        }
+    ));
+    assert!(matches!(
+        Manifest::parse("{"),
+        Err(ManifestErrorKind::Json(_))
+    ));
+}

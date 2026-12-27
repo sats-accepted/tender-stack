@@ -1,0 +1,266 @@
+//! Spec 10: the shell's own failures: commands, the Esplora request and the update time.
+
+use std::net::TcpListener;
+
+use super::*;
+
+const SHORT: Duration = Duration::from_millis(500);
+
+fn sh(script: &str, deadline: Duration) -> Result<String, ProbeError> {
+    run_within(Path::new("/bin/sh"), &["-c", script], deadline)
+}
+
+#[test]
+fn failed_commands() {
+    assert!(matches!(
+        run(Path::new("/nonexistent/tool"), &[]),
+        Err(ProbeError::Spawn { tool, .. }) if tool == "tool"
+    ));
+    let failed = sh("echo why >&2; echo more >&2; exit 3", TIMEOUT).unwrap_err();
+    assert_eq!(failed.to_string(), "sh: exit 3: why");
+    assert_eq!(
+        sh("exit 1", TIMEOUT).unwrap_err().to_string(),
+        "sh: exit 1: no error output"
+    );
+    assert_eq!(
+        sh("kill -9 $$", TIMEOUT).unwrap_err().to_string(),
+        "sh: exit -9: no error output"
+    );
+    assert_eq!(
+        sh("printf '\\377'", TIMEOUT),
+        Err(ProbeError::NotUtf8 { tool: "sh".into() })
+    );
+    assert!(matches!(
+        run_json(Path::new("/bin/sh"), &["-c", "echo nope"]),
+        Err(ProbeError::NotJson { tool, .. }) if tool == "sh"
+    ));
+    assert_eq!(sh("echo out", TIMEOUT), Ok("out\n".into()));
+}
+
+#[test]
+fn a_command_past_its_deadline_is_killed() {
+    let timed_out = Err(ProbeError::TimedOut { tool: "sh".into() });
+    let started = Instant::now();
+    assert_eq!(sh("exec sleep 30", SHORT), timed_out);
+    // The child closes its pipes and keeps running.
+    assert_eq!(sh("exec >&- 2>&-; exec sleep 30", SHORT), timed_out);
+    // A grandchild keeps the pipes open after the child exits.
+    assert_eq!(sh("sleep 3 &", SHORT), timed_out);
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// Answers one request with `response`, holding the connection open after it where `hold`.
+fn serve(
+    address: &str,
+    response: &'static str,
+    hold: bool,
+) -> (String, thread::JoinHandle<String>) {
+    let listener = TcpListener::bind(address).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0; 256];
+        while !request.ends_with(b"\r\n\r\n") {
+            let read = stream.read(&mut chunk).unwrap();
+            assert_ne!(read, 0, "request cut short");
+            request.extend_from_slice(&chunk[..read]);
+        }
+        stream.write_all(response.as_bytes()).unwrap();
+        if hold {
+            // Returns when the client hangs up.
+            let _ = stream.read(&mut chunk);
+        }
+        String::from_utf8(request).unwrap()
+    });
+    (url, server)
+}
+
+fn answered(response: &'static str, hold: bool) -> Result<u64, HttpFailure> {
+    let (url, server) = serve("127.0.0.1:0", response, hold);
+    let result = fetch_height(&url, SHORT);
+    server.join().unwrap();
+    result
+}
+
+#[test]
+fn the_tip_height_is_read_over_ipv4_and_bracketed_ipv6() {
+    for address in ["127.0.0.1:0", "[::1]:0"] {
+        let (url, server) = serve(address, "HTTP/1.0 200 OK\r\n\r\n812\n", false);
+        assert_eq!(esplora_within(&url, SHORT), Ok(812), "{address}");
+        let authority = url.strip_prefix("http://").unwrap();
+        assert_eq!(
+            server.join().unwrap(),
+            format!(
+                "GET /blocks/tip/height HTTP/1.0\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_stated_length_ends_the_response() {
+    let response = "HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\n812";
+    assert_eq!(answered(response, true), Ok(812));
+}
+
+#[test]
+fn an_answer_that_is_no_height_is_an_error() {
+    let cases = [
+        (
+            "HTTP/1.0 503 Service Unavailable\r\n\r\n812",
+            HttpFailure::Status("HTTP/1.0 503 Service Unavailable".into()),
+        ),
+        (
+            "HTTP/1.0 200 OK\r\n\r\nsoon",
+            HttpFailure::NotAHeight("soon".into()),
+        ),
+        (
+            "HTTP/1.0 200 OK\r\nContent-Length: 6\r\n\r\n812",
+            HttpFailure::Truncated,
+        ),
+        ("812", HttpFailure::Malformed),
+    ];
+    for (response, failure) in cases {
+        assert_eq!(answered(response, false), Err(failure), "{response:?}");
+    }
+}
+
+#[test]
+fn a_silent_server_times_out() {
+    assert_eq!(
+        answered("HTTP/1.0 200 OK\r\n\r\n8", true),
+        Err(HttpFailure::TimedOut)
+    );
+}
+
+#[test]
+fn a_refused_connection_is_reported() {
+    // Not a freed ephemeral port: a child another test forks holds the listener open until it execs.
+    let refused = fetch_height("http://127.0.0.1:1", SHORT);
+    assert!(
+        matches!(
+            refused,
+            Err(HttpFailure::Connect(io::ErrorKind::ConnectionRefused, _))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        fetch_height("https://example.test", SHORT),
+        Err(HttpFailure::BadUrl)
+    );
+}
+
+fn temp_file(name: &str, content: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("lsp-status-{}-{name}", std::process::id()));
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
+#[test]
+fn rgs_reports_the_update_time_and_its_age() {
+    let path = temp_file("update-time", "100\n");
+    let expected = |age| {
+        vec![
+            ("update_time".to_owned(), JsonValue::Int(100)),
+            ("age_seconds".to_owned(), JsonValue::Int(age)),
+        ]
+    };
+    assert_eq!(rgs_details(&path, 160), expected(60));
+    assert_eq!(rgs_details(&path, 90), expected(-10));
+    std::fs::write(&path, "later").unwrap();
+    assert_eq!(
+        update_time(&path),
+        Err(ProbeError::UpdateTime {
+            path: path.clone(),
+            cause: "not a timestamp: \"later\"".into()
+        })
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert!(matches!(
+        update_time(&path),
+        Err(ProbeError::UpdateTime { .. })
+    ));
+}
+
+/// Stands in for systemctl, busctl and every service CLI, logging what it is asked.
+fn fake_tool(log: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    // Copied by a child: a writer's descriptor inherited by another test's fork makes exec fail ETXTBSY.
+    let script = format!(
+        r#"#!/bin/sh
+echo "$*" >> {log}
+case "$*" in
+  "show stopped.service"*) printf 'LoadState=loaded\nActiveState=failed\n' ;;
+  "show rgs-n-freshness-check.service"*) printf 'LoadState=loaded\nActiveState=inactive\nResult=success\nInactiveEnterTimestampMonotonic=9\n' ;;
+  show*) printf 'LoadState=loaded\nActiveState=active\n' ;;
+  *get-property*) echo '{{"type":"t","data":5}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+        log = log.display()
+    );
+    let source = temp_file("tool.sh", &script);
+    let path = source.with_extension("");
+    let copied = Command::new("cp").arg(&source).arg(&path).status().unwrap();
+    assert!(copied.success());
+    std::fs::remove_file(source).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[test]
+fn collect_reads_the_timer_first_and_asks_only_healthy_services() {
+    let log = temp_file("log", "");
+    let tool = fake_tool(&log);
+    let daemon = |unit: &str, kind| Daemon {
+        unit: unit.into(),
+        service: Some(crate::manifest::Service {
+            network: "n".into(),
+            kind,
+        }),
+    };
+    let report = collect(&Manifest {
+        tools: Tools {
+            systemctl: tool.clone(),
+            busctl: tool.clone(),
+        },
+        daemons: vec![
+            daemon("stopped.service", Kind::Bitcoind { cli: tool.clone() }),
+            daemon(
+                "rgs.service",
+                Kind::Rgs {
+                    update_time: "/nonexistent".into(),
+                },
+            ),
+        ],
+        checks: vec![Check {
+            service: "rgs-n-freshness-check.service".into(),
+            timer: "f.timer".into(),
+        }],
+    });
+    let asked: Vec<String> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|l| l.split(" --property").next().unwrap().to_owned())
+        .collect();
+    std::fs::remove_file(&log).unwrap();
+    std::fs::remove_file(&tool).unwrap();
+    assert_eq!(
+        asked,
+        [
+            "show stopped.service",
+            "show rgs.service",
+            "show f.timer",
+            "--json=short get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/f_2etimer org.freedesktop.systemd1.Timer LastTriggerUSecMonotonic",
+            "show rgs-n-freshness-check.service",
+        ]
+    );
+    assert_eq!(report.checks[0].reason, None);
+    assert_eq!(report.checks[0].last_trigger_monotonic, Some(5));
+    assert_eq!(report.services[0].kind, "bitcoind");
+    assert_eq!(report.services[0].networks, [("n".into(), Vec::new())]);
+    let rgs = &report.services[1].networks[0].1;
+    assert_eq!(rgs[0].0, "error");
+    assert_eq!(rgs[1], ("freshness_result".into(), string("success")));
+}
