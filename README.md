@@ -107,7 +107,8 @@ for the choices and writes that repository:
 nix run github:amackillop/lightning-service-provider#lsp-init -- my-node
 ```
 
-`--help` lists the flags that skip the questions. To write `lsp.toml` by
+`--help` lists the flags that skip the questions. AI agents: run
+`lsp-init --skill` for the agent deployment workflow. To write `lsp.toml` by
 hand, start from the bare template:
 
 ```sh

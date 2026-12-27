@@ -119,6 +119,9 @@ bucket can be told apart. Encryption applies to VSS and, while
 `lsp-init --toml-only [path|-]` writes `lsp.toml` alone, where the path
 defaults to `lsp.toml` and `-` is stdout. `--help` lists the flags.
 
+`--skill` prints `skills/deploy-lsp/SKILL.md`, the deployment workflow for
+AI agents, byte for byte and writes nothing.
+
 Without `--non-interactive` it asks for the deployment:
 
 - Questions go to stderr, and only those of the chosen profile are asked,
@@ -140,7 +143,35 @@ Without `--non-interactive` it asks for the deployment:
 With `--non-interactive` the deployment comes from the flags, and a flag
 that states part of a deployment is refused without it.
 
-Once it has written a repository or a file, it says on stderr what it
+`--json` requires `--non-interactive` and conflicts with `--toml-only -`,
+whose stdout holds the file. With it, stdout holds one JSON object and
+stderr nothing, and the exit status is the same as without it.
+
+On success the object has:
+
+- `ok`: `true`.
+- `mode`: `scaffold` or `toml-only`.
+- `profile`, `network`: as in `lsp.toml`.
+- `path`: the directory or file named.
+- `files_written`: for `scaffold`, names within `path`; for `toml-only`,
+  `path` alone.
+- `files_kept`: template files `--force` left as they were.
+- `untracked_kept`: those of `files_kept` that git does not track; empty
+  with `--no-git`.
+- `git_initialized`: whether this run ran `git init`.
+- `warnings`: objects with `code` and `message`.
+- `secret_paths`: the files the target host must provide.
+- `next_steps`: the commands and instructions to follow, in order.
+
+On failure it has `ok`: `false`, `error_kind` and `errors`, objects with
+`code`, `field` (a flag, an `lsp.toml` key or table, or `null`) and
+`message`. `error_kind` is `usage` (exit 2), or, with exit 1, `validation`,
+`downgrade` or `io`, which covers every other refused or failed write. A
+command line that holds `--json` and cannot be read is reported this way
+too. `--help`, `--version` and `--skill` print their text regardless. A
+failure to write stdout itself is reported on stderr.
+
+Once it has written a repository or a file without `--json`, it says on stderr what it
 wrote, which secret files the target host needs and, for a repository,
 the commands to run next. Writing to stdout adds nothing to stderr beyond
 questions and warnings.

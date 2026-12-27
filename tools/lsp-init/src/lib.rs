@@ -2,6 +2,7 @@
 
 pub mod cli;
 pub mod detect;
+pub mod json;
 pub mod model;
 pub mod next_steps;
 pub mod prompt;

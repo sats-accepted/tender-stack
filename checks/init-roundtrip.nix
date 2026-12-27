@@ -28,6 +28,7 @@ pkgs.runCommand "init-roundtrip"
     nativeBuildInputs = [
       lsp-init
       pkgs.gitMinimal
+      pkgs.jq
     ];
   }
   ''
@@ -84,6 +85,43 @@ pkgs.runCommand "init-roundtrip"
     ln -s "$TMPDIR/target.toml" "$repo/lsp.toml"
     refuses "refusing to replace the symlink" "''${full[@]}" --force
     [ -L "$repo/lsp.toml" ]
+
+    lsp-init --skill > skill.md
+    cmp ${../skills/deploy-lsp/SKILL.md} skill.md
+
+    # Runs lsp-init --json: one JSON object on stdout, nothing on stderr, and the status given.
+    reports() {
+      local expected=$1 status=0
+      shift
+      lsp-init --non-interactive --json "$@" > out.json 2> err || status=$?
+      [ "$status" -eq "$expected" ] || { cat out.json err; exit 1; }
+      [ ! -s err ] || { cat err; exit 1; }
+      [ "$(jq -s length out.json)" -eq 1 ]
+    }
+    holds() {
+      jq -e "$1" out.json > /dev/null || { echo "not $1:"; cat out.json; exit 1; }
+    }
+
+    backup=(--backup-posix /mnt/backup --backup-passphrase-file /run/secrets/passphrase)
+    reports 0 json-repo --network mutinynet --profile wallet-backend "''${backup[@]}"
+    holds '.ok == true and .mode == "scaffold" and .path == "json-repo"'
+    holds '.profile == "wallet-backend" and .network == "mutinynet" and .git_initialized'
+    holds '.files_written == [".gitignore", "README.md", "flake.nix", "host.nix", "justfile", "vm.nix", "lsp.toml"]'
+    holds '.secret_paths == ["/run/secrets/passphrase"]'
+    holds '.next_steps[:4] == ["cd json-repo", "nix develop", "just check", "just vm"]'
+
+    reports 0 --toml-only json.toml --network regtest --profile private-node
+    holds '.ok == true and .mode == "toml-only" and .files_written == ["json.toml"]'
+
+    reports 1 --toml-only refused.toml --network mutinynet --profile wallet-backend \
+      --backup-posix /mnt/backup --backup-passphrase-file hunter2
+    holds '.ok == false and .error_kind == "validation" and .errors[0].field == "backup.encryption.passphrase_file"'
+    if grep -qF hunter2 out.json; then echo "the secret leaked"; exit 1; fi
+    [ ! -e refused.toml ]
+
+    reports 2 --toml-only refused.toml --network mutinynet --bogus=hunter2
+    holds '.ok == false and .error_kind == "usage" and .errors[0].code == "unknown_flag"'
+    if grep -qF hunter2 out.json; then echo "the secret leaked"; exit 1; fi
 
     touch $out
   ''

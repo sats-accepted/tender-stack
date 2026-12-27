@@ -554,11 +554,14 @@
             pkgs.runCommand "lsp-init-lint"
               {
                 env.LSP_TEMPLATE_DIR = "${./templates/default}";
+                env.LSP_SKILL_PATH = "${./skills/deploy-lsp/SKILL.md}";
                 nativeBuildInputs = [
                   pkgs.cargo
                   pkgs.clippy
                   pkgs.rustc
                   pkgs.rustfmt
+                  # build.rs is linked and run.
+                  pkgs.stdenv.cc
                 ];
               }
               ''

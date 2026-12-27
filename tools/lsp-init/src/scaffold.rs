@@ -174,6 +174,26 @@ impl fmt::Display for ScaffoldError {
 
 impl std::error::Error for ScaffoldError {}
 
+impl ScaffoldError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Exists { .. } => "exists",
+            Self::NotADirectory { .. } => "not_a_directory",
+            Self::Existing(_) => "existing",
+            Self::ForkDowngrade { .. } => "fork_downgrade",
+            Self::Inspect { .. } => "inspect",
+            Self::Template { .. } => "template",
+            Self::CreateDir { .. } => "create_dir",
+            Self::Create { .. } => "create",
+            Self::Write { .. } => "write",
+            Self::Rename { .. } => "rename",
+            Self::Stdout { .. } => "stdout",
+            Self::GitSpawn { .. } => "git_spawn",
+            Self::Git { .. } => "git",
+        }
+    }
+}
+
 /// A target that passed every check, holding what it will write.
 pub enum Plan {
     Stdout,
@@ -198,6 +218,10 @@ pub struct Report {
     pub written: Vec<String>,
     /// Template files left as they were that git does not track.
     pub kept_untracked: Vec<String>,
+    /// Template files left as they were, tracked or not.
+    pub kept: Vec<String>,
+    /// Whether this write ran `git init`.
+    pub git_initialized: bool,
 }
 
 fn present(path: &Path) -> Result<Option<fs::Metadata>, ScaffoldError> {
@@ -351,30 +375,31 @@ impl Repository {
         }
         written.push(DEPLOYMENT_FILE);
 
-        let report = |kept_untracked| Report {
-            written: written.iter().map(|&name| name.to_owned()).collect(),
-            kept_untracked,
+        let owned = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+        let mut report = Report {
+            written: owned(&written),
+            kept: owned(&self.kept),
+            ..Report::default()
         };
         if self.git == Git::Skip {
-            return Ok(report(Vec::new()));
+            return Ok(report);
         }
         if present(&self.dir.join(".git"))?.is_none() {
             run_git(&self.dir, &["init", "-q", "-b", "main"])?;
+            report.git_initialized = true;
         }
         let mut add = vec!["add", "-f", "--"];
         add.extend(&written);
         run_git(&self.dir, &add)?;
-        let kept_untracked = if self.kept.is_empty() {
-            Vec::new()
-        } else {
+        if !self.kept.is_empty() {
             let mut list = vec!["ls-files", "--others", "-z", "--"];
             list.extend(self.kept);
-            run_git(&self.dir, &list)?
+            report.kept_untracked = run_git(&self.dir, &list)?
                 .split_terminator('\0')
                 .map(str::to_owned)
-                .collect()
-        };
-        Ok(report(kept_untracked))
+                .collect();
+        }
+        Ok(report)
     }
 }
 

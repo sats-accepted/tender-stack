@@ -31,6 +31,37 @@ fn secrets(out: &mut String, deployment: &Deployment) {
     }
 }
 
+fn add_command(dir: &Path, files: &[String]) -> String {
+    let files: Vec<String> = files.iter().map(|f| quoted(f)).collect();
+    format!("git -C {} add -f -- {}", shown(dir), files.join(" "))
+}
+
+const LOCAL: [&str; 3] = ["nix develop", "just check", "just vm"];
+
+const REAL_HOST: &str = "For a real host, add its hardware-configuration.nix, then run `git add hardware-configuration.nix`.";
+
+/// The same advice as `next_steps`, one command or instruction each, for `--json`.
+pub fn steps(target: &Target, deployment: &Deployment, report: &Report) -> Vec<String> {
+    let mut steps = Vec::new();
+    if let Target::Repository { dir, .. } = target {
+        if !report.kept_untracked.is_empty() {
+            steps.push(add_command(dir, &report.kept_untracked));
+        }
+        steps.push(format!("cd {}", shown(dir)));
+        steps.extend(LOCAL.map(str::to_owned));
+    }
+    if !deployment.secret_paths().is_empty() {
+        steps.push(
+            "Create every file in secret_paths on the target host before deploying to it."
+                .to_owned(),
+        );
+    }
+    if matches!(target, Target::Repository { .. }) {
+        steps.push(REAL_HOST.to_owned());
+    }
+    steps
+}
+
 /// Lines for stderr; none for stdout, which carries the file.
 pub fn next_steps(target: &Target, deployment: &Deployment, report: &Report) -> String {
     let mut out = String::new();
@@ -42,12 +73,10 @@ pub fn next_steps(target: &Target, deployment: &Deployment, report: &Report) -> 
         }
         Target::Repository { dir, git, .. } => {
             if !report.kept_untracked.is_empty() {
-                let files: Vec<String> = report.kept_untracked.iter().map(|f| quoted(f)).collect();
                 let _ = writeln!(
                     out,
-                    "lsp-init: kept files that git does not track, which the flake cannot see. Add them with:\n  git -C {} add -f -- {}",
-                    shown(dir),
-                    files.join(" ")
+                    "lsp-init: kept files that git does not track, which the flake cannot see. Add them with:\n  {}",
+                    add_command(dir, &report.kept_untracked)
                 );
             }
             let staged = match git {
@@ -60,15 +89,9 @@ pub fn next_steps(target: &Target, deployment: &Deployment, report: &Report) -> 
                 dir.display(),
                 report.written.join(", ")
             );
-            let _ = writeln!(
-                out,
-                "Next:\n  cd {}\n  nix develop\n  just check\n  just vm",
-                shown(dir)
-            );
+            let _ = writeln!(out, "Next:\n  cd {}\n  {}", shown(dir), LOCAL.join("\n  "));
             secrets(&mut out, deployment);
-            out.push_str(
-                "For a real host, add its hardware-configuration.nix, then run `git add hardware-configuration.nix`.\n",
-            );
+            let _ = writeln!(out, "{REAL_HOST}");
         }
     }
     out

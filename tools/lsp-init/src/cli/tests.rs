@@ -680,3 +680,54 @@ fn non_utf8_is_reported_by_position() {
     let args = [OsString::from("--help-me"), OsString::from_vec(vec![0xff])];
     assert_eq!(parse(args), Err(E::NonUtf8Argument { position: 2 }));
 }
+
+#[test]
+fn skill() {
+    assert_eq!(run(&["--skill"]), Ok(Command::Skill));
+    assert_eq!(
+        run(&["--skill=foo"]),
+        Err(E::UnexpectedValue { flag: "--skill" })
+    );
+    assert!(SKILL.starts_with("---\nname: deploy-lsp\ndescription: "));
+}
+
+#[test]
+fn json_mode() {
+    let private = ["--profile", "private-node", "--network", "regtest"];
+    let with = |first: &[&str]| run(&[first, &private[..]].concat());
+    assert!(matches!(
+        with(&["--non-interactive", "--json", "repo"]),
+        Ok(Command::Report {
+            target: Target::Repository { .. },
+            ..
+        })
+    ));
+    assert!(matches!(
+        with(&["--non-interactive", "--json", "--toml-only"]),
+        Ok(Command::Report {
+            target: Target::File { .. },
+            ..
+        })
+    ));
+    let requires = Err(E::FlagRequires {
+        flag: "--json",
+        requires: "--non-interactive",
+    });
+    assert_eq!(run(&["repo", "--json"]), requires);
+    assert_eq!(with(&["repo", "--json"]), requires);
+    assert_eq!(
+        with(&["--non-interactive", "--json", "--toml-only", "-"]),
+        Err(E::ConflictingFlags {
+            first: "--json",
+            second: "--toml-only -"
+        })
+    );
+}
+
+#[test]
+fn json_is_wanted_wherever_it_stands() {
+    let wants = |args: &[&str]| wants_json(&args.iter().map(OsString::from).collect::<Vec<_>>());
+    assert!(wants(&["--bogus", "--json"]));
+    assert!(wants(&["--json=yes"]));
+    assert!(!wants(&["--jsonx", "--alias=--json"]));
+}

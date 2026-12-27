@@ -11,6 +11,7 @@ rustPlatform.buildRustPackage {
   src = ../../tools/lsp-init;
   cargoLock.lockFile = ../../tools/lsp-init/Cargo.lock;
   env.LSP_TEMPLATE_DIR = "${../../templates/default}";
+  env.LSP_SKILL_PATH = "${../../skills/deploy-lsp/SKILL.md}";
   nativeBuildInputs = [ makeWrapper ];
   nativeCheckInputs = [ gitMinimal ];
   postInstall = ''

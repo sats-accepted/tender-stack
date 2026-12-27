@@ -12,6 +12,13 @@ use crate::scaffold::{Git, Overwrite, Target};
 pub enum Command {
     Help,
     Version,
+    Skill,
+    /// `--json`, which takes the deployment from the flags alone.
+    Report {
+        deployment: Box<Deployment>,
+        target: Target,
+        downgrade: Downgrade,
+    },
     Write {
         source: Source,
         target: Target,
@@ -109,6 +116,55 @@ impl fmt::Display for CliError {
 
 impl std::error::Error for CliError {}
 
+impl CliError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownFlag { .. } => "unknown_flag",
+            Self::UnexpectedPositional { .. } => "unexpected_positional",
+            Self::NonUtf8Argument { .. } => "non_utf8_argument",
+            Self::MissingValue { .. } => "missing_value",
+            Self::UnexpectedValue { .. } => "unexpected_value",
+            Self::InvalidValue { .. } => "invalid_value",
+            Self::DuplicateFlag { .. } => "duplicate_flag",
+            Self::MissingFlag { .. } => "missing_flag",
+            Self::MissingLsps2Term { .. } => "missing_lsps2_term",
+            Self::FlagNotAllowedForProfile { .. } => "flag_not_allowed_for_profile",
+            Self::ConflictingFlags { .. } => "conflicting_flags",
+            Self::FlagRequires { .. } => "flag_requires",
+            Self::MissingTarget => "missing_target",
+        }
+    }
+
+    /// The flag at fault, if the error is about one.
+    pub fn field(&self) -> Option<&str> {
+        match self {
+            Self::UnknownFlag { name } => Some(name),
+            Self::MissingValue { flag }
+            | Self::UnexpectedValue { flag }
+            | Self::InvalidValue { flag, .. }
+            | Self::DuplicateFlag { flag }
+            | Self::MissingFlag { flag }
+            | Self::MissingLsps2Term { flag }
+            | Self::FlagNotAllowedForProfile { flag, .. }
+            | Self::FlagRequires { flag, .. } => Some(flag),
+            Self::ConflictingFlags { first, .. } => Some(first),
+            Self::UnexpectedPositional { .. }
+            | Self::NonUtf8Argument { .. }
+            | Self::MissingTarget => None,
+        }
+    }
+}
+
+/// What `--skill` prints.
+pub const SKILL: &str = include_str!(env!("LSP_SKILL_PATH"));
+
+/// Read before `parse`, so that a command line it refuses is reported as JSON too.
+pub fn wants_json(args: &[OsString]) -> bool {
+    args.iter()
+        .filter_map(|a| a.to_str())
+        .any(|a| a == "--json" || a.starts_with("--json="))
+}
+
 pub const HELP: &str = "\
 Usage: lsp-init <dir> [flags]
        lsp-init --toml-only [path|-] [flags]
@@ -116,11 +172,14 @@ Usage: lsp-init <dir> [flags]
 Asks for a deployment and creates its repository in <dir>, or writes the
 lsp.toml of spec 11 alone, to lsp.toml unless a path or - for stdout is given.
 Secrets are named by the path of a file outside /nix/store, never given.
+AI agents: run lsp-init --skill first for the agent deployment workflow.
 
   --force                 replace lsp.toml, adding any missing template file
   --allow-fork-downgrade  with --force: replace a full-lsp deployment with a node
   --no-git                leave git alone
   --non-interactive       take the deployment from the flags below
+  --json                  with --non-interactive: report the result as JSON
+  --skill                 print the deployment workflow for AI agents
 
   --profile <private-node|routing-node|wallet-backend|full-lsp>
       wallet-backend: zero-sats server for self-custodial ldk-node wallets
@@ -211,6 +270,8 @@ macro_rules! flags {
 flags! {
     "--help" Switch Any,
     "--version" Switch Any,
+    "--skill" Switch Any,
+    "--json" Switch Any,
     "--non-interactive" Switch Any,
     "--force" Switch Any,
     "--no-git" Switch Any,
@@ -388,6 +449,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
         match flag.name {
             "--help" => return Ok(Command::Help),
             "--version" => return Ok(Command::Version),
+            "--skill" => return Ok(Command::Skill),
             _ => {}
         }
         if flag.arity != Arity::Repeated && given.has(flag.name) {
@@ -422,12 +484,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
 }
 
 /// The flags that say where and how to write, not what.
-const MODE_FLAGS: [&str; 5] = [
+const MODE_FLAGS: [&str; 6] = [
     "--toml-only",
     "--non-interactive",
     "--force",
     "--no-git",
     "--allow-fork-downgrade",
+    "--json",
 ];
 
 fn command(given: &Given, directory: Option<String>) -> Result<Command, CliError> {
@@ -443,6 +506,25 @@ fn command(given: &Given, directory: Option<String>) -> Result<Command, CliError
     } else {
         Downgrade::Refuse
     };
+    if given.has("--json") {
+        if !given.has("--non-interactive") {
+            return Err(CliError::FlagRequires {
+                flag: "--json",
+                requires: "--non-interactive",
+            });
+        }
+        if target == Target::Stdout {
+            return Err(CliError::ConflictingFlags {
+                first: "--json",
+                second: "--toml-only -",
+            });
+        }
+        return Ok(Command::Report {
+            deployment: Box::new(deployment(given)?),
+            target,
+            downgrade,
+        });
+    }
     let source = if given.has("--non-interactive") {
         Source::Flags(Box::new(deployment(given)?))
     } else if let Some(flag) = given.first(|n| !MODE_FLAGS.contains(&n)) {

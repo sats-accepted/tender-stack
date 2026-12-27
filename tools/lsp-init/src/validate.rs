@@ -351,6 +351,119 @@ impl fmt::Display for ValidationError {
 
 impl std::error::Error for ValidationError {}
 
+impl ValidationError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::MainnetUnsupported { .. } => "mainnet_unsupported",
+            Self::InvalidHostname { .. } => "invalid_hostname",
+            Self::InvalidAlias { .. } => "invalid_alias",
+            Self::InvalidDbCache { .. } => "invalid_db_cache",
+            Self::InvalidP2pPort { .. } => "invalid_p2p_port",
+            Self::InvalidInterface { .. } => "invalid_interface",
+            Self::AcmeDomainSingleLabel { .. } => "acme_domain_single_label",
+            Self::InvalidAcmeEmail { .. } => "invalid_acme_email",
+            Self::InvalidDnsProvider { .. } => "invalid_dns_provider",
+            Self::InvalidMsat { .. } => "invalid_msat",
+            Self::InvalidIp { .. } => "invalid_ip",
+            Self::InvalidDnsHostname { .. } => "invalid_dns_hostname",
+            Self::InvalidSocketAddress { .. } => "invalid_socket_address",
+            Self::TooManyDnsAnnouncements { .. } => "too_many_dns_announcements",
+            Self::InvalidRgsPeer { .. } => "invalid_rgs_peer",
+            Self::InvalidSecretPath { .. } => "invalid_secret_path",
+            Self::InvalidDirectoryPath { .. } => "invalid_directory_path",
+            Self::InvalidS3Bucket { .. } => "invalid_s3_bucket",
+            Self::InvalidS3Endpoint { .. } => "invalid_s3_endpoint",
+            Self::InvalidS3Region { .. } => "invalid_s3_region",
+            Self::InvalidS3PathPrefix { .. } => "invalid_s3_path_prefix",
+            Self::InvalidNonEmptyStr { .. } => "invalid_non_empty_str",
+            Self::InvalidMaxRequestBodySize { .. } => "invalid_max_request_body_size",
+            Self::EmptyList { .. } => "empty_list",
+            Self::NodeFirewallRequiresNonLoopback => "node_firewall_requires_non_loopback",
+            Self::AnnouncementRequiresAlias => "announcement_requires_alias",
+            Self::BitcoindP2pRequiresListen { .. } => "bitcoind_p2p_requires_listen",
+            Self::BitcoindP2pFirewallRequiresNonLoopback => {
+                "bitcoind_p2p_firewall_requires_non_loopback"
+            }
+            Self::ProxyFirewallRequiresNonLoopback => "proxy_firewall_requires_non_loopback",
+            Self::ProxyHttp01RequiresNonLoopback => "proxy_http01_requires_non_loopback",
+            Self::ProxyHttp01RequiresHttpRedirect => "proxy_http01_requires_http_redirect",
+            Self::ProxyAcmeEnvRequiresDnsProvider => "proxy_acme_env_requires_dns_provider",
+            Self::ProxyNoVhosts => "proxy_no_vhosts",
+            Self::ProxyAcmeEmailRequired => "proxy_acme_email_required",
+            Self::ProxyAcmeRequiresAcceptTerms => "proxy_acme_requires_accept_terms",
+            Self::ProxyManualRequiresCerts { .. } => "proxy_manual_requires_certs",
+            Self::ProxyAcmeForbidsManualCerts { .. } => "proxy_acme_forbids_manual_certs",
+            Self::ProxyRgsUnsupportedOnTestnet4 => "proxy_rgs_unsupported_on_testnet4",
+            Self::ProxyRgsWhileRgsOff => "proxy_rgs_while_rgs_off",
+            Self::ProxyDuplicateDomain { .. } => "proxy_duplicate_domain",
+            Self::S3HostStyleConflict { .. } => "s3_host_style_conflict",
+            Self::BackupDirForbidden { .. } => "backup_dir_forbidden",
+            Self::ClientTrustsLspIncompatible { .. } => "client_trusts_lsp_incompatible",
+            Self::Lsps2PaymentBounds { .. } => "lsps2_payment_bounds",
+            Self::RgsUnsupportedOnTestnet4 { .. } => "rgs_unsupported_on_testnet4",
+            Self::RgsPeersWhileRgsOff => "rgs_peers_while_rgs_off",
+            Self::RgsPeersRequiredOnNetwork { .. } => "rgs_peers_required_on_network",
+        }
+    }
+
+    /// The `lsp.toml` key or table at fault.
+    pub fn field(&self) -> Option<String> {
+        let field = match self {
+            Self::InvalidInterface { field, .. }
+            | Self::AcmeDomainSingleLabel { field, .. }
+            | Self::InvalidMsat { field, .. }
+            | Self::InvalidIp { field, .. }
+            | Self::InvalidDnsHostname { field, .. }
+            | Self::InvalidSecretPath { field, .. }
+            | Self::InvalidDirectoryPath { field, .. }
+            | Self::InvalidNonEmptyStr { field }
+            | Self::BitcoindP2pRequiresListen { field }
+            | Self::EmptyList { field } => field,
+            // This one's `field` carries the refused setting too.
+            Self::RgsUnsupportedOnTestnet4 { field } => field.split(' ').next().unwrap_or(field),
+            Self::ProxyManualRequiresCerts { vhost }
+            | Self::ProxyAcmeForbidsManualCerts { vhost } => {
+                return Some(format!("proxy.{vhost}"));
+            }
+            Self::ProxyDuplicateDomain { .. } => return None,
+            Self::MainnetUnsupported { .. } => "network",
+            Self::InvalidHostname { .. } => "host.hostname",
+            Self::InvalidAlias { .. } => "node.alias",
+            Self::InvalidDbCache { .. } => "bitcoind.db_cache",
+            Self::InvalidP2pPort { .. } => "bitcoind.p2p.port",
+            Self::InvalidAcmeEmail { .. } => "proxy.acme.email",
+            Self::InvalidDnsProvider { .. } => "proxy.acme.dns_provider",
+            Self::InvalidSocketAddress { .. } => "node.announcement_addresses",
+            Self::TooManyDnsAnnouncements { .. } => "node.announcement_addresses",
+            Self::InvalidRgsPeer { .. } => "wallet_backend.rgs.peers",
+            Self::InvalidS3Bucket { .. } => "backup.s3.bucket",
+            Self::InvalidS3Endpoint { .. } => "backup.s3.endpoint",
+            Self::InvalidS3Region { .. } => "backup.s3.region",
+            Self::InvalidS3PathPrefix { .. } => "backup.s3.path_prefix",
+            Self::InvalidMaxRequestBodySize { .. } => "proxy.vss.max_request_body_size",
+            Self::NodeFirewallRequiresNonLoopback => "node.firewall_interfaces",
+            Self::AnnouncementRequiresAlias => "node.announcement_addresses",
+            Self::BitcoindP2pFirewallRequiresNonLoopback => "bitcoind.p2p.firewall_interfaces",
+            Self::ProxyFirewallRequiresNonLoopback => "proxy.firewall_interfaces",
+            Self::ProxyHttp01RequiresNonLoopback => "proxy.bind_addresses",
+            Self::ProxyHttp01RequiresHttpRedirect => "proxy.http_redirect",
+            Self::ProxyAcmeEnvRequiresDnsProvider => "proxy.acme.environment_file",
+            Self::ProxyNoVhosts => "proxy",
+            Self::ProxyAcmeEmailRequired => "proxy.acme.email",
+            Self::ProxyAcmeRequiresAcceptTerms => "proxy.acme.accept_terms",
+            Self::ProxyRgsUnsupportedOnTestnet4 => "proxy.rgs",
+            Self::ProxyRgsWhileRgsOff => "proxy.rgs",
+            Self::S3HostStyleConflict { .. } => "backup.s3.uri_style",
+            Self::BackupDirForbidden { .. } => "backup.directory",
+            Self::ClientTrustsLspIncompatible { .. } => "lsps2.client_trusts_lsp",
+            Self::Lsps2PaymentBounds { .. } => "lsps2.min_payment_size_msat",
+            Self::RgsPeersWhileRgsOff => "wallet_backend.rgs.peers",
+            Self::RgsPeersRequiredOnNetwork { .. } => "wallet_backend.rgs.peers",
+        };
+        Some(field.to_owned())
+    }
+}
+
 /// A choice that is valid and probably not what the operator meant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Warning {
@@ -397,6 +510,18 @@ impl fmt::Display for Warning {
             Self::Lsps2ZeroSpliceDepth => f.write_str(
                 "lsps2.inbound_splice_min_depth = 0: the client cannot fee-bump its own splices",
             ),
+        }
+    }
+}
+
+impl Warning {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::ClosedNonLoopback { .. } => "closed_non_loopback",
+            Self::AnnouncedOnLoopback => "announced_on_loopback",
+            Self::Lsps2FeeReachesTwoPercent { .. } => "lsps2_fee_reaches_two_percent",
+            Self::Lsps2SmallMinPayment { .. } => "lsps2_small_min_payment",
+            Self::Lsps2ZeroSpliceDepth => "lsps2_zero_splice_depth",
         }
     }
 }

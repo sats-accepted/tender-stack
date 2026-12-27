@@ -1,11 +1,14 @@
 //! Spec 11: the effects of `lsp-init`.
 
+use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 use lsp_init::cli::{self, Command, Source};
 use lsp_init::detect::Downgrade;
+use lsp_init::json::{self, Failure, Json};
+use lsp_init::model::Deployment;
 use lsp_init::next_steps::next_steps;
 use lsp_init::prompt::questionnaire;
 use lsp_init::scaffold::{TEMPLATE_DIR, Target, preflight};
@@ -27,19 +30,61 @@ fn fail(error: impl std::fmt::Display) -> ExitCode {
     ExitCode::FAILURE
 }
 
+fn emit(json: &Json, code: ExitCode) -> ExitCode {
+    let printed = print(&format!("{json}\n"));
+    if printed == ExitCode::SUCCESS {
+        code
+    } else {
+        printed
+    }
+}
+
 fn main() -> ExitCode {
-    match cli::parse(std::env::args_os().skip(1)) {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let wants_json = cli::wants_json(&args);
+    match cli::parse(args) {
         Ok(Command::Help) => print(cli::HELP),
         Ok(Command::Version) => print(concat!("lsp-init ", env!("CARGO_PKG_VERSION"), "\n")),
+        Ok(Command::Skill) => print(cli::SKILL),
+        Ok(Command::Report {
+            deployment,
+            target,
+            downgrade,
+        }) => report(&deployment, target, downgrade),
         Ok(Command::Write {
             source,
             target,
             downgrade,
         }) => write(source, target, downgrade),
+        Err(e) if wants_json => emit(&Failure::Usage(e).to_json(), ExitCode::from(USAGE)),
         Err(e) => {
             eprintln!("lsp-init: {e}");
             ExitCode::from(USAGE)
         }
+    }
+}
+
+/// `write` for `--json`: everything it has to say goes to stdout.
+fn report(deployment: &Deployment, target: Target, downgrade: Downgrade) -> ExitCode {
+    let written = || {
+        let errors = validate(deployment);
+        if !errors.is_empty() {
+            return Err(Failure::Validation(errors));
+        }
+        let destination = target.clone();
+        let report = preflight(target, Path::new(TEMPLATE_DIR))
+            .and_then(|plan| plan.write(deployment, downgrade))
+            .map_err(Failure::Scaffold)?;
+        Ok(json::success(
+            &destination,
+            deployment,
+            &report,
+            &warnings(deployment),
+        ))
+    };
+    match written() {
+        Ok(json) => emit(&json, ExitCode::SUCCESS),
+        Err(failure) => emit(&failure.to_json(), ExitCode::FAILURE),
     }
 }
 

@@ -267,3 +267,137 @@ fn a_scaffold_names_the_next_steps_and_the_secrets() {
         )
     );
 }
+
+#[test]
+fn skill_is_printed_verbatim() {
+    let dir = Scratch::new("skill");
+    let skill = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../skills/deploy-lsp/SKILL.md"
+    );
+    // The package's source holds this crate alone; checks/init-roundtrip.nix compares there.
+    let (code, stdout, stderr) = run(&dir, &["--skill"]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    match fs::read_to_string(skill) {
+        Ok(expected) => assert_eq!(stdout, expected),
+        Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{skill}: {e}"),
+    }
+}
+
+#[test]
+fn json_reports_a_scaffold() {
+    let dir = Scratch::new("json-scaffold");
+    fs::create_dir(dir.0.join("repo")).expect("a directory");
+    fs::write(dir.0.join("repo/host.nix"), "{ }").expect("writes");
+    let args = scaffold("private-node", &["--json", "--force"]);
+    assert_eq!(
+        run(&dir, &args),
+        (
+            Some(0),
+            concat!(
+                r#"{"ok":true,"mode":"scaffold","profile":"private-node","network":"regtest","path":"repo","#,
+                r#""files_written":[".gitignore","README.md","flake.nix","justfile","vm.nix","lsp.toml"],"#,
+                r#""files_kept":["host.nix"],"untracked_kept":["host.nix"],"git_initialized":true,"#,
+                r#""warnings":[],"secret_paths":[],"#,
+                r#""next_steps":["git -C repo add -f -- host.nix","cd repo","nix develop","just check","just vm","#,
+                r#""For a real host, add its hardware-configuration.nix, then run `git add hardware-configuration.nix`."]}"#,
+                "\n"
+            )
+            .into(),
+            String::new()
+        )
+    );
+}
+
+#[test]
+fn json_reports_a_file_and_its_warnings() {
+    let dir = Scratch::new("json-file");
+    let mut args = PRIVATE.to_vec();
+    args.extend(["--json", "--node-bind", "0.0.0.0"]);
+    assert_eq!(
+        run(&dir, &args),
+        (
+            Some(0),
+            concat!(
+                r#"{"ok":true,"mode":"toml-only","profile":"private-node","network":"regtest","path":"lsp.toml","#,
+                r#""files_written":["lsp.toml"],"files_kept":[],"untracked_kept":[],"git_initialized":false,"#,
+                r#""warnings":[{"code":"closed_non_loopback","message":"node.bind_address listens beyond loopback with no firewall_interfaces: the port stays closed until opened"}],"#,
+                r#""secret_paths":[],"next_steps":[]}"#,
+                "\n"
+            )
+            .into(),
+            String::new()
+        )
+    );
+}
+
+#[test]
+fn json_errors_keep_the_exit_status() {
+    let dir = Scratch::new("json-errors");
+    let failed = |args: &[&str], code: i32, kind: &str, error: &str| {
+        let (status, stdout, stderr) = run(&dir, args);
+        assert_eq!((status, stderr.as_str()), (Some(code), ""), "{stdout}");
+        assert_eq!(
+            stdout,
+            format!("{{\"ok\":false,\"error_kind\":\"{kind}\",\"errors\":[{error}]}}\n")
+        );
+    };
+    let secret = scaffold(
+        "wallet-backend",
+        &[
+            "--json",
+            "--backup-posix",
+            "/mnt/backup",
+            "--backup-passphrase-file",
+            "hunter2",
+        ],
+    );
+    failed(
+        &secret,
+        1,
+        "validation",
+        r#"{"code":"invalid_secret_path","field":"backup.encryption.passphrase_file","message":"backup.encryption.passphrase_file must be an absolute path to a file"}"#,
+    );
+    failed(
+        &["--bogus=hunter2", "--json"],
+        2,
+        "usage",
+        r#"{"code":"unknown_flag","field":"--bogus","message":"unknown flag --bogus"}"#,
+    );
+    failed(
+        &["--json", "--non-interactive", "repo", "hunter2"],
+        2,
+        "usage",
+        r#"{"code":"unexpected_positional","field":null,"message":"unexpected argument at position 4"}"#,
+    );
+    failed(
+        &["--json", "repo"],
+        2,
+        "usage",
+        r#"{"code":"flag_requires","field":"--json","message":"--json requires --non-interactive"}"#,
+    );
+    let mut stdout_target = PRIVATE.to_vec();
+    stdout_target.insert(2, "-");
+    stdout_target.push("--json");
+    failed(
+        &stdout_target,
+        2,
+        "usage",
+        r#"{"code":"conflicting_flags","field":"--json","message":"--json conflicts with --toml-only -"}"#,
+    );
+    assert!(!dir.0.join("repo").exists());
+
+    assert_eq!(run(&dir, &scaffold("full-lsp", &[])).0, Some(0));
+    failed(
+        &scaffold("private-node", &["--json", "--force"]),
+        1,
+        "downgrade",
+        r#"{"code":"fork_downgrade","field":null,"message":"refusing to replace repo/lsp.toml: the existing file is full-lsp: private-node may run upstream's ldk-server over the state of our fork, which is untested and unsafe (spec 05). Pass --allow-fork-downgrade to write it anyway"}"#,
+    );
+    failed(
+        &scaffold("full-lsp", &["--json"]),
+        1,
+        "io",
+        r#"{"code":"exists","field":null,"message":"refusing to overwrite repo/.gitignore, repo/README.md, repo/flake.nix, repo/host.nix, repo/justfile, repo/vm.nix, repo/lsp.toml"}"#,
+    );
+}
