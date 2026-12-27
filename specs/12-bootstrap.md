@@ -1,10 +1,10 @@
-# Spec 12: lsp-bootstrap
+# Spec 12: lsp bootstrap
 
 ## Motivation
 
 A deployment that has booted is not yet ready: its chain has to sync, its
 seed has to be backed up, its wallet has to be funded and its channels
-opened. `lsp-bootstrap` takes a host through those steps with one command
+opened. `lsp bootstrap` takes a host through those steps with one command
 that can be run any number of times, and stops where only the operator can
 act.
 
@@ -18,9 +18,10 @@ Rejected:
 
 ### Invocation
 
-`nixosModules.deployment` installs `lsp-bootstrap` with the host's manifest
-(spec 11), and `packages.<system>.lsp-bootstrap` is the program alone, which
-takes `--manifest` or `LSP_BOOTSTRAP_MANIFEST`. It runs as root.
+`lsp bootstrap` is a subcommand of `lsp` (spec 11). It reads the manifest
+named by `--manifest`, else by `LSP_BOOTSTRAP_MANIFEST`, else
+`/etc/lsp/bootstrap.json`, which `nixosModules.deployment` writes for the
+host. It runs as root.
 
 `--once`, the default, makes one pass. `--watch` repeats it every
 `--interval` seconds (15, or 1 to 3600) while the pause is one that time or
@@ -45,14 +46,14 @@ A pass checks `sync`, `seed`, `channels` and `fund` in that order, then
 `verify`, and stops at the first that pauses. `wallet-backend` has `sync`
 alone, and only `full-lsp` has `verify`.
 
-- **`sync`**: `lsp-status --check` finds every unit healthy, among them the
+- **`sync`**: `lsp status --json --check` finds every unit healthy, among them the
   node's on a node profile; `bitcoind` is out of initial block download with
   as many blocks as headers; and the node's best block is within one of
   `bitcoind`'s. A `bitcoind` or node query that fails here pauses with the
   failure.
 - **`seed`**: the operator has run with `--confirm-seed-backup`, which is
   recorded before the first pass, so it works while the chain syncs.
-  `lsp-bootstrap` never reads the seed.
+  `lsp bootstrap` never reads the seed.
 - **`channels`**: looks at outbound channels alone. A declared peer's channel
   with a funding output is recorded as opened. A declared peer with channels
   is ready when one of them is ready with a confirmation, is usable and, where
@@ -110,7 +111,7 @@ A connection that fails, or closes before the open, exits 1 under `--once`.
 
 ## Boundaries
 
-- It runs `lsp-status`, `bitcoin-cli-<net>` and `ldk-server-cli-<net>`, and
+- It runs `lsp status`, `bitcoin-cli-<net>` and `ldk-server-cli-<net>`, and
   names `ldk-server-export-seed-<net>` to the operator without running it.
 - The host holds the progress: `/var/lib/lsp-bootstrap/<net>` (0700), with
   `state.json` (0600) and `lock`. It holds no secret.
@@ -143,8 +144,8 @@ A connection that fails, or closes before the open, exits 1 under `--once`.
 
 ## Constraints
 
-- `lsp-bootstrap` has no dependency outside `tools/`; the `lsp` front end over
-  it depends on `clap`.
+- The `lsp-bootstrap` crate has no dependency outside `tools/`; the `lsp`
+  front end over it depends on `clap`.
 - `ldk-server-cli` is read at the fork's and upstream's pinned revisions;
   another revision may print other JSON or other errors.
 
@@ -200,8 +201,8 @@ Checked 2026-12-27 in this repository:
 
 - The unit tests of `tools/lsp-bootstrap` run every row of the table above
   through the pass that sees it and the next one, and
-  `tools/lsp-bootstrap/tests` runs the built program against stand-ins for
-  the host's commands.
+  `tools/lsp/tests/bootstrap.rs` runs the built program against stand-ins
+  for the host's commands.
 - `tests/deployment-assertions.nix` has the built program read the manifest
   Nix writes.
 - `tests/bootstrap.nix` runs the installed program on regtest: a `full-lsp`

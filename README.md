@@ -18,9 +18,9 @@ configuration.
 | Proxy | `nginx` + `security.acme` (nixpkgs) | `nixosModules.proxy` | [08](specs/08-proxy.md) | TLS clients reaching VSS, Esplora, or RGS |
 | Host hardening | `dbus-broker` policy (nixpkgs) | `nixosModules.security` | [09](specs/09-profiles.md) | hosts running the services |
 | Profiles | the modules above | `nixosModules.profiles` | [09](specs/09-profiles.md) | hosts running the services |
-| Status | `lsp-status` over systemd and the services | `nixosModules.status` | [10](specs/10-status.md) | operators and monitors |
+| Status | `lsp status` over systemd and the services | `nixosModules.status` | [10](specs/10-status.md) | operators and monitors |
 | Deployment | one typed `lsp.toml` over the profiles and services | `nixosModules.deployment` | [11](specs/11-deployment.md) | operators describing a host without Nix options |
-| Bootstrap | `lsp-bootstrap` over `lsp-status`, bitcoind and LDK Server | `nixosModules.deployment` | [12](specs/12-bootstrap.md) | operators taking a booted host to ready |
+| Bootstrap | `lsp bootstrap` over `lsp status`, bitcoind and LDK Server | `nixosModules.deployment` | [12](specs/12-bootstrap.md) | operators taking a booted host to ready |
 
 ## Profiles
 
@@ -58,7 +58,7 @@ services.lsp.profiles = {
 
 ## Before you start
 
-Decide before running `lsp-init`:
+Decide before running `lsp init`:
 
 - Profile. `wallet-backend` runs no Lightning node and holds no sats or
   hot keys.
@@ -103,15 +103,16 @@ Hard or unsafe to change after the first start on a real host:
 
 `nixosModules.deployment` reads a host's profile, network and few choices
 from `lsp.toml` ([spec 11](specs/11-deployment.md)). The template is a
-deployment repository around that file, with a local VM. `lsp-init` asks
+deployment repository around that file, with a local VM. `lsp init` asks
 for the choices and writes that repository:
 
 ```sh
-nix run github:amackillop/lightning-service-provider#lsp-init -- my-node
+nix run github:amackillop/lightning-service-provider -- init my-node
 ```
 
-`--help` lists the flags that skip the questions. AI agents: run
-`lsp-init --skill` for the agent deployment workflow. To write `lsp.toml` by
+`lsp init --help` lists the flags that skip the questions. AI agents: run
+`lsp skill` for the agent deployment workflow (`nix run
+github:amackillop/lightning-service-provider -- skill`). To write `lsp.toml` by
 hand, start from the bare template:
 
 ```sh
@@ -123,13 +124,13 @@ Its [README](templates/default/README.md) takes it from there.
 
 ## Status
 
-The four service profiles install `lsp-status`
-([spec 10](specs/10-status.md)):
+The four service profiles install `lsp`, whose `status` subcommand reports
+on the host ([spec 10](specs/10-status.md)):
 
 ```sh
-lsp-status           # a table of units, checks and a few facts from each service
-lsp-status --json    # the same as JSON
-lsp-status --check   # exit 1 if a unit or timer is unhealthy
+lsp status           # a table of units, checks and a few facts from each service
+lsp status --json    # the same as JSON
+lsp status --check   # exit 1 if a unit or timer is unhealthy
 ```
 
 `--check` measures unit and timer health, not whether a service has
@@ -140,7 +141,7 @@ cause, `systemctl start <service>` clears it.
 
 ## Bootstrap
 
-A host deployed from `lsp.toml` has `lsp-bootstrap`
+A host deployed from `lsp.toml` has `lsp bootstrap`
 ([spec 12](specs/12-bootstrap.md)). Run it as root; it takes the host through
 chain sync, the seed backup, funding and the channels to the declared peers,
 and stops where only you can act:
@@ -154,11 +155,11 @@ capacity_sats = 1000000
 ```
 
 ```sh
-lsp-bootstrap                        # one pass (--once, the default)
-lsp-bootstrap --watch --json         # repeat while waiting clears the pause
-lsp-bootstrap --confirm-seed-backup  # after the seed is backed up off the host
-lsp-bootstrap --retry-peer <pubkey>  # open again after a failed or unresolved open
-lsp-bootstrap --reopen-peer <pubkey> # open again after the channel closed
+lsp bootstrap                        # one pass (--once, the default)
+lsp bootstrap --watch --json         # repeat while waiting clears the pause
+lsp bootstrap --confirm-seed-backup  # after the seed is backed up off the host
+lsp bootstrap --retry-peer <pubkey>  # open again after a failed or unresolved open
+lsp bootstrap --reopen-peer <pubkey> # open again after the channel closed
 ```
 
 It exits 0 when ready, 10 when paused, 1 on a runtime, lock or state error and
@@ -176,11 +177,14 @@ channel. `wallet-backend` only waits for the chain to sync.
 - `overlays.default` adds `pkgs.lsp` with the eight service packages
   (`bitcoind`, `bitcoind-mutinynet`, `blockstream-electrs`, `fulcrum`,
   `ldk-server`, `ldk-server-upstream`, `rapid-gossip-sync-server`, and
-  `vss-server`) without shadowing `pkgs.bitcoind` or `pkgs.fulcrum`. Put
+  `vss-server`) and the `lsp` command, without shadowing `pkgs.bitcoind` or `pkgs.fulcrum`. Put
   `overlays.default` before any overlay that references `final.lsp.*`.
   Do not combine an overlay that replaces `pkgs.bitcoind` with
   `final.lsp.bitcoind-mutinynet` with `services.lsp.useVersionLockedPkgs = false`:
   `mkPackages` would then receive the already-patched `pkgs.bitcoind`.
+- `packages.<system>.lsp`, also the default package, is the `lsp` command:
+  `init`, `bootstrap`, `status` and `skill`
+  ([spec 11](specs/11-deployment.md)).
 - `services.lsp.useVersionLockedPkgs` defaults to `true`, picking this
   flake's pinned `packages.<system>` as each module's default `package`.
   Set it to `false` to build default service packages from the host's

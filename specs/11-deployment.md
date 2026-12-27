@@ -125,15 +125,24 @@ no trailing slash and cannot be `/` alone, so two deployments sharing a
 bucket can be told apart. Encryption applies to VSS and, while
 `rgs.<net>.enable` is on, to RGS.
 
-### lsp-init
+### lsp
 
-`packages.<system>.lsp-init` writes a deployment without writing Nix.
-`lsp-init <dir>` makes its repository from `templates/default`, and
-`lsp-init --toml-only [path|-]` writes `lsp.toml` alone, where the path
-defaults to `lsp.toml` and `-` is stdout. `--help` lists the flags.
+`packages.<system>.lsp`, also `packages.<system>.default`, is one command
+with the subcommands `init` (below), `bootstrap` (spec 12), `status`
+(spec 10) and `skill`. The package puts git on its `PATH`. A command line
+it cannot read exits 2, and the error never repeats a value that was
+typed.
 
-`--skill` prints `skills/deploy-lsp/SKILL.md`, the deployment workflow for
-AI agents, byte for byte and writes nothing.
+`lsp skill` prints `skills/deploy-lsp/SKILL.md`, the deployment workflow
+for AI agents, byte for byte and writes nothing. `lsp init --skill` does
+the same.
+
+### lsp init
+
+`lsp init` writes a deployment without writing Nix. `lsp init <dir>` makes
+its repository from `templates/default`, and `lsp init --toml-only
+[path|-]` writes `lsp.toml` alone, where the path defaults to `lsp.toml`
+and `-` is stdout. `lsp init --help` lists the flags.
 
 Without `--non-interactive` it asks for the deployment:
 
@@ -265,10 +274,10 @@ It is stricter than the modules in these cases:
 The module sets options of the profiles and services; what they do is specs
 01 to 10's. Its only input is the file.
 
-With `configFile` set it also installs `lsp-bootstrap` (spec 12) with a
-manifest built from the file and, for `node.alias`, the LSPS2 terms and each
-peer's `announce`, from the node's options, so a host's definition wins there
-too. A peer without `announce` is announced when the node has an alias. It
+With `configFile` set it also installs `lsp` and writes
+`/etc/lsp/bootstrap.json`, the manifest `lsp bootstrap` (spec 12) reads,
+built from the file and, for `node.alias`, the LSPS2 terms and each peer's
+`announce`, from the node's options, so a host's definition wins there too. A peer without `announce` is announced when the node has an alias. It
 registers `/var/lib/lsp-bootstrap/<net>` as a state directory, and fails
 evaluation when `services.lsp.status.enable` is off or a peer has
 `announce = true` and the node has no alias.
@@ -326,16 +335,16 @@ with Nix 2.35.6.
   interface (spec 02).
 - `tests/deployment.nix` boots each profile's file under
   `tests/fixtures/` on regtest, one VM at a time, and verifies on each that
-  its services' units are the ones `lsp-status` reports, that `--check`
+  its services' units are the ones `lsp status` reports, that `--check`
   exits 0 and that nothing listens on TCP beyond loopback. It also verifies
   the hardening sysctls under `private-node`; no Esplora, Fulcrum, RGS or
   VSS unit and upstream's package under `private-node`; `alias` and
   `announcement_addresses` in the node's config under `routing-node`; no
   `ldk-server` unit under `wallet-backend`; and an LSPS2 section under
   `full-lsp`. `wallet-backend` and `full-lsp` run the backup check before
-  `lsp-status`, and both serve Esplora's tip.
+  `lsp status`, and both serve Esplora's tip.
 
-Checked 2026-12-27 for `lsp-init`:
+Checked 2026-12-27 for `lsp init`:
 
 - A channel is announced only if `open_channel` set `announce_channel`;
   otherwise a node "MUST NOT send the `announcement_signatures` message"
@@ -357,11 +366,13 @@ Checked 2026-12-27 for `lsp-init`:
 
 - git reads `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` in place of
   the repository around its working directory (git(1), Environment
-  Variables); `tools/lsp-init/tests/binary.rs` runs a scaffold with all
-  three set.
-- `tools/lsp-init` tests run the scaffold, `--force`, the guard and the
-  questionnaire in the package's build. The terminal check itself is tested
-  only in its refusing direction.
+  Variables); `tools/lsp/tests/init.rs` runs a scaffold with all three
+  set.
+- The tests of `tools/lsp-init` and `tools/lsp` run the scaffold,
+  `--force`, the guard and the questionnaire in the package's build. The
+  terminal check itself is tested only in its refusing direction.
+- `checks.lsp-lint` runs `cargo fmt --check` and clippy, warnings denied,
+  over `tools/`.
 
 Checked 2026-12-27 for `[[peers]]`:
 

@@ -1,19 +1,19 @@
 ---
 name: deploy-lsp
-description: "Deploy a Lightning service provider host, or a zero-sats backend for ldk-node wallets, with lsp-init and NixOS. Use when asked to set up, deploy or scaffold such a host from lightning-service-provider."
+description: "Deploy a Lightning service provider host, or a zero-sats backend for ldk-node wallets, with lsp init and NixOS. Use when asked to set up, deploy or scaffold such a host from lightning-service-provider."
 ---
 
 # Deploy a Lightning service provider host
 
-`lsp-init` writes a deployment repository around one file, `lsp.toml`, which
+`lsp init` writes a deployment repository around one file, `lsp.toml`, which
 a NixOS flake turns into services. Run it with:
 
 ```sh
-nix run github:amackillop/lightning-service-provider#lsp-init -- <args>
+nix run github:amackillop/lightning-service-provider -- init <args>
 ```
 
-`--help` lists every flag. Every command below that says `lsp-init` means the
-line above.
+`lsp init --help` lists every flag. Every command below that says `lsp init`
+means the line above. A deployed host has `lsp` installed.
 
 ## Before you start
 
@@ -61,15 +61,15 @@ Stop and warn the person, and wait for an explicit yes, before any of these:
 - `inbound_splice_min_depth = 0`. The client cannot fee-bump its own splices.
 - `bitcoind.p2p.listen = true` without `bind`. Bitcoin Core then listens on
   every interface.
-- `lsp-bootstrap --retry-peer` while the open is unresolved (`open_timed_out`
+- `lsp bootstrap --retry-peer` while the open is unresolved (`open_timed_out`
   or `open_outcome_unknown`). The first open may still fund, and a second
   channel then opens beside it.
-- `lsp-bootstrap --reopen-peer`. It spends funds on a new channel to a peer
+- `lsp bootstrap --reopen-peer`. It spends funds on a new channel to a peer
   whose channel closed.
 
 ## Peers
 
-Node profiles can declare channels in `lsp.toml`, which `lsp-bootstrap` opens
+Node profiles can declare channels in `lsp.toml`, which `lsp bootstrap` opens
 one at a time:
 
 ```toml
@@ -80,7 +80,7 @@ capacity_sats = 1000000
 # min_channel_sats = 400000  # the peer's minimum, checked at build time
 ```
 
-The `lsp-init` flag, repeatable, is
+The `lsp init` flag, repeatable, is
 `--peer <uri>,<capacity_sats>[,announce=<bool>][,min=<sats>]`.
 
 ## Workflow
@@ -88,7 +88,7 @@ The `lsp-init` flag, repeatable, is
 1. Write the repository, naming every answer as a flag:
 
    ```sh
-   lsp-init --non-interactive --json <dir> \
+   lsp init --non-interactive --json <dir> \
      --profile <profile> --network <network> ...
    ```
 
@@ -117,16 +117,16 @@ The `lsp-init` flag, repeatable, is
 4. Verify on the host:
 
    ```sh
-   lsp-status --json --check
+   lsp status --json --check
    ```
 
    It exits 1 if a unit or timer is unhealthy. It does not show that a
    service has finished syncing.
 
-5. Run `lsp-bootstrap` on the host, as root, until it reports ready:
+5. Run `lsp bootstrap` on the host, as root, until it reports ready:
 
    ```sh
-   lsp-bootstrap --once --json
+   lsp bootstrap --once --json
    ```
 
    Exit 0 is ready, 10 is paused, 1 a runtime, lock or state error, 2 a bad

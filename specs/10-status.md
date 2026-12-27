@@ -4,7 +4,7 @@
 
 An operator of a host running these services otherwise asks each unit,
 timer and program in turn whether it is well, and a failed backup or a
-timer whose job never ran shows nowhere unless asked for. `lsp-status`
+timer whose job never ran shows nowhere unless asked for. `lsp status`
 asks them all, and `--check` answers a monitor with an exit code.
 
 Rejected: alerting from the units (`OnFailure=`) and a metrics exporter,
@@ -14,8 +14,9 @@ until something consumes them.
 
 `services.lsp.status.enable` (default off; on by default under spec 09's
 `privateNode`, `routingNode`, `walletBackend` and `fullLsp`) must install
-`lsp-status`. The command reads a manifest, written at build time, of what
-the configuration enables:
+`lsp` (spec 11) and write `/etc/lsp/status.json`, a manifest of what the
+configuration enables. `lsp status` reads the manifest named by
+`--manifest`, else by `LSP_STATUS_MANIFEST`, else that file. It lists:
 
 - the daemons `bitcoind-<net>`, `esplora-<net>`, `fulcrum-<net>`,
   `vss-server-<net>`, `vss-<net>-postgresql`, `rgs-<net>`,
@@ -29,7 +30,10 @@ It prints a table, or with `--json` one object: `healthy`, `units`,
 `checks` and `services`. Each unit and check carries `healthy`, `reason`
 (null when healthy) and systemd's `LoadState`, `ActiveState`, `SubState`
 and `Result`. It changes nothing, and without `--check` it exits 0
-whatever it finds. Any other argument exits 2.
+whatever it finds in a manifest it can use. One it cannot read, parse or
+use exits 1, naming the path and, for a bad member, the member; with
+`--json` that is an object with `ok: false` and `error_kind: "manifest"`.
+A command line it cannot read exits 2.
 
 ### `--check`
 
@@ -47,8 +51,8 @@ healthy when:
 - and, when the service is inactive with no job queued, it has been
   inactive since after the last trigger.
 
-A `systemctl` or `busctl` that fails or takes more than 5 s makes the
-unit it asked about unhealthy.
+A `systemctl` or `busctl` that fails, takes more than 5 s or gives an
+answer that cannot be read makes the unit it asked about unhealthy.
 
 The last rule catches a trigger whose job failed on a dependency, a
 backup disk that did not mount, say: systemd leaves the service
@@ -76,6 +80,12 @@ as a user other than root, the command still judges every unit; facts
 behind a group or a service's user are errors. The report holds no
 secret, cookie or mnemonic.
 
+The tip height is read with an HTTP/1.0 `GET` over a TCP connection
+straight to the address in the manifest, so no proxy from the environment
+applies. Connecting has 5 s, and sending the request and reading the
+answer share a second 5 s deadline. Only status 200 is accepted, and a
+body cut short of its `Content-Length` within the bytes read is an error.
+
 ## Boundaries
 
 The module owns the command and its manifest. It reads through the
@@ -83,8 +93,9 @@ wrappers of specs 01, 02 and 05, which drop root to each service's user,
 and adds no privilege, unit or listener. Running it on a schedule and
 acting on its exit code are the host's.
 
-The manifest names the wrappers under `/run/current-system/sw/bin`, so
-it reports on the running system.
+The activated system owns `/etc/lsp/status.json`, and the manifest names
+the wrappers under `/run/current-system/sw/bin`, so the command reports on
+the running system.
 
 ## Failure modes
 
@@ -96,12 +107,12 @@ it reports on the running system.
 
 ## Constraints
 
-- Python's standard library alone, run isolated (`-I`), with no shell
-  and no proxy from the environment.
+- The `lsp-status` crate has no dependency outside `tools/`, runs no
+  shell and uses no proxy from the environment.
 
 ## Evidence
 
-Checked 2026-12-26.
+Checked 2026-12-27.
 
 - `LastTriggerUSecMonotonic` is a property of
   `org.freedesktop.systemd1.Timer`, in microseconds
@@ -116,9 +127,11 @@ Checked 2026-12-26.
   exits 1 with `dependency_failed_trigger`, stays so after the mount
   returns, and clears when the service runs; and `nobody` gets a report
   with errors in place of facts and no cookie, RPC password or mnemonic.
-- `tests/status-assertions.nix` pins the manifest, and each verdict
-  against canned `systemctl` and `busctl` answers, a `busctl` failure and
-  a queued job among them. No VM test runs `rgs` or `nginx` under the
+- The unit tests of `tools/lsp-status` cover each verdict against canned
+  `systemctl` and `busctl` answers, a `busctl` failure and a queued job
+  among them, and the HTTP probe against a local listener.
+- `tests/status-assertions.nix` pins the manifest Nix writes and has the
+  built command read it. No VM test runs `rgs` or `nginx` under the
   command.
 
 ## Open questions
