@@ -85,6 +85,10 @@
             module = self.nixosModules.metrics;
           };
 
+          metrics = pkgs.testers.runNixOSTest (
+            import ./tests/metrics.nix { module = self.nixosModules.default; }
+          );
+
           ipv6-listeners = pkgs.testers.runNixOSTest (
             import ./tests/ipv6-listeners.nix { module = self.nixosModules.default; }
           );

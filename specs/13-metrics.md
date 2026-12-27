@@ -155,10 +155,19 @@ node_exporter 1.13.1, VictoriaMetrics 1.158.0, systemd 262.2.
   units, credentials and scrape config, has vmagent parse that config under
   the unit's flags, runs node_exporter with the unit's flags and the
   textfile collector alone, and runs the collection script to success and
-  to failure. It runs no systemd, so the sandboxing is untested.
-- `ProcSubset=all` for the host collectors, the address families, the
-  timer's schedule, the units under their hardening and `lsp status`
-  under the collection unit's are inferred, untested.
+  to failure. It runs no systemd.
+- `tests/metrics.nix`, a regtest VM test run 2026-12-27, shows under the
+  units' hardening: the cpu, diskstats, filesystem, meminfo, netdev and
+  textfile collectors succeed; `lsp status` under the collection unit
+  reports bitcoind, Esplora, RGS and LDK Server healthy, and the timer
+  runs it again; vmagent, with `AF_INET` and `AF_INET6` alone, resolves
+  the endpoint's host name from the hosts file, reads the token from
+  `LoadCredential=`, scrapes all three jobs, keeps its state at mode 0700
+  and resends what a 503 refused. A second host reaches none of ports
+  9100, 8429 and 4228, and the token is in no unit file, in neither
+  vmagent's command line nor its scrape config, and not in the journal.
+  `systemd-analyze security` scores `lsp-node-exporter` 1.4 and
+  `lsp-vmagent` 1.2.
 
 ## Open questions
 
