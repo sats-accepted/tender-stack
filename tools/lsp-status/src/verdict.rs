@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use lsp_core::json::{Json, JsonValue, ParseError};
 use lsp_core::keyword_enum;
 
+use crate::manifest::Service;
+
 /// Seconds a command or a request may take.
 pub const TIMEOUT_SECS: u64 = 5;
 /// Characters of another program's words kept in a message.
@@ -220,6 +222,8 @@ pub fn check_reason(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitStatus {
     pub unit: String,
+    /// `None` for a helper unit.
+    pub service: Option<Service>,
     pub reason: Option<Reason>,
     pub shown: Shown,
 }

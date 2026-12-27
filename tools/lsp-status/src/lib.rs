@@ -2,6 +2,7 @@
 
 pub mod manifest;
 pub mod probe;
+pub mod prometheus;
 pub mod verdict;
 
 use std::path::Path;
@@ -16,18 +17,25 @@ pub struct Run {
     pub exit_code: u8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputFormat {
+    Table,
+    Json,
+    Prometheus,
+}
+
 /// Reads the manifest, asks the host, and renders. `check` makes an unhealthy report exit 1.
 pub fn run_from_manifest(
     path: Option<&Path>,
-    json: bool,
+    format: OutputFormat,
     check: bool,
 ) -> Result<Run, ManifestError> {
     let manifest = Manifest::load(path.unwrap_or(Path::new(DEFAULT_MANIFEST)))?;
     let report = probe::collect(&manifest);
-    let stdout = if json {
-        verdict::render_json(&report)
-    } else {
-        verdict::table(&report)
+    let stdout = match format {
+        OutputFormat::Table => verdict::table(&report),
+        OutputFormat::Json => verdict::render_json(&report),
+        OutputFormat::Prometheus => prometheus::render(&report, probe::unix_now()),
     };
     Ok(Run {
         stdout,

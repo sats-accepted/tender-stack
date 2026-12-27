@@ -201,6 +201,68 @@ fn status_reports_and_checks() {
     );
 }
 
+/// The metrics without the sample that changes from run to run.
+fn untimed(metrics: &str) -> String {
+    metrics
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("lsp_status_scrape_timestamp_seconds "))
+        .collect()
+}
+
+fn helper_metrics(healthy: u8) -> String {
+    format!(
+        "# HELP lsp_healthy 1 when every unit and check is healthy.\n\
+         # TYPE lsp_healthy gauge\n\
+         lsp_healthy {healthy}\n\
+         # HELP lsp_status_scrape_timestamp_seconds Unix time the report was collected.\n\
+         # TYPE lsp_status_scrape_timestamp_seconds gauge\n\
+         # HELP lsp_unit_healthy 1 when the unit is healthy.\n\
+         # TYPE lsp_unit_healthy gauge\n\
+         lsp_unit_healthy{{unit=\"a.service\",kind=\"helper\",network=\"\"}} {healthy}\n"
+    )
+}
+
+#[test]
+fn status_prints_metrics() {
+    let (dir, manifest) = status_host("metrics", "failed");
+    let args = ["status", "--prometheus", "--manifest", &manifest];
+    let (code, stdout, stderr) = dir.run(&args);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert_eq!(untimed(&stdout), helper_metrics(0));
+    let collected: u64 = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("lsp_status_scrape_timestamp_seconds "))
+        .and_then(|v| v.parse().ok())
+        .expect("a timestamp");
+    assert!(collected > 0);
+
+    let (code, stdout, stderr) = dir.run(&[&args[..], &["--check"]].concat());
+    assert_eq!((code, stderr.as_str()), (Some(1), ""));
+    assert_eq!(untimed(&stdout), helper_metrics(0));
+
+    dir.put("systemctl.out", "LoadState=loaded\nActiveState=active\n");
+    let (code, stdout, _) = dir.run(&[&args[..], &["--check"]].concat());
+    assert_eq!(code, Some(0));
+    assert_eq!(untimed(&stdout), helper_metrics(1));
+
+    let (code, stdout, stderr) = dir.run(&["status", "--json", "--prometheus"]);
+    assert_eq!((code, stderr.as_str()), (Some(2), ""));
+    assert_eq!(
+        str_at(first_error(&parsed(&stdout)), &["code"]),
+        "conflicting_flags"
+    );
+
+    let (code, stdout, stderr) = dir.run(&["status", "--prometheus=hunter2"]);
+    assert_eq!(
+        (code, stdout.as_str(), stderr.as_str()),
+        (
+            Some(2),
+            "",
+            "lsp: --prometheus takes no value. See `lsp --help`\n"
+        )
+    );
+}
+
 #[test]
 fn a_missing_status_manifest_names_the_option() {
     let dir = Scratch::new("no-status");
@@ -330,7 +392,7 @@ fn a_refused_command_line_names_the_flag() {
 fn no_refusal_repeats_a_value() {
     let dir = Scratch::new("secret");
     // No `--json` here: each line runs without it and with it appended.
-    let lines: [&[&str]; 23] = [
+    let lines: [&[&str]; 24] = [
         &["init", "--bogus=hunter2"],
         &["init", "--non-interactive", "repo", "hunter2"],
         &["init", "--", "--hunter2"],
@@ -346,6 +408,7 @@ fn no_refusal_repeats_a_value() {
         &["status", "--bogus"],
         &["status", "--bogus=hunter2"],
         &["status", "--json=hunter2"],
+        &["status", "--prometheus=hunter2"],
         &["status", "hunter2"],
         &["status", "--", "--hunter2"],
         &["skill", "hunter2"],

@@ -7,8 +7,11 @@ timer and program in turn whether it is well, and a failed backup or a
 timer whose job never ran shows nowhere unless asked for. `lsp status`
 asks them all, and `--check` answers a monitor with an exit code.
 
-Rejected: alerting from the units (`OnFailure=`) and a metrics exporter,
-until something consumes them.
+`--prometheus` prints the report as metrics for a collector the host
+already runs. It starts nothing and listens nowhere.
+
+Rejected: alerting from the units (`OnFailure=`) and a metrics exporter
+daemon, until something consumes them.
 
 ## Behaviour
 
@@ -26,14 +29,16 @@ configuration enables. `lsp status` reads the manifest named by
   `<cluster>-backup` and `<cluster>-backup-check` for each cluster with
   backups, and `rgs-<net>-freshness-check`.
 
-It prints a table, or with `--json` one object: `healthy`, `units`,
+It prints a table, with `--prometheus` metrics (below), or with `--json`
+one object: `healthy`, `units`,
 `checks` and `services`. Each unit and check carries `healthy`, `reason`
 (null when healthy) and systemd's `LoadState`, `ActiveState`, `SubState`
 and `Result`. It changes nothing, and without `--check` it exits 0
 whatever it finds in a manifest it can use. One it cannot read, parse or
 use exits 1, naming the path and, for a bad member, the member; with
 `--json` that is an object with `ok: false` and `error_kind: "manifest"`.
-A command line it cannot read exits 2.
+A command line it cannot read, one with both `--json` and `--prometheus`
+among them, exits 2.
 
 ### `--check`
 
@@ -62,6 +67,40 @@ completes, so up to an hour for a check and a whole schedule period for
 a backup; after fixing the cause, `systemctl start <service>` clears it.
 The times compared are monotonic, so a `Persistent=true` timer's
 last run before a reboot does not count against the new boot.
+
+### `--prometheus`
+
+`lsp status --prometheus` must print Prometheus text exposition 0.0.4:
+gauges alone, each family's `# HELP` and `# TYPE` once ahead of its
+series, and `\`, `"` and newline escaped in label values. `--check` sets
+the exit code as it does otherwise. A manifest it cannot use is reported
+on standard error, with exit 1 and no metrics.
+
+The labels must be `unit`, `kind`, `network` and `timer` alone, which the
+manifest bounds. No node id, peer key, error text, backup label or path
+is written.
+
+- `lsp_healthy`, and `lsp_status_scrape_timestamp_seconds`, the Unix
+  time of collection;
+- `lsp_unit_healthy{unit,kind,network}`, where a helper unit has
+  `kind="helper"` and `network=""`;
+- `lsp_check_healthy{unit,timer}`;
+- with `{network}`, from the details below:
+  - `lsp_bitcoind_blocks`, `lsp_bitcoind_headers`, `lsp_bitcoind_ibd`;
+  - `lsp_esplora_tip_height`;
+  - `lsp_rgs_update_timestamp_seconds`, `lsp_rgs_age_seconds`;
+  - `lsp_vss_backup_status_code`, and
+    `lsp_vss_last_backup_timestamp_seconds` once there is a backup;
+  - `lsp_ldk_best_block_height`, `lsp_ldk_channels`,
+    `lsp_ldk_onchain_balance_sats`,
+    `lsp_ldk_spendable_onchain_balance_sats`,
+    `lsp_ldk_anchor_reserve_sats`, `lsp_ldk_lightning_balance_sats`.
+
+`lsp_healthy`, `lsp_unit_healthy` and `lsp_check_healthy` are `1` when
+healthy and `0` otherwise, and `lsp_bitcoind_ibd` is `1` during initial
+block download. A fact that was not read, because the service is stopped
+or the read failed, has no series: never a `0`. A family with no series is
+left out.
 
 ### Details
 
@@ -118,6 +157,14 @@ Checked 2026-12-27.
   `org.freedesktop.systemd1.Timer`, in microseconds
   (`org.freedesktop.systemd1(5)`, Timer Unit Objects). `systemctl show`
   prints it as a time span, so the command reads it with `busctl`.
+- The text format 0.0.4 allows one `HELP` and one `TYPE` line per metric
+  name, wants a metric's lines in one group and the last line ended with a
+  line feed, and escapes backslash, double quote and line feed in label
+  values
+  (<https://prometheus.io/docs/instrumenting/exposition_formats/>).
+  `promtool check metrics` 3.16.0 accepted the command's output over
+  stand-ins for the host's commands, with unit, check and bitcoind
+  series.
 - `tests/status.nix`, on `fullLsp` on regtest with `backupDir` on its own
   disk, verifies: `--check` exits 0 after the backup check's timer fires,
   with each detail but `rgs`'s; a stopped `vss-regtest-postgresql` under a

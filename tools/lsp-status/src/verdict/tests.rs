@@ -256,6 +256,7 @@ fn report() -> Report {
     Report {
         units: vec![UnitStatus {
             unit: "rgs-regtest.service".into(),
+            service: None,
             reason: None,
             shown: Ok(props(&[
                 ("LoadState", "loaded"),

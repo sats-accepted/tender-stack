@@ -12,6 +12,7 @@ use lsp_bootstrap::cli::{
 };
 use lsp_bootstrap::engine::Startup;
 use lsp_init::app::Frontend;
+use lsp_status::OutputFormat;
 use lsp_status::manifest::{ManifestError, ManifestErrorKind};
 
 mod usage;
@@ -97,6 +98,9 @@ struct Status {
     /// Print the report as JSON
     #[arg(long)]
     json: bool,
+    /// Print the report as Prometheus metrics
+    #[arg(long, conflicts_with = "json")]
+    prometheus: bool,
     /// Exit 1 when anything is unhealthy
     #[arg(long)]
     check: bool,
@@ -165,7 +169,12 @@ fn status(flags: Status) -> ExitCode {
     let path = flags
         .manifest
         .or_else(|| std::env::var_os(STATUS_MANIFEST_ENV).map(PathBuf::from));
-    match lsp_status::run_from_manifest(path.as_deref(), flags.json, flags.check) {
+    let format = match (flags.json, flags.prometheus) {
+        (true, _) => OutputFormat::Json,
+        (false, true) => OutputFormat::Prometheus,
+        (false, false) => OutputFormat::Table,
+    };
+    match lsp_status::run_from_manifest(path.as_deref(), format, flags.check) {
         Ok(run) => match emit(&format!("{}\n", run.stdout)) {
             ExitCode::SUCCESS => ExitCode::from(run.exit_code),
             failed => failed,

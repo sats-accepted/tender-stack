@@ -157,14 +157,15 @@ fn show(tools: &Tools, unit: &str, properties: &[&str]) -> Shown {
     run(&tools.systemctl, &args).map(|out| parse_show(&out))
 }
 
-fn daemon_status(tools: &Tools, unit: &str) -> UnitStatus {
+fn daemon_status(tools: &Tools, daemon: &Daemon) -> UnitStatus {
     let shown = show(
         tools,
-        unit,
+        &daemon.unit,
         &["LoadState", "ActiveState", "SubState", "Result"],
     );
     UnitStatus {
-        unit: unit.to_owned(),
+        unit: daemon.unit.clone(),
+        service: daemon.service.clone(),
         reason: daemon_reason(&shown),
         shown,
     }
@@ -374,7 +375,7 @@ fn ldk_details(cli: &Path) -> Details {
     ]
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -439,7 +440,7 @@ pub fn collect(manifest: &Manifest) -> Report {
     let units: Vec<UnitStatus> = manifest
         .daemons
         .iter()
-        .map(|d| daemon_status(tools, &d.unit))
+        .map(|d| daemon_status(tools, d))
         .collect();
     let checks: Vec<CheckStatus> = manifest
         .checks
