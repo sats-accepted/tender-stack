@@ -5,7 +5,7 @@ use lsp_core::json::JsonValue;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceStatus {
     pub healthy: bool,
-    /// Each unit `lsp-status` reports, with its health.
+    /// Each unit `lsp status` reports, with its health.
     pub units: Vec<(String, bool)>,
 }
 

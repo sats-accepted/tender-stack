@@ -1,10 +1,10 @@
-# Spec 11: the built lsp-init writes the fixtures, refuses what tests/init-scenarios.nix says and scaffolds a repository.
-{ pkgs, lsp-init }:
+# Spec 11: the built lsp init writes the fixtures, refuses what tests/init-scenarios.nix says and scaffolds a repository.
+{ pkgs, lsp }:
 let
   inherit (pkgs) lib;
   scenarios = import ../tests/init-scenarios.nix;
 
-  toStdout = args: "lsp-init --non-interactive --toml-only - ${lib.escapeShellArgs args}";
+  toStdout = args: "lsp init --non-interactive --toml-only - ${lib.escapeShellArgs args}";
 
   roundtrip = scenario: ''
     echo ${lib.escapeShellArg "accepted: ${scenario.name}"}
@@ -26,7 +26,7 @@ in
 pkgs.runCommand "init-roundtrip"
   {
     nativeBuildInputs = [
-      lsp-init
+      lsp
       pkgs.gitMinimal
       pkgs.jq
     ];
@@ -38,7 +38,7 @@ pkgs.runCommand "init-roundtrip"
     ${lib.concatMapStrings refusal (scenarios.sharedRefused ++ scenarios.cliStricter)}
 
     scaffold() {
-      lsp-init "$1" --non-interactive --network mutinynet "''${@:2}"
+      lsp init "$1" --non-interactive --network mutinynet "''${@:2}"
     }
     full=(--profile full-lsp --lsps2-preset default)
     repo=$TMPDIR/repo
@@ -86,14 +86,14 @@ pkgs.runCommand "init-roundtrip"
     refuses "refusing to replace the symlink" "''${full[@]}" --force
     [ -L "$repo/lsp.toml" ]
 
-    lsp-init --skill > skill.md
+    lsp skill > skill.md
     cmp ${../skills/deploy-lsp/SKILL.md} skill.md
 
-    # Runs lsp-init --json: one JSON object on stdout, nothing on stderr, and the status given.
+    # Runs lsp init --json: one JSON object on stdout, nothing on stderr, and the status given.
     reports() {
       local expected=$1 status=0
       shift
-      lsp-init --non-interactive --json "$@" > out.json 2> err || status=$?
+      lsp init --non-interactive --json "$@" > out.json 2> err || status=$?
       [ "$status" -eq "$expected" ] || { cat out.json err; exit 1; }
       [ ! -s err ] || { cat err; exit 1; }
       [ "$(jq -s length out.json)" -eq 1 ]

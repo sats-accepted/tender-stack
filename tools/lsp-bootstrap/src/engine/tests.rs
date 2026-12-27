@@ -41,7 +41,7 @@ fn manifest(profile: ProfileKind, peers: Vec<Peer>) -> Manifest {
         profile,
         network: Network::Regtest,
         state_dir: "state".into(),
-        lsp_status: "lsp-status".into(),
+        lsp: "lsp".into(),
         bitcoin_cli: "bitcoin-cli".into(),
         node,
     }

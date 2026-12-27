@@ -86,7 +86,7 @@ let
   alias = if isNode then node.alias else null;
   announced = peer: if peer.announce != null then peer.announce else alias != null;
   stateDirectory = "/var/lib/lsp-bootstrap/${d.network}";
-  # The running system's wrappers, as lsp-status names them.
+  # The running system's wrappers, as the status manifest names them.
   bin = name: "/run/current-system/sw/bin/${name}";
   nodeBin = name: if isNode then bin "${name}-${d.network}" else null;
   manifest = {
@@ -109,24 +109,12 @@ let
     peers = map (peer: peer // { announce = announced peer; }) d.peers;
     state_dir = stateDirectory;
     tools = {
-      lsp_status = bin "lsp-status";
+      lsp = bin "lsp";
       bitcoin_cli = bin "bitcoin-cli-${d.network}";
       ldk_server_cli = nodeBin "ldk-server-cli";
       ldk_server_export_seed = nodeBin "ldk-server-export-seed";
     };
   };
-  lsp-bootstrap = pkgs.writeTextFile {
-    name = "lsp-bootstrap";
-    executable = true;
-    destination = "/bin/lsp-bootstrap";
-    text = ''
-      #!${pkgs.runtimeShell}
-      export LSP_BOOTSTRAP_MANIFEST=${pkgs.writeText "lsp-bootstrap.json" (builtins.toJSON manifest)}
-      exec ${lib.getExe config.services.lsp.internal.packages.lsp-bootstrap} "$@"
-    '';
-    passthru = { inherit manifest; };
-  };
-
   vhosts =
     kind: served:
     optionalAttrs (active && (d.proxy.${kind} or null) != null && served) {
@@ -166,7 +154,7 @@ in
         [
           {
             assertion = config.services.lsp.status.enable;
-            message = "lsp.toml: lsp-bootstrap reads lsp-status: set services.lsp.status.enable = true.";
+            message = "lsp.toml: lsp bootstrap reads lsp status: set services.lsp.status.enable = true.";
           }
         ]
         ++ map (peer: {
@@ -175,7 +163,10 @@ in
         }) d.peers
       );
 
-    environment.systemPackages = mkIf active [ lsp-bootstrap ];
+    environment = mkIf active {
+      etc."lsp/bootstrap.json".source = pkgs.writeText "lsp-bootstrap.json" (builtins.toJSON manifest);
+      systemPackages = [ config.services.lsp.internal.packages.lsp ];
+    };
 
     # 900: above the mkDefault that cloud images and the VM test framework give it.
     networking.hostName = mkIf (active && d.host.hostname != null) (mkOverride 900 d.host.hostname);

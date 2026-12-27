@@ -12,7 +12,7 @@ pub struct Manifest {
     pub profile: ProfileKind,
     pub network: Network,
     pub state_dir: PathBuf,
-    pub lsp_status: PathBuf,
+    pub lsp: PathBuf,
     pub bitcoin_cli: PathBuf,
     /// `None` exactly on `wallet-backend`.
     pub node: Option<Node>,
@@ -150,7 +150,7 @@ impl Manifest {
             profile,
             network,
             state_dir: string(&root, "state_dir")?.into(),
-            lsp_status: string(tools, "lsp_status")?.into(),
+            lsp: string(tools, "lsp")?.into(),
             bitcoin_cli: string(tools, "bitcoin_cli")?.into(),
             node,
         })
@@ -178,7 +178,7 @@ mod tests {
         Manifest::parse(&format!(
             r#"{{"anchor_reserve_per_channel_sats": 25000, "profile": "routing-node",
                 "network": "regtest", "alias": {alias}, "lsps2": null, "state_dir": "s",
-                "peers": [{}], "tools": {{"lsp_status": "a", "bitcoin_cli": "b",
+                "peers": [{}], "tools": {{"lsp": "a", "bitcoin_cli": "b",
                 "ldk_server_cli": "c", "ldk_server_export_seed": "d"}}}}"#,
             peers.join(",")
         ))

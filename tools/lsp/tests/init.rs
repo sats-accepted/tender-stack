@@ -1,4 +1,4 @@
-//! Spec 11: what `lsp-init` leaves on disk and how it exits.
+//! Spec 11: what `lsp init` leaves on disk and how it exits.
 
 use std::fs;
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("lsp-init-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lsp-cli-init-{name}-{}", std::process::id()));
         fs::create_dir(&dir).expect("a new directory");
         Self(dir)
     }
@@ -25,12 +25,13 @@ fn run(dir: &Scratch, args: &[&str]) -> (Option<i32>, String, String) {
         status,
         stdout,
         stderr,
-    } = Command::new(env!("CARGO_BIN_EXE_lsp-init"))
+    } = Command::new(env!("CARGO_BIN_EXE_lsp"))
+        .arg("init")
         .args(args)
         .current_dir(&dir.0)
         .stdin(Stdio::null())
         .output()
-        .expect("lsp-init runs");
+        .expect("lsp runs");
     let text = |b| String::from_utf8(b).expect("UTF-8");
     (status.code(), text(stdout), text(stderr))
 }
@@ -49,7 +50,7 @@ fn writes_a_new_file_once() {
     let dir = Scratch::new("once");
     assert_eq!(
         run(&dir, &PRIVATE),
-        (Some(0), String::new(), "lsp-init: wrote lsp.toml\n".into())
+        (Some(0), String::new(), "lsp init: wrote lsp.toml\n".into())
     );
     let path = dir.0.join("lsp.toml");
     let written = fs::read_to_string(&path).expect("lsp.toml");
@@ -64,7 +65,7 @@ fn writes_a_new_file_once() {
         (
             Some(1),
             String::new(),
-            "lsp-init: refusing to overwrite lsp.toml\n".into()
+            "lsp init: refusing to overwrite lsp.toml\n".into()
         )
     );
     assert_eq!(fs::read_to_string(&path).expect("lsp.toml"), "edited");
@@ -87,7 +88,7 @@ fn an_invalid_deployment_writes_nothing() {
     assert_eq!((code, stdout.as_str()), (Some(1), ""));
     assert_eq!(
         stderr,
-        "lsp-init: network mainnet is not offered with profile private-node: ldk-server has no mainnet instance\n"
+        "lsp init: network mainnet is not offered with profile private-node: ldk-server has no mainnet instance\n"
     );
     assert!(!dir.0.join("lsp.toml").exists());
 }
@@ -100,7 +101,7 @@ fn a_usage_error_exits_2() {
         (
             Some(2),
             String::new(),
-            "lsp-init: name the directory to create, or pass --toml-only\n".into()
+            "lsp init: name the directory to create, or pass --toml-only\n".into()
         )
     );
 }
@@ -114,7 +115,7 @@ fn questions_need_a_terminal() {
             (
                 Some(2),
                 String::new(),
-                "lsp-init: standard input is not a terminal: pass --non-interactive\n".into()
+                "lsp init: standard input is not a terminal: pass --non-interactive\n".into()
             )
         );
     }
@@ -141,7 +142,8 @@ fn scaffold<'a>(profile: &'a str, rest: &[&'a str]) -> Vec<&'a str> {
 #[test]
 fn a_scaffold_ignores_git_variables() {
     let dir = Scratch::new("git-env");
-    let output = Command::new(env!("CARGO_BIN_EXE_lsp-init"))
+    let output = Command::new(env!("CARGO_BIN_EXE_lsp"))
+        .arg("init")
         .args(scaffold("private-node", &[]))
         .current_dir(&dir.0)
         .env("GIT_DIR", dir.0.join("elsewhere"))
@@ -149,7 +151,7 @@ fn a_scaffold_ignores_git_variables() {
         .env("GIT_INDEX_FILE", dir.0.join("index"))
         .stdin(Stdio::null())
         .output()
-        .expect("lsp-init runs");
+        .expect("lsp runs");
     assert!(output.status.success(), "{output:?}");
     assert!(dir.0.join("repo/.git/index").exists());
     assert!(!dir.0.join("elsewhere").exists());
@@ -167,7 +169,7 @@ fn a_fork_downgrade_needs_its_flag() {
     assert_eq!(code, Some(1));
     assert!(
         stderr.starts_with(
-            "lsp-init: refusing to replace repo/lsp.toml: the existing file is full-lsp:"
+            "lsp init: refusing to replace repo/lsp.toml: the existing file is full-lsp:"
         ),
         "{stderr}"
     );
@@ -197,7 +199,7 @@ fn toml_only_force_keeps_the_fork_guard() {
     args.push("--allow-fork-downgrade");
     assert_eq!(
         run(&dir, &args),
-        (Some(0), String::new(), "lsp-init: wrote lsp.toml\n".into())
+        (Some(0), String::new(), "lsp init: wrote lsp.toml\n".into())
     );
 }
 
@@ -212,9 +214,9 @@ fn force_reports_untracked_kept_files() {
             Some(0),
             String::new(),
             concat!(
-                "lsp-init: kept files that git does not track, which the flake cannot see. Add them with:\n",
+                "lsp init: kept files that git does not track, which the flake cannot see. Add them with:\n",
                 "  git -C repo add -f -- host.nix\n",
-                "lsp-init: wrote into repo, staged in git: .gitignore, README.md, flake.nix, justfile, vm.nix, lsp.toml\n",
+                "lsp init: wrote into repo, staged in git: .gitignore, README.md, flake.nix, justfile, vm.nix, lsp.toml\n",
                 "Next:\n  cd repo\n  nix develop\n  just check\n  just vm\n",
                 "For a real host, add its hardware-configuration.nix, then run `git add hardware-configuration.nix`.\n",
             )
@@ -237,7 +239,7 @@ fn stdout_carries_the_file_and_stderr_the_warnings() {
     );
     assert_eq!(
         stderr,
-        "lsp-init: warning: node.bind_address listens beyond loopback with no firewall_interfaces: the port stays closed until opened\n"
+        "lsp init: warning: node.bind_address listens beyond loopback with no firewall_interfaces: the port stays closed until opened\n"
     );
 }
 
@@ -257,7 +259,7 @@ fn a_scaffold_names_the_next_steps_and_the_secrets() {
             Some(0),
             String::new(),
             concat!(
-                "lsp-init: wrote into repo, not staged (--no-git): .gitignore, README.md, flake.nix, host.nix, justfile, vm.nix, lsp.toml\n",
+                "lsp init: wrote into repo, not staged (--no-git): .gitignore, README.md, flake.nix, host.nix, justfile, vm.nix, lsp.toml\n",
                 "Next:\n  cd repo\n  nix develop\n  just check\n  just vm\n",
                 "Create these files on the target host before deploying to it:\n",
                 "  /run/secrets/passphrase  (backup.encryption.passphrase_file)\n",
@@ -266,22 +268,6 @@ fn a_scaffold_names_the_next_steps_and_the_secrets() {
             .into()
         )
     );
-}
-
-#[test]
-fn skill_is_printed_verbatim() {
-    let dir = Scratch::new("skill");
-    let skill = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../skills/deploy-lsp/SKILL.md"
-    );
-    // The package's source holds tools/ alone; checks/init-roundtrip.nix compares there.
-    let (code, stdout, stderr) = run(&dir, &["--skill"]);
-    assert_eq!((code, stderr.as_str()), (Some(0), ""));
-    match fs::read_to_string(skill) {
-        Ok(expected) => assert_eq!(stdout, expected),
-        Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{skill}: {e}"),
-    }
 }
 
 #[test]

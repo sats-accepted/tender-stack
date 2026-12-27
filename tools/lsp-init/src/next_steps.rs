@@ -1,4 +1,4 @@
-//! Spec 11: what `lsp-init` says once it has written a deployment.
+//! Spec 11: what `lsp init` says once it has written a deployment.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -68,14 +68,14 @@ pub fn next_steps(target: &Target, deployment: &Deployment, report: &Report) -> 
     match target {
         Target::Stdout => {}
         Target::File { path, .. } => {
-            let _ = writeln!(out, "lsp-init: wrote {}", path.display());
+            let _ = writeln!(out, "lsp init: wrote {}", path.display());
             secrets(&mut out, deployment);
         }
         Target::Repository { dir, git, .. } => {
             if !report.kept_untracked.is_empty() {
                 let _ = writeln!(
                     out,
-                    "lsp-init: kept files that git does not track, which the flake cannot see. Add them with:\n  {}",
+                    "lsp init: kept files that git does not track, which the flake cannot see. Add them with:\n  {}",
                     add_command(dir, &report.kept_untracked)
                 );
             }
@@ -85,7 +85,7 @@ pub fn next_steps(target: &Target, deployment: &Deployment, report: &Report) -> 
             };
             let _ = writeln!(
                 out,
-                "lsp-init: wrote into {}, {staged}: {}",
+                "lsp init: wrote into {}, {staged}: {}",
                 dir.display(),
                 report.written.join(", ")
             );

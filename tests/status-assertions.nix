@@ -1,4 +1,4 @@
-# Spec 10: what lsp-status's manifest lists, evaluated without a VM, and its verdicts.
+# Spec 10: what lsp status's manifest lists, evaluated without a VM, and that the built command reads it.
 { pkgs, module }:
 let
   inherit (pkgs) lib;
@@ -11,17 +11,17 @@ let
       { system.stateVersion = lib.trivial.release; }
     ]).config;
 
-  statusPackages =
-    config: lib.filter (p: lib.getName p == "lsp-status") config.environment.systemPackages;
-
-  manifestOf = settings: (lib.head (statusPackages (configWith settings))).manifest;
+  lspPackages = config: lib.filter (p: lib.getName p == "lsp") config.environment.systemPackages;
+  manifestFile = config: config.environment.etc."lsp/status.json".source;
+  parsed = config: builtins.fromJSON (builtins.unsafeDiscardStringContext (manifestFile config).text);
+  manifestOf = settings: parsed (configWith settings);
 
   backup = directory: {
     enable = true;
     inherit directory;
   };
 
-  everything = manifestOf {
+  everythingConfig = configWith {
     services.lsp = {
       status.enable = true;
       fulcrum.mutinynet.enable = true;
@@ -52,6 +52,8 @@ let
       };
     };
   };
+
+  everything = parsed everythingConfig;
 
   bare = manifestOf {
     services.lsp = {
@@ -134,8 +136,22 @@ let
       };
     };
     testOffByDefault = {
-      expr = statusPackages (configWith { });
-      expected = [ ];
+      expr =
+        let
+          config = configWith { };
+        in
+        {
+          manifest = config.environment.etc ? "lsp/status.json";
+          packages = lspPackages config;
+        };
+      expected = {
+        manifest = false;
+        packages = [ ];
+      };
+    };
+    testInstallsLsp = {
+      expr = lib.length (lspPackages everythingConfig);
+      expected = 1;
     };
     testProfileEnables = {
       expr =
@@ -152,7 +168,11 @@ in
 if wrong != [ ] then
   throw "status assertions: ${lib.generators.toPretty { } wrong}"
 else
-  pkgs.runCommand "status-assertions" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    python3 -I ${./status-verdict.py} ${../nix/status/lsp-status.py}
+  # No systemd runs here, so every unit is unhealthy: the report still lists each one.
+  pkgs.runCommand "status-assertions" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    ${lib.getExe (lib.head (lspPackages everythingConfig))} status --json \
+      --manifest ${manifestFile everythingConfig} > out
+    jq -r '.units[].unit' out > units
+    printf '%s\n' ${lib.escapeShellArgs (map (d: d.unit) everything.daemons)} | diff -u - units
     touch $out
   ''

@@ -63,7 +63,7 @@ fn every_named_file_is_listed_with_its_key() {
     assert_eq!(
         next_steps(&file(), &wallet(Some(s3), Some(proxy)), &Report::default()),
         concat!(
-            "lsp-init: wrote lsp.toml\n",
+            "lsp init: wrote lsp.toml\n",
             "Create these files on the target host before deploying to it:\n",
             "  /s/key  (backup.s3.key_file)\n",
             "  /s/secret  (backup.s3.secret_key_file)\n",

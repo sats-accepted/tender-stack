@@ -120,11 +120,7 @@ fn init(args: Vec<OsString>) -> ExitCode {
     let frontend = Frontend {
         program: "lsp init",
         version: VERSION,
-        help: || {
-            lsp_init::cli::HELP
-                .replace("lsp-init --skill", "lsp skill")
-                .replace("lsp-init", "lsp init")
-        },
+        help: || lsp_init::cli::HELP.to_owned(),
         usage: usage::init,
     };
     lsp_init::app::run(&frontend, args)
@@ -148,12 +144,10 @@ fn options(flags: Bootstrap, env_manifest: Option<PathBuf>) -> Options {
             reopen: distinct(flags.reopen_peer),
         },
         json: flags.json,
-        manifest: Some(
-            flags
-                .manifest
-                .or(env_manifest)
-                .unwrap_or_else(|| BOOTSTRAP_MANIFEST.into()),
-        ),
+        manifest: flags
+            .manifest
+            .or(env_manifest)
+            .unwrap_or_else(|| BOOTSTRAP_MANIFEST.into()),
         state_dir: flags.state_dir,
     }
 }

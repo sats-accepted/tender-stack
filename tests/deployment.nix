@@ -89,7 +89,7 @@ in
 
 
     def healthy(machine, units):
-        status, out = machine.execute("lsp-status --json --check")
+        status, out = machine.execute("lsp status --json --check")
         t.assertEqual(status, 0, out)
         # A manifest that lost a service would pass --check too.
         t.assertEqual({u["unit"] for u in json.loads(out)["units"]}, {f"{u}.service" for u in units})
@@ -132,7 +132,7 @@ in
         walletBackend.wait_for_unit("vss-server-regtest.service")
         walletBackend.wait_for_open_port(18080)
         t.assertEqual([u for u in unit_files(walletBackend) if u.startswith("ldk-server")], [])
-        # Before lsp-status, so the check's own timer cannot be caught mid-failure from boot.
+        # Before lsp status, so the check's own timer cannot be caught mid-failure from boot.
         walletBackend.succeed(f"systemctl start {PG}-backup-check.service")
         loopback_only(walletBackend)
         healthy(walletBackend, [BITCOIND, "esplora-regtest", "vss-server-regtest", PG])

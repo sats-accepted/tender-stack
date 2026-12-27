@@ -28,10 +28,7 @@ impl Scratch {
 
     /// Links the stand-in for a command, which prints `<name>.out`.
     fn tool(&self, name: &str) -> String {
-        let tool = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../lsp-bootstrap/tests/fake-tool"
-        );
+        let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-tool");
         let path = self.0.join(name);
         symlink(tool, &path).expect("symlink");
         path.display().to_string()
@@ -123,6 +120,7 @@ fn version_and_skill_are_printed() {
         Ok(expected) => assert_eq!(stdout, expected),
         Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{skill}: {e}"),
     }
+    assert_eq!(dir.run(&["init", "--skill"]), (code, stdout, stderr));
 }
 
 const PRIVATE: [&str; 6] = [
@@ -238,16 +236,16 @@ fn bootstrap_runs_one_pass_from_its_manifest() {
             "min_opening_fee_msat": 0, "min_payment_size_msat": 1010102,
             "max_payment_size_msat": 250000000, "over_provisioning_ppm": 1000000}},
         "peers": [],
-        "tools": {{"lsp_status": "{status}", "bitcoin_cli": "{bitcoin}",
+        "tools": {{"lsp": "{status}", "bitcoin_cli": "{bitcoin}",
             "ldk_server_cli": "{cli}", "ldk_server_export_seed": "/bin/export-seed"}}}}"#,
         state = dir.0.join("state").display(),
-        status = dir.tool("lsp-status"),
+        status = dir.tool("lsp"),
         bitcoin = dir.tool("bitcoin-cli"),
         cli = dir.tool("cli"),
     );
     dir.put("manifest.json", &manifest);
     dir.put(
-        "lsp-status.out",
+        "lsp.out",
         r#"{"healthy": true, "checks": [], "services": {},
             "units": [{"unit": "ldk-server-regtest.service", "healthy": true}]}"#,
     );
@@ -302,6 +300,10 @@ fn a_refused_command_line_names_the_flag() {
         (&["--interval", "5"], "missing_flag"),
         (&["--watch", "--interval", "0"], "bad_value"),
         (&["--retry-peer"], "bad_value"),
+        (&["--watch", "--interval", "3601"], "bad_value"),
+        (&["--fee-buffer-sats", "0"], "bad_value"),
+        (&["--fee-buffer-sats", "10000001"], "bad_value"),
+        (&["--json"], "repeated_flag"),
         (&["--once=yes"], "unexpected_value"),
     ] {
         let mut all = vec!["bootstrap", "--json"];

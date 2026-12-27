@@ -386,6 +386,21 @@ let
         autologin = null;
       };
     };
+    testLspIsTheOneToolPackage = {
+      expr = {
+        default = self.packages.${system}.default.drvPath == self.packages.${system}.lsp.drvPath;
+        aarch64 = builtins.isString self.packages.aarch64-linux.lsp.drvPath;
+        standalone = lib.filter (name: self.packages.${system} ? ${name}) [
+          "lsp-bootstrap"
+          "lsp-init"
+        ];
+      };
+      expected = {
+        default = true;
+        aarch64 = true;
+        standalone = [ ];
+      };
+    };
     testCombinedOptionsExist = {
       expr = lib.all (name: combined.options.services.lsp ? ${name}) [
         "bitcoind"

@@ -98,7 +98,7 @@ impl fmt::Display for RunError {
             }
             Self::LockBusy { path } => write!(
                 f,
-                "another lsp-bootstrap holds {}: wait for it or stop it",
+                "another lsp bootstrap holds {}: wait for it or stop it",
                 path.display()
             ),
             Self::CorruptState { path, detail } => write!(

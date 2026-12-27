@@ -11,47 +11,75 @@ fn parsed(args: &[&str]) -> Bootstrap {
     }
 }
 
-/// `lsp bootstrap` and `lsp-bootstrap` read the same command line alike.
 #[test]
-fn bootstrap_flags_mean_what_lsp_bootstrap_means() {
-    let lines: [&[&str]; 3] = [
-        &["--manifest", "m"],
-        &["--watch", "--manifest=m", "--fee-buffer-sats", "1"],
-        &[
-            "--watch",
-            "--interval=3600",
-            "--confirm-seed-backup",
-            "--retry-peer",
-            "a",
-            "--retry-peer",
-            "b",
-            "--retry-peer",
-            "a",
-            "--reopen-peer=c",
-            "--json",
-            "--manifest",
-            "m",
-            "--state-dir",
-            "s",
-        ],
+fn bootstrap_defaults_to_one_pass() {
+    let defaults = options(parsed(&[]), None);
+    assert_eq!(
+        defaults,
+        Options {
+            watch: None,
+            fee_buffer_sats: 2000,
+            startup: Startup::default(),
+            json: false,
+            manifest: "/etc/lsp/bootstrap.json".into(),
+            state_dir: None,
+        }
+    );
+    assert_eq!(options(parsed(&["--once"]), None), defaults);
+    assert_eq!(options(parsed(&["--watch"]), None).watch, Some(15));
+}
+
+#[test]
+fn bootstrap_reads_every_flag() {
+    let line = [
+        "--watch",
+        "--interval=3600",
+        "--confirm-seed-backup",
+        "--fee-buffer-sats",
+        "1",
+        "--retry-peer",
+        "a",
+        "--retry-peer",
+        "b",
+        "--retry-peer",
+        "a",
+        "--reopen-peer=c",
+        "--json",
+        "--manifest",
+        "m",
+        "--state-dir",
+        "s",
     ];
-    for line in lines {
-        let args: Vec<String> = line.iter().map(|a| (*a).to_owned()).collect();
-        let expected = match lsp_bootstrap::cli::parse(&args) {
-            Ok(lsp_bootstrap::cli::Command::Run(options)) => options,
-            other => panic!("{line:?}: {other:?}"),
-        };
-        assert_eq!(options(parsed(line), None), expected, "{line:?}");
-    }
+    assert_eq!(
+        options(parsed(&line), None),
+        Options {
+            watch: Some(3600),
+            fee_buffer_sats: 1,
+            startup: Startup {
+                confirm_seed_backup: true,
+                retry: vec!["a".into(), "b".into()],
+                reopen: vec!["c".into()],
+            },
+            json: true,
+            manifest: "m".into(),
+            state_dir: Some("s".into()),
+        }
+    );
 }
 
 #[test]
 fn the_manifest_is_the_flag_then_the_variable_then_the_default() {
     let manifest =
         |args: &[&str], env: Option<&str>| options(parsed(args), env.map(PathBuf::from)).manifest;
-    assert_eq!(manifest(&["--manifest", "f"], Some("e")), Some("f".into()));
-    assert_eq!(manifest(&[], Some("e")), Some("e".into()));
-    assert_eq!(manifest(&[], None), Some("/etc/lsp/bootstrap.json".into()));
+    assert_eq!(
+        manifest(&["--manifest", "f"], Some("e")),
+        PathBuf::from("f")
+    );
+    assert_eq!(manifest(&[], Some("e")), PathBuf::from("e"));
+    assert_eq!(
+        manifest(&[], None),
+        PathBuf::from("/etc/lsp/bootstrap.json")
+    );
 }
 
 #[test]

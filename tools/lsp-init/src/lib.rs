@@ -1,4 +1,4 @@
-//! Spec 11: `lsp-init`, a pure core and the thin effects around it.
+//! Spec 11: `lsp init`, a pure core and the thin effects around it.
 
 pub mod app;
 pub mod cli;

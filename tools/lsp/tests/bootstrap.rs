@@ -1,4 +1,4 @@
-//! Spec 12: the built `lsp-bootstrap` against stand-ins for the host's commands.
+//! Spec 12: the built `lsp bootstrap` against stand-ins for the host's commands.
 
 use std::fs::{self, File};
 use std::io::{BufRead as _, BufReader, Read as _};
@@ -21,12 +21,13 @@ const PEER: &str = "02aa";
 impl Host {
     /// A synced `full-lsp` host with one declared peer and an empty wallet.
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("lsp-bootstrap-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lsp-cli-bootstrap-{name}-{}", std::process::id()));
         fs::create_dir(&dir).expect("a new directory");
         let host = Self(dir);
         let tool = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-tool");
         // Links, because a script written here could still be open for writing when it is run.
-        for command in ["lsp-status", "bitcoin-cli", "cli"] {
+        for command in ["lsp", "bitcoin-cli", "cli"] {
             symlink(tool, host.0.join(command)).expect("symlink");
         }
         let path = |name: &str| host.0.join(name).display().to_string();
@@ -38,16 +39,16 @@ impl Host {
                 "max_payment_size_msat": 250000000, "over_provisioning_ppm": 1000000}},
             "peers": [{{"uri": "{PEER}@127.0.0.1:9735", "capacity_sats": 100000,
                 "announce": true, "min_channel_sats": null}}],
-            "tools": {{"lsp_status": "{status}", "bitcoin_cli": "{bitcoin}",
+            "tools": {{"lsp": "{status}", "bitcoin_cli": "{bitcoin}",
                 "ldk_server_cli": "{cli}", "ldk_server_export_seed": "/bin/export-seed"}}}}"#,
             state = path("state"),
-            status = path("lsp-status"),
+            status = path("lsp"),
             bitcoin = path("bitcoin-cli"),
             cli = path("cli"),
         );
         host.put("manifest.json", &manifest);
         host.put(
-            "lsp-status.out",
+            "lsp.out",
             r#"{"healthy": true, "checks": [], "services": {},
                 "units": [{"unit": "ldk-server-regtest.service", "healthy": true}]}"#,
         );
@@ -80,8 +81,9 @@ impl Host {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_lsp-bootstrap"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lsp"));
         command
+            .arg("bootstrap")
             .args(args)
             .env("FAKE_DIR", &self.0)
             .env("LSP_BOOTSTRAP_MANIFEST", self.0.join("manifest.json"))
@@ -90,7 +92,7 @@ impl Host {
     }
 
     fn run(&self, args: &[&str]) -> (Option<i32>, String, String) {
-        let out = self.command(args).output().expect("lsp-bootstrap runs");
+        let out = self.command(args).output().expect("lsp runs");
         let text = |b| String::from_utf8(b).expect("UTF-8");
         (out.status.code(), text(out.stdout), text(out.stderr))
     }
@@ -295,7 +297,7 @@ fn errors_name_their_kind() {
         usage("wrong_peer_state")
     );
 
-    host.put("lsp-status.exit", "2");
+    host.put("lsp.exit", "2");
     assert_eq!(
         error(&host, &[]),
         (Some(1), "runtime".into(), "command_failed".into())
@@ -310,7 +312,7 @@ fn errors_name_their_kind() {
     let (code, stdout, stderr) = host.run(&["--manifest", "/nonexistent"]);
     assert_eq!((code, stdout.as_str()), (Some(1), ""));
     assert!(
-        stderr.starts_with("lsp-bootstrap: cannot use the manifest /nonexistent: "),
+        stderr.starts_with("lsp bootstrap: cannot use the manifest /nonexistent: "),
         "{stderr}"
     );
 }

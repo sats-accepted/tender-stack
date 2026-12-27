@@ -138,7 +138,7 @@ let
   typeRefused = lib.filter (c: c.nixMessages == null) scenarios.sharedRefused;
   ruleRefused = lib.filter (c: c.nixMessages != null) scenarios.sharedRefused;
 
-  # What an accepted lsp-init scenario states it configures.
+  # What an accepted lsp init scenario states it configures.
   initFacts =
     c:
     let
@@ -175,12 +175,12 @@ let
           null;
     };
 
-  bootstrapOf =
-    c: lib.findFirst (p: (p.name or "") == "lsp-bootstrap") null c.environment.systemPackages;
-  manifestOf = c: (bootstrapOf c).passthru.manifest;
+  lspPackages = c: lib.filter (p: lib.getName p == "lsp") c.environment.systemPackages;
+  manifestFile = c: c.environment.etc."lsp/bootstrap.json".source;
+  manifestOf = c: builtins.fromJSON (builtins.unsafeDiscardStringContext (manifestFile c).text);
 
-  # One file of each shape, whose manifest the built lsp-bootstrap must read.
-  manifests = map (name: bootstrapOf (fixture name)) [
+  # One file of each shape, whose manifest the built lsp bootstrap must read.
+  manifests = map fixture [
     "full"
     "private"
     "wallet"
@@ -733,7 +733,7 @@ let
           ];
           state_dir = "/var/lib/lsp-bootstrap/regtest";
           tools = {
-            lsp_status = "/run/current-system/sw/bin/lsp-status";
+            lsp = "/run/current-system/sw/bin/lsp";
             bitcoin_cli = "/run/current-system/sw/bin/bitcoin-cli-regtest";
             ldk_server_cli = "/run/current-system/sw/bin/ldk-server-cli-regtest";
             ldk_server_export_seed = "/run/current-system/sw/bin/ldk-server-export-seed-regtest";
@@ -793,9 +793,15 @@ let
       };
     };
 
+    # The status and deployment modules both install it.
+    testOneLspInSystemPackages = {
+      expr = lib.length (lib.unique (map (p: p.drvPath) (lspPackages (fixture "full"))));
+      expected = 1;
+    };
+
     testBootstrapUnsetFile = {
-      expr = bootstrapOf (evalFile null { });
-      expected = null;
+      expr = (evalFile null { }).environment.etc ? "lsp/bootstrap.json";
+      expected = false;
     };
 
     testBootstrapNeedsStatus = {
@@ -803,7 +809,7 @@ let
         evalToml (head "private-node" "regtest") { services.lsp.status.enable = lib.mkForce false; }
       );
       expected = [
-        "lsp.toml: lsp-bootstrap reads lsp-status: set services.lsp.status.enable = true."
+        "lsp.toml: lsp bootstrap reads lsp status: set services.lsp.status.enable = true."
       ];
     };
 
@@ -1116,13 +1122,14 @@ let
 in
 pkgs.runCommand "deployment-assertions" { } (
   if wrong == [ ] then
-    # No lsp-status exists here, so reaching it shows the manifest was read.
-    lib.concatMapStrings (bootstrap: ''
+    # No lsp exists under /run/current-system here, so reaching it shows the manifest was read.
+    lib.concatMapStrings (c: ''
       status=0
-      ${bootstrap}/bin/lsp-bootstrap --json --state-dir "$TMPDIR/state" > out || status=$?
+      ${lib.getExe (lib.head (lspPackages c))} bootstrap --json --manifest ${manifestFile c} \
+        --state-dir "$TMPDIR/state" > out || status=$?
       cat out
       [ "$status" -eq 1 ]
-      grep -q '"code":"command_failed","message":"lsp-status --json failed: cannot run:' out
+      grep -q '"code":"command_failed","message":"lsp status failed: cannot run:' out
     '') manifests
     + "touch $out"
   else

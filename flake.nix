@@ -484,21 +484,6 @@
             import ./tests/profiles.nix { module = self.nixosModules.profiles; }
           );
 
-          status-lint =
-            pkgs.runCommand "status-lint"
-              {
-                nativeBuildInputs = [
-                  pkgs.python3
-                  pkgs.ruff
-                ];
-              }
-              ''
-                cp ${./nix/status/lsp-status.py} lsp-status.py
-                python3 -m py_compile lsp-status.py
-                ruff check --no-cache lsp-status.py
-                touch $out
-              '';
-
           status-assertions = import ./tests/status-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.default;
@@ -554,11 +539,11 @@
 
           init-roundtrip = import ./checks/init-roundtrip.nix {
             inherit pkgs;
-            inherit (self.packages.${system}) lsp-init;
+            inherit (self.packages.${system}) lsp;
           };
 
-          lsp-init-lint = pkgs.stdenv.mkDerivation {
-            name = "lsp-init-lint";
+          lsp-lint = pkgs.stdenv.mkDerivation {
+            name = "lsp-lint";
             src = ./tools;
             cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ./tools/Cargo.lock; };
             env.LSP_TEMPLATE_DIR = "${./templates/default}";
@@ -818,8 +803,6 @@
         mkPackages pkgs
         // {
           default = self.packages.${system}.lsp;
-
-          lsp-init = pkgs.callPackage ./nix/init/package.nix { };
 
           regtest-vm = pkgs.writeShellApplication {
             name = "regtest-vm";

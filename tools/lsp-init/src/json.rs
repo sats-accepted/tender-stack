@@ -1,4 +1,4 @@
-//! Spec 11: what `lsp-init --json` prints.
+//! Spec 11: what `lsp init --json` prints.
 
 pub use lsp_core::json::Json;
 

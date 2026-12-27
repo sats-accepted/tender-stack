@@ -1,4 +1,4 @@
-# Spec 12: lsp-bootstrap takes a full-lsp on regtest through two channel opens to ready, and a wallet-backend to ready at once.
+# Spec 12: lsp bootstrap takes a full-lsp on regtest through two channel opens to ready, and a wallet-backend to ready at once.
 { module, ldkServer }:
 let
   # An LDK peer on its own bitcoind, which follows the node's chain.
@@ -95,7 +95,7 @@ in
 
 
     def bootstrap(machine, flags=""):
-        status, out = machine.execute(f"lsp-bootstrap --once --json {flags}")
+        status, out = machine.execute(f"lsp bootstrap --once --json {flags}")
         lines = out.splitlines()
         t.assertEqual(len(lines), 1, out)
         return status, json.loads(lines[0])
@@ -179,7 +179,7 @@ in
         node.wait_until_succeeds(f"{BTC} getblockcount | grep -x 101 >/dev/null")
         mine(1)
         node.wait_until_succeeds(
-            "{ lsp-bootstrap --once --json || true; } | jq -e '.stages.sync == \"done\"'", timeout=300
+            "{ lsp bootstrap --once --json || true; } | jq -e '.stages.sync == \"done\"'", timeout=300
         )
         for machine, pubkey in [(peer1, PEER1), (peer2, PEER2)]:
             t.assertEqual(cli(machine, "get-node-info")["node_id"], pubkey)
@@ -272,7 +272,7 @@ in
         walletBackend.wait_for_unit("esplora-regtest.service")
         walletBackend.wait_for_unit("vss-server-regtest.service")
         walletBackend.succeed("systemctl start vss-regtest-postgresql-backup-check.service")
-        walletBackend.wait_until_succeeds("lsp-bootstrap --once --json", timeout=300)
+        walletBackend.wait_until_succeeds("lsp bootstrap --once --json", timeout=300)
         report = ready(walletBackend)
         t.assertEqual(
             report["stages"],

@@ -1,4 +1,4 @@
-//! Spec 11: the effects of `lsp-init`, for each program that offers it.
+//! Spec 11: the effects of `lsp init`.
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
@@ -14,7 +14,7 @@ use crate::prompt::questionnaire;
 use crate::scaffold::{TEMPLATE_DIR, Target, preflight};
 use crate::validate::{validate, warnings};
 
-/// What differs between the programs that run these effects.
+/// What the calling program supplies.
 pub struct Frontend {
     /// Prefix of every diagnostic.
     pub program: &'static str,

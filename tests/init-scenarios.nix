@@ -1,4 +1,4 @@
-# Spec 11: the lsp-init command lines that checks.init-roundtrip runs and deployment-assertions evaluates.
+# Spec 11: the lsp init command lines that checks.init-roundtrip runs and deployment-assertions evaluates.
 let
   accept = name: args: expected: {
     inherit name args expected;
@@ -265,7 +265,7 @@ in
     )
   ];
 
-  # Refused by lsp-init and by the module; nixMessages = null marks a type error, which has a twin instead.
+  # Refused by lsp init and by the module; nixMessages = null marks a type error, which has a twin instead.
   sharedRefused = [
     {
       name = "mainnetFull";
@@ -606,7 +606,7 @@ in
     }
   ];
 
-  # Refused by lsp-init, accepted by the module (spec 11, "stricter than the modules").
+  # Refused by lsp init, accepted by the module (spec 11, "stricter than the modules").
   cliStricter = [
     {
       name = "unhashedStoreSecret";

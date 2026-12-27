@@ -1,7 +1,6 @@
-//! Spec 12: the effects of `lsp-bootstrap`, for each program that offers it.
+//! Spec 12: the effects of `lsp bootstrap`.
 
 use std::io::{self, Write as _};
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
@@ -30,14 +29,7 @@ pub fn print(line: &str) -> Result<(), RunError> {
 }
 
 fn manifest(options: &Options) -> Result<Manifest, RunError> {
-    let path = options
-        .manifest
-        .clone()
-        .or_else(|| std::env::var_os(MANIFEST_ENV).map(PathBuf::from))
-        .ok_or_else(|| RunError::Usage {
-            code: "no_manifest",
-            message: format!("no manifest: pass --manifest or set {MANIFEST_ENV}"),
-        })?;
+    let path = options.manifest.clone();
     let text = std::fs::read_to_string(&path).map_err(|e| RunError::Manifest {
         path: path.clone(),
         detail: e.to_string(),

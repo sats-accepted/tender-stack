@@ -1,4 +1,4 @@
-//! Spec 11: the values of `lsp.toml` that `lsp-init` can write.
+//! Spec 11: the values of `lsp.toml` that `lsp init` can write.
 
 use lsp_core::keyword_enum;
 pub use lsp_core::types::{Network, ProfileKind};

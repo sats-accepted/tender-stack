@@ -165,8 +165,8 @@ impl Effects for Host<'_> {
     fn service_status(&mut self) -> Result<ServiceStatus, RunError> {
         // --check exits 1 where a unit is unhealthy, and prints the same report.
         query(
-            &self.manifest.lsp_status,
-            &["--json", "--check"],
+            &self.manifest.lsp,
+            &["status", "--json", "--check"],
             &[0, 1],
             observe::service_status,
         )

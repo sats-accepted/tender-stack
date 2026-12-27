@@ -6,7 +6,7 @@ use crate::model::*;
 
 pub fn render(d: &Deployment) -> String {
     let mut out = Toml(String::from(
-        "# Written by lsp-init (spec 11). Secrets are named by file path, never written here.\n\
+        "# Written by lsp init (spec 11). Secrets are named by file path, never written here.\n\
          schema_version = 1\n",
     ));
     out.string("profile", d.profile.kind().as_str());

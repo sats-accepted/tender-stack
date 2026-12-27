@@ -1,4 +1,4 @@
-# Spec 10: lsp-status, one read-only command over the enabled services' units and state.
+# Spec 10: lsp status, one read-only command over the enabled services' units and state.
 {
   config,
   lib,
@@ -23,7 +23,7 @@ let
 
   enabled = service: filterAttrs (_: c: c.enable) lsp.${service};
 
-  # The running system's wrappers: reading them from systemPackages, which holds lsp-status, would recurse.
+  # The running system's wrappers, which each service installs.
   bin = name: "/run/current-system/sw/bin/${name}";
 
   daemon =
@@ -96,25 +96,15 @@ let
     };
   };
 
-  lsp-status = pkgs.writeTextFile {
-    name = "lsp-status";
-    executable = true;
-    destination = "/bin/lsp-status";
-    text =
-      "#!${pkgs.python3}/bin/python3 -I\n"
-      +
-        builtins.replaceStrings
-          [ "@manifest@" ]
-          [
-            "${pkgs.writeText "lsp-status.json" (builtins.toJSON manifest)}"
-          ]
-          (builtins.readFile ./lsp-status.py);
-    passthru = { inherit manifest; };
-  };
 in
 {
   options.services.lsp.status.enable =
-    mkEnableOption "`lsp-status`, which reports the enabled services' unit health and state";
+    mkEnableOption "`lsp status`, which reports the enabled services' unit health and state";
 
-  config = mkIf cfg.enable { environment.systemPackages = [ lsp-status ]; };
+  config = mkIf cfg.enable {
+    environment = {
+      etc."lsp/status.json".source = pkgs.writeText "lsp-status.json" (builtins.toJSON manifest);
+      systemPackages = [ lsp.internal.packages.lsp ];
+    };
+  };
 }

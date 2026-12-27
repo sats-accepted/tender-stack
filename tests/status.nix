@@ -1,4 +1,4 @@
-# Spec 10: lsp-status on the full LSP profile on regtest, healthy and with each failure it must report.
+# Spec 10: lsp status on the full LSP profile on regtest, healthy and with each failure it must report.
 { module }:
 let
   disk = "/mnt/backup";
@@ -42,7 +42,7 @@ in
 
 
     def report(expected_status):
-        status, out = server.execute("lsp-status --json --check")
+        status, out = server.execute("lsp status --json --check")
         assert status == expected_status, (status, out)
         return json.loads(out)
 
@@ -98,7 +98,7 @@ in
         assert len(node["node"]["node_id"]) == 66, node
         assert node["channels"] == {"count": 0}, node
         assert node["balances"]["total_lightning_balance_sats"] == 0, node
-        server.succeed("lsp-status --check | grep -E '^vss-server-regtest.service +active +ok$'")
+        server.succeed("lsp status --check | grep -E '^vss-server-regtest.service +active +ok$'")
 
     with subtest("a stopped cluster under a running server"):
         server.succeed(f"systemctl stop {PG}.service")
@@ -138,8 +138,8 @@ in
         report(0)
 
     with subtest("an unprivileged user gets a report and no secret"):
-        status, out = server.execute("runuser -u nobody -- lsp-status --json 2>&1")
-        assert status == 0 and "Traceback" not in out, (status, out)
+        status, out = server.execute("runuser -u nobody -- lsp status --json 2>&1")
+        assert status == 0 and "panicked" not in out, (status, out)
         result = json.loads(out)
         assert result["healthy"] is True, result
         assert "error" in result["services"]["bitcoind"]["regtest"], result

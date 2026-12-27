@@ -1,4 +1,4 @@
-//! Spec 11: the command line of `lsp-init` as a pure function of its arguments.
+//! Spec 11: the command line of `lsp init` as a pure function of its arguments.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -200,13 +200,13 @@ pub fn wants_json(args: &[OsString]) -> bool {
 }
 
 pub const HELP: &str = "\
-Usage: lsp-init <dir> [flags]
-       lsp-init --toml-only [path|-] [flags]
+Usage: lsp init <dir> [flags]
+       lsp init --toml-only [path|-] [flags]
 
 Asks for a deployment and creates its repository in <dir>, or writes the
 lsp.toml of spec 11 alone, to lsp.toml unless a path or - for stdout is given.
 Secrets are named by the path of a file outside /nix/store, never given.
-AI agents: run lsp-init --skill first for the agent deployment workflow.
+AI agents: run lsp skill first for the agent deployment workflow.
 
   --force                 replace lsp.toml, adding any missing template file
   --allow-fork-downgrade  with --force: replace a full-lsp deployment with a node
