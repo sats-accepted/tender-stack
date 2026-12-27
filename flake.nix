@@ -565,12 +565,12 @@
                 ];
               }
               ''
-                cp -r ${./tools/lsp-init} lsp-init
-                chmod -R u+w lsp-init
-                cd lsp-init
+                cp -r ${./tools} tools
+                chmod -R u+w tools
+                cd tools
                 export CARGO_TARGET_DIR=$TMPDIR/target CARGO_HOME=$TMPDIR/cargo
-                cargo fmt --check
-                cargo clippy --frozen --all-targets -- -D warnings
+                cargo fmt --all --check
+                cargo clippy --workspace --frozen --all-targets -- -D warnings
                 touch $out
               '';
 

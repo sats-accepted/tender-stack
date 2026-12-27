@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "lsp-core"
+version = "0.1.0"
+
+[[package]]
 name = "lsp-init"
 version = "0.1.0"
+dependencies = [
+ "lsp-core",
+]

@@ -275,7 +275,7 @@ fn skill_is_printed_verbatim() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../skills/deploy-lsp/SKILL.md"
     );
-    // The package's source holds this crate alone; checks/init-roundtrip.nix compares there.
+    // The package's source holds tools/ alone; checks/init-roundtrip.nix compares there.
     let (code, stdout, stderr) = run(&dir, &["--skill"]);
     assert_eq!((code, stderr.as_str()), (Some(0), ""));
     match fs::read_to_string(skill) {

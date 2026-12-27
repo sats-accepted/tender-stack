@@ -8,8 +8,18 @@
 rustPlatform.buildRustPackage {
   pname = "lsp-init";
   version = "0.1.0";
-  src = ../../tools/lsp-init;
-  cargoLock.lockFile = ../../tools/lsp-init/Cargo.lock;
+  src = ../../tools;
+  cargoLock.lockFile = ../../tools/Cargo.lock;
+  cargoBuildFlags = [
+    "-p"
+    "lsp-init"
+  ];
+  cargoTestFlags = [
+    "-p"
+    "lsp-core"
+    "-p"
+    "lsp-init"
+  ];
   env.LSP_TEMPLATE_DIR = "${../../templates/default}";
   env.LSP_SKILL_PATH = "${../../skills/deploy-lsp/SKILL.md}";
   nativeBuildInputs = [ makeWrapper ];
