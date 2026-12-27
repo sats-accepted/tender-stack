@@ -557,29 +557,25 @@
             inherit (self.packages.${system}) lsp-init;
           };
 
-          lsp-init-lint =
-            pkgs.runCommand "lsp-init-lint"
-              {
-                env.LSP_TEMPLATE_DIR = "${./templates/default}";
-                env.LSP_SKILL_PATH = "${./skills/deploy-lsp/SKILL.md}";
-                nativeBuildInputs = [
-                  pkgs.cargo
-                  pkgs.clippy
-                  pkgs.rustc
-                  pkgs.rustfmt
-                  # build.rs is linked and run.
-                  pkgs.stdenv.cc
-                ];
-              }
-              ''
-                cp -r ${./tools} tools
-                chmod -R u+w tools
-                cd tools
-                export CARGO_TARGET_DIR=$TMPDIR/target CARGO_HOME=$TMPDIR/cargo
-                cargo fmt --all --check
-                cargo clippy --workspace --frozen --all-targets -- -D warnings
-                touch $out
-              '';
+          lsp-init-lint = pkgs.stdenv.mkDerivation {
+            name = "lsp-init-lint";
+            src = ./tools;
+            cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ./tools/Cargo.lock; };
+            env.LSP_TEMPLATE_DIR = "${./templates/default}";
+            env.LSP_SKILL_PATH = "${./skills/deploy-lsp/SKILL.md}";
+            nativeBuildInputs = [
+              pkgs.cargo
+              pkgs.clippy
+              pkgs.rustc
+              pkgs.rustfmt
+              pkgs.rustPlatform.cargoSetupHook
+            ];
+            buildPhase = ''
+              cargo fmt --all --check
+              cargo clippy --workspace --frozen --all-targets -- -D warnings
+            '';
+            installPhase = "touch $out";
+          };
 
           nix-style =
             pkgs.runCommand "nix-style"
@@ -821,6 +817,8 @@
         in
         mkPackages pkgs
         // {
+          default = self.packages.${system}.lsp;
+
           lsp-init = pkgs.callPackage ./nix/init/package.nix { };
 
           regtest-vm = pkgs.writeShellApplication {

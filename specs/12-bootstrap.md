@@ -143,7 +143,8 @@ A connection that fails, or closes before the open, exits 1 under `--once`.
 
 ## Constraints
 
-- The workspace under `tools/` has no dependency outside itself.
+- `lsp-bootstrap` has no dependency outside `tools/`; the `lsp` front end over
+  it depends on `clap`.
 - `ldk-server-cli` is read at the fork's and upstream's pinned revisions;
   another revision may print other JSON or other errors.
 

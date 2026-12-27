@@ -4,9 +4,13 @@ use super::*;
 
 #[test]
 fn a_failure_names_its_kind_code_and_field() {
-    let usage = Failure::Usage(CliError::MissingFlag { flag: "--profile" });
     assert_eq!(
-        usage.to_json().to_string(),
+        usage(
+            "missing_flag",
+            Some("--profile"),
+            "--profile is required".into()
+        )
+        .to_string(),
         r#"{"ok":false,"error_kind":"usage","errors":[{"code":"missing_flag","field":"--profile","message":"--profile is required"}]}"#
     );
     let validation = Failure::Validation(vec![

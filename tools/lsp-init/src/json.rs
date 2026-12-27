@@ -2,7 +2,6 @@
 
 pub use lsp_core::json::Json;
 
-use crate::cli::CliError;
 use crate::model::Deployment;
 use crate::next_steps::steps;
 use crate::scaffold::{Report, ScaffoldError, Target};
@@ -62,29 +61,41 @@ pub fn success(
     ])
 }
 
+fn refused(kind: &str, errors: Vec<Json>) -> Json {
+    Json::Object(vec![
+        ("ok", Json::Bool(false)),
+        ("error_kind", text(kind)),
+        ("errors", Json::Array(errors)),
+    ])
+}
+
+fn error(code: &'static str, field: Option<String>, message: String) -> Json {
+    let [code, message] = coded(code, message);
+    Json::Object(vec![
+        code,
+        ("field", field.map_or(Json::Null, Json::String)),
+        message,
+    ])
+}
+
+/// The report of a command line that could not be read.
+pub fn usage(code: &'static str, field: Option<&str>, message: String) -> Json {
+    refused(
+        "usage",
+        vec![error(code, field.map(str::to_owned), message)],
+    )
+}
+
 /// Why nothing, or not everything, was written.
 #[derive(Debug)]
 pub enum Failure {
-    Usage(CliError),
     Validation(Vec<ValidationError>),
     Scaffold(ScaffoldError),
 }
 
 impl Failure {
     pub fn to_json(&self) -> Json {
-        let error = |code, field: Option<String>, message: String| {
-            let [code, message] = coded(code, message);
-            Json::Object(vec![
-                code,
-                ("field", field.map_or(Json::Null, Json::String)),
-                message,
-            ])
-        };
         let (kind, errors) = match self {
-            Self::Usage(e) => (
-                "usage",
-                vec![error(e.code(), e.field().map(str::to_owned), e.to_string())],
-            ),
             Self::Validation(errors) => (
                 "validation",
                 errors
@@ -100,11 +111,7 @@ impl Failure {
                 vec![error(e.code(), None, e.to_string())],
             ),
         };
-        Json::Object(vec![
-            ("ok", Json::Bool(false)),
-            ("error_kind", text(kind)),
-            ("errors", Json::Array(errors)),
-        ])
+        refused(kind, errors)
     }
 }
 

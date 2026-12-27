@@ -1,5 +1,6 @@
 //! Spec 12: the steps between a booted deployment and a ready one.
 
+pub mod app;
 pub mod cli;
 pub mod engine;
 pub mod error;

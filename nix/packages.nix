@@ -19,6 +19,7 @@ pkgs: {
         RUST_TEST_THREADS = "2";
       };
   inherit (pkgs) fulcrum;
+  lsp = pkgs.callPackage ./cli/package.nix { };
   lsp-bootstrap = pkgs.callPackage ./bootstrap/package.nix { };
   ldk-server = pkgs.callPackage ./ldk-server/package.nix {
     src = sources.ldk-server;

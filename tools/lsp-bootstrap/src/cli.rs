@@ -43,8 +43,10 @@ pub enum Command {
     Version,
 }
 
-const DEFAULT_INTERVAL: u64 = 15;
-const DEFAULT_FEE_BUFFER: u64 = 2000;
+pub const DEFAULT_INTERVAL: u64 = 15;
+pub const DEFAULT_FEE_BUFFER: u64 = 2000;
+pub const MAX_INTERVAL: u64 = 3600;
+pub const MAX_FEE_BUFFER: u64 = 10_000_000;
 
 fn usage(code: &'static str, message: String) -> RunError {
     RunError::Usage { code, message }
@@ -115,8 +117,8 @@ pub fn parse(args: &[String]) -> Result<Command, RunError> {
             "--watch" => once(&mut watch, flag, ())?,
             "--json" => once(&mut json, flag, ())?,
             "--confirm-seed-backup" => once(&mut confirm, flag, ())?,
-            "--interval" => once(&mut interval, flag, bounded(flag, &value, 3600)?)?,
-            "--fee-buffer-sats" => once(&mut fee, flag, bounded(flag, &value, 10_000_000)?)?,
+            "--interval" => once(&mut interval, flag, bounded(flag, &value, MAX_INTERVAL)?)?,
+            "--fee-buffer-sats" => once(&mut fee, flag, bounded(flag, &value, MAX_FEE_BUFFER)?)?,
             "--retry-peer" => repeatable(&mut startup.retry),
             "--reopen-peer" => repeatable(&mut startup.reopen),
             "--manifest" => once(&mut manifest, flag, PathBuf::from(&value))?,
