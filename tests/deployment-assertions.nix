@@ -138,6 +138,22 @@ let
   typeRefused = lib.filter (c: c.nixMessages == null) scenarios.sharedRefused;
   ruleRefused = lib.filter (c: c.nixMessages != null) scenarios.sharedRefused;
 
+  metricsFacts =
+    c:
+    let
+      inherit (c.services.lsp) metrics;
+      inherit (metrics) vmagent;
+    in
+    if metrics.enable then
+      {
+        inherit (metrics.nodeExporter) port;
+        vmagent = vmagent.enable;
+        inherit (vmagent.remoteWrite) url bearerTokenFile;
+        inherit (vmagent) scrapeInterval maxDiskUsagePerUrl externalLabels;
+      }
+    else
+      null;
+
   # What an accepted lsp init scenario states it configures.
   initFacts =
     c:
@@ -150,6 +166,7 @@ let
     {
       enabled = enabled c;
       failing = failing c;
+      metrics = metricsFacts c;
       # ldk-server has no mainnet instance.
       alias = c.services.lsp.ldk-server.${net}.alias or null;
       backup =
@@ -831,7 +848,7 @@ let
 
     testInitAccepted = {
       expr = byName (s: initFacts (evalFile s.fixture { })) scenarios.accepted;
-      expected = byName (s: s.expected // { failing = [ ]; }) scenarios.accepted;
+      expected = byName (s: { metrics = null; } // s.expected // { failing = [ ]; }) scenarios.accepted;
     };
 
     testInitRefused = {
@@ -1102,6 +1119,74 @@ let
         ) { services.lsp.ldk-server.regtest.lsps2.enable = false; }
       );
       expected = [ ];
+    };
+
+    testMetricsPullOnly = {
+      expr =
+        let
+          c = evalToml (head "private-node" "regtest" + "[metrics]\n") { };
+        in
+        {
+          failing = failing c;
+          metrics = metricsFacts c;
+          units = map (name: c.systemd.services ? ${name}) [
+            "lsp-node-exporter"
+            "lsp-vmagent"
+          ];
+        };
+      expected = {
+        failing = [ ];
+        metrics = {
+          port = 9100;
+          vmagent = false;
+          url = null;
+          bearerTokenFile = null;
+          scrapeInterval = "60s";
+          maxDiskUsagePerUrl = "100MB";
+          externalLabels = { };
+        };
+        units = [
+          true
+          false
+        ];
+      };
+    };
+
+    testMetricsRemoteWrite = {
+      expr =
+        let
+          c = evalToml (
+            wallet "regtest"
+            + ''
+              [metrics]
+              remote_write_url = "https://metrics.example.test/api/v1/write"
+            ''
+          ) { services.lsp.metrics.vmagent.scrapeInterval = "15s"; };
+        in
+        {
+          failing = failing c;
+          metrics = metricsFacts c;
+          units = map (name: c.systemd.services ? ${name}) [
+            "lsp-node-exporter"
+            "lsp-vmagent"
+          ];
+        };
+      expected = {
+        failing = [ ];
+        metrics = {
+          port = 9100;
+          vmagent = true;
+          url = "https://metrics.example.test/api/v1/write";
+          bearerTokenFile = null;
+          scrapeInterval = "15s";
+          maxDiskUsagePerUrl = "100MB";
+          externalLabels = { };
+        };
+        units = [
+          true
+          true
+        ];
+      };
     };
 
     testHostname = {

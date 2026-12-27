@@ -13,6 +13,7 @@ fn deployment(network: Network, profile: ProfileConfig) -> Deployment {
         host: HostConfig::default(),
         bitcoind: BitcoindConfig::default(),
         profile,
+        metrics: None,
     }
 }
 
@@ -72,6 +73,10 @@ bind = ["127.0.0.1", "::1"]
 bind_address = "0.0.0.0"
 firewall_interfaces = ["eth0"]
 log_level = "Debug"
+
+# [metrics]  # example; Prometheus node_exporter on loopback
+# node_exporter_port = 9100  # default
+# remote_write_url = "https://metrics.example.com/api/v1/write"  # example; pushes with vmagent
 
 # [[peers]]  # example; a channel to open
 # uri = "<node id>@203.0.113.10:19735"  # example
@@ -227,6 +232,10 @@ ssl_certificate = "/etc/ssl/vss.crt"
 ssl_certificate_key = "/run/secrets/vss.key"
 max_request_body_size = 1024
 
+# [metrics]  # example; Prometheus node_exporter on loopback
+# node_exporter_port = 9100  # default
+# remote_write_url = "https://metrics.example.com/api/v1/write"  # example; pushes with vmagent
+
 # [[peers]]  # example; a channel to open
 # uri = "<node id>@203.0.113.10:39735"  # example
 # capacity_sats = 100000  # example
@@ -307,6 +316,10 @@ environment_file = "/run/secrets/env"
 
 [proxy.esplora]
 domain = "esplora.example.test"
+
+# [metrics]  # example; Prometheus node_exporter on loopback
+# node_exporter_port = 9100  # default
+# remote_write_url = "https://metrics.example.com/api/v1/write"  # example; pushes with vmagent
 "#;
     assert_eq!(render(&d), format!("{HEADER}{expected}"));
 }
@@ -501,4 +514,21 @@ fn the_peer_example_is_for_node_profiles_on_a_node_network() {
             }
         }
     }
+}
+
+#[test]
+fn a_metrics_table_precedes_the_peers() {
+    let mut d = minimal(Network::Regtest, ProfileKind::PrivateNode);
+    d.metrics = Some(MetricsConfig::default());
+    assert!(render(&d).contains("\n[metrics]\n\n# [[peers]]"));
+    d.metrics = Some(MetricsConfig {
+        remote_write_url: Some(s("https://h/write")),
+        external_labels: [(s("b"), s("2")), (s("a"), s("\"1"))].into(),
+        ..MetricsConfig::default()
+    });
+    let expected = "\n[metrics]\nremote_write_url = \"https://h/write\"\n\
+                    \n[metrics.external_labels]\na = \"\\\"1\"\nb = \"2\"\n\
+                    \n# [[peers]]";
+    let out = render(&d);
+    assert!(out.contains(expected), "{out}");
 }

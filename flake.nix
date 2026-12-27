@@ -688,6 +688,7 @@
           _file = ./nix/deployment/module.nix;
           key = "lsp#deployment";
           imports = [
+            self.nixosModules.metrics
             self.nixosModules.profiles
             self.nixosModules.proxy
             ./nix/deployment/module.nix

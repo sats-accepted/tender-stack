@@ -176,6 +176,23 @@ pub enum ValidationError {
     RgsPeersRequiredOnNetwork {
         network: Network,
     },
+    /// Holds no value: a URL with userinfo carries a password.
+    InvalidRemoteWriteUrl,
+    InvalidScrapeInterval {
+        value: String,
+    },
+    InvalidDiskUsage {
+        value: String,
+    },
+    InvalidLabelName {
+        name: String,
+    },
+    InvalidLabelValue {
+        name: String,
+    },
+    MetricsRequiresRemoteWrite {
+        field: &'static str,
+    },
 }
 
 impl fmt::Display for ValidationError {
@@ -387,6 +404,28 @@ impl fmt::Display for ValidationError {
                 f,
                 "RGS on {network} has no public peers: set wallet_backend.rgs.peers"
             ),
+            Self::InvalidRemoteWriteUrl => f.write_str(
+                "metrics.remote_write_url is not an http or https URL without userinfo, spaces or commas",
+            ),
+            Self::InvalidScrapeInterval { value } => write!(
+                f,
+                "metrics.scrape_interval {value:?} is not a duration such as 30s, 5m or 1h"
+            ),
+            Self::InvalidDiskUsage { value } => write!(
+                f,
+                "metrics.max_disk_usage_per_url {value:?} is not a size such as 500MB or 1GiB"
+            ),
+            Self::InvalidLabelName { name } => write!(
+                f,
+                "metrics.external_labels name {name:?} must be a letter, then letters, digits and '_'"
+            ),
+            Self::InvalidLabelValue { name } => write!(
+                f,
+                "metrics.external_labels.{name} must hold no control character"
+            ),
+            Self::MetricsRequiresRemoteWrite { field } => {
+                write!(f, "{field} requires metrics.remote_write_url")
+            }
         }
     }
 }
@@ -450,6 +489,12 @@ impl ValidationError {
             Self::RgsUnsupportedOnTestnet4 { .. } => "rgs_unsupported_on_testnet4",
             Self::RgsPeersWhileRgsOff => "rgs_peers_while_rgs_off",
             Self::RgsPeersRequiredOnNetwork { .. } => "rgs_peers_required_on_network",
+            Self::InvalidRemoteWriteUrl => "invalid_remote_write_url",
+            Self::InvalidScrapeInterval { .. } => "invalid_scrape_interval",
+            Self::InvalidDiskUsage { .. } => "invalid_disk_usage",
+            Self::InvalidLabelName { .. } => "invalid_label_name",
+            Self::InvalidLabelValue { .. } => "invalid_label_value",
+            Self::MetricsRequiresRemoteWrite { .. } => "metrics_requires_remote_write",
         }
     }
 
@@ -465,6 +510,7 @@ impl ValidationError {
             | Self::InvalidDirectoryPath { field, .. }
             | Self::InvalidNonEmptyStr { field }
             | Self::BitcoindP2pRequiresListen { field }
+            | Self::MetricsRequiresRemoteWrite { field }
             | Self::EmptyList { field } => field,
             // This one's `field` carries the refused setting too.
             Self::RgsUnsupportedOnTestnet4 { field } => field.split(' ').next().unwrap_or(field),
@@ -511,6 +557,12 @@ impl ValidationError {
             Self::Lsps2PaymentBounds { .. } => "lsps2.min_payment_size_msat",
             Self::RgsPeersWhileRgsOff => "wallet_backend.rgs.peers",
             Self::RgsPeersRequiredOnNetwork { .. } => "wallet_backend.rgs.peers",
+            Self::InvalidRemoteWriteUrl => "metrics.remote_write_url",
+            Self::InvalidScrapeInterval { .. } => "metrics.scrape_interval",
+            Self::InvalidDiskUsage { .. } => "metrics.max_disk_usage_per_url",
+            Self::InvalidLabelName { .. } | Self::InvalidLabelValue { .. } => {
+                "metrics.external_labels"
+            }
         };
         Some(field.to_owned())
     }
@@ -630,7 +682,81 @@ pub fn validate(d: &Deployment) -> Errors {
         }
     }
     peers(&d.profile, &mut e);
+    if let Some(m) = &d.metrics {
+        metrics(m, &mut e);
+    }
     e
+}
+
+fn metrics(m: &MetricsConfig, e: &mut Errors) {
+    if let Some(url) = &m.remote_write_url {
+        if !is_remote_write_url(url) {
+            e.push(ValidationError::InvalidRemoteWriteUrl);
+        }
+    } else {
+        for (field, set) in [
+            (
+                "metrics.remote_write_bearer_token_file",
+                m.remote_write_bearer_token_file.is_some(),
+            ),
+            ("metrics.scrape_interval", m.scrape_interval.is_some()),
+            (
+                "metrics.max_disk_usage_per_url",
+                m.max_disk_usage_per_url.is_some(),
+            ),
+            ("metrics.external_labels", !m.external_labels.is_empty()),
+        ] {
+            if set {
+                e.push(ValidationError::MetricsRequiresRemoteWrite { field });
+            }
+        }
+    }
+    if let Some(path) = &m.remote_write_bearer_token_file {
+        secret("metrics.remote_write_bearer_token_file", path, e);
+    }
+    if let Some(v) = &m.scrape_interval
+        && !is_quantity(v, &["s", "m", "h"])
+    {
+        e.push(ValidationError::InvalidScrapeInterval { value: v.clone() });
+    }
+    if let Some(v) = &m.max_disk_usage_per_url
+        && !is_quantity(v, &["KB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB"])
+    {
+        e.push(ValidationError::InvalidDiskUsage { value: v.clone() });
+    }
+    for (name, value) in &m.external_labels {
+        // The module's parser refuses every key starting with '_'.
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            e.push(ValidationError::InvalidLabelName { name: name.clone() });
+        }
+        if value.contains(|c: char| c.is_ascii_control()) {
+            e.push(ValidationError::InvalidLabelValue { name: name.clone() });
+        }
+    }
+}
+
+/// nix/metrics/module.nix `remoteWrite.url`.
+fn is_remote_write_url(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let split = |c: char| is_posix_space(c) || c == ',';
+    !authority.is_empty()
+        && !authority.contains(split)
+        && !authority.contains('@')
+        && !path.contains(split)
+}
+
+/// `[1-9][0-9]*` and one of `units`.
+fn is_quantity(s: &str, units: &[&str]) -> bool {
+    let (number, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
+    !number.is_empty() && !number.starts_with('0') && units.contains(&unit)
 }
 
 /// The bounds nix/deployment/schema.nix types a peer's sat amounts with.
@@ -958,6 +1084,12 @@ fn state_directories(d: &Deployment, stack: &WalletStack) -> Vec<String> {
     if d.profile.kind() == ProfileKind::FullLsp {
         dirs.push(format!("/var/lib/ldk-server-{net}"));
         dirs.extend(dynamic(format!("ldk-server-{net}-rpc-password")));
+    }
+    if d.metrics
+        .as_ref()
+        .is_some_and(|m| m.remote_write_url.is_some())
+    {
+        dirs.extend(dynamic("lsp-vmagent".to_owned()));
     }
     dirs
 }

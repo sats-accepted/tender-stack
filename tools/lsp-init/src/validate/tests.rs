@@ -15,6 +15,7 @@ fn deployment(network: Network, profile: ProfileConfig) -> Deployment {
         host: HostConfig::default(),
         bitcoind: BitcoindConfig::default(),
         profile,
+        metrics: None,
     }
 }
 
@@ -1320,4 +1321,88 @@ fn a_small_channel_is_warned_about() {
             capacity_sats: 19_999,
         }]
     );
+}
+
+fn with_metrics(metrics: MetricsConfig) -> Vec<V> {
+    let mut d = private(Network::Regtest);
+    d.metrics = Some(metrics);
+    validate(&d)
+}
+
+fn pushing(url: &str) -> MetricsConfig {
+    MetricsConfig {
+        remote_write_url: Some(url.to_owned()),
+        ..MetricsConfig::default()
+    }
+}
+
+#[test]
+fn holds_the_remote_write_url_to_the_modules_pattern() {
+    for url in ["http://h", "https://h:8428/api/v1/write", "https://h/a@b"] {
+        assert_eq!(with_metrics(pushing(url)), [], "{url}");
+    }
+    for url in [
+        "h",
+        "ftp://h",
+        "https://",
+        "https:///write",
+        "https://u:p@h",
+        "https://h,https://i",
+        "https://h/a,b",
+        "https://h/a b",
+        "https://h\n",
+    ] {
+        assert_eq!(
+            with_metrics(pushing(url)),
+            [V::InvalidRemoteWriteUrl],
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn holds_metrics_quantities_and_labels() {
+    let mut m = pushing("https://h");
+    m.scrape_interval = Some("05s".to_owned());
+    m.max_disk_usage_per_url = Some("5mb".to_owned());
+    m.external_labels = [("1a".to_owned(), "x\u{7f}".to_owned())].into();
+    assert_eq!(
+        with_metrics(m),
+        [
+            V::InvalidScrapeInterval {
+                value: "05s".to_owned()
+            },
+            V::InvalidDiskUsage {
+                value: "5mb".to_owned()
+            },
+            V::InvalidLabelName {
+                name: "1a".to_owned()
+            },
+            V::InvalidLabelValue {
+                name: "1a".to_owned()
+            },
+        ]
+    );
+}
+
+#[test]
+fn refuses_remote_write_keys_without_a_url() {
+    let m = MetricsConfig {
+        remote_write_bearer_token_file: Some("/run/secrets/t".to_owned()),
+        scrape_interval: Some("1m".to_owned()),
+        max_disk_usage_per_url: Some("1GB".to_owned()),
+        external_labels: [("a".to_owned(), "b".to_owned())].into(),
+        ..MetricsConfig::default()
+    };
+    let fields = [
+        "metrics.remote_write_bearer_token_file",
+        "metrics.scrape_interval",
+        "metrics.max_disk_usage_per_url",
+        "metrics.external_labels",
+    ];
+    assert_eq!(
+        with_metrics(m),
+        fields.map(|field| V::MetricsRequiresRemoteWrite { field })
+    );
+    assert_eq!(with_metrics(MetricsConfig::default()), []);
 }

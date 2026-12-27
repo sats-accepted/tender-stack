@@ -56,3 +56,7 @@ domain = "esplora.example.test"
 
 [proxy.rgs]
 domain = "rgs.example.test"
+
+# [metrics]  # example; Prometheus node_exporter on loopback
+# node_exporter_port = 9100  # default
+# remote_write_url = "https://metrics.example.com/api/v1/write"  # example; pushes with vmagent

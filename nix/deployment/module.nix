@@ -54,6 +54,8 @@ let
   isFull = is "full-lsp";
 
   hasProxy = (d.proxy or null) != null;
+  hasMetrics = (d.metrics or null) != null;
+  pushes = (d.metrics.remote_write_url or null) != null;
   isS3 = (d.backup.type or null) == "s3";
   encrypted = d.backup.encryption.enable or false;
 
@@ -275,6 +277,21 @@ in
         ${d.network}.backup = mkIf config.services.lsp.rgs.${d.network}.enable (
           backup "rgs-${d.network}-postgresql"
         );
+      };
+
+      metrics = {
+        enable = when hasMetrics true;
+        nodeExporter.port = set (d.metrics.node_exporter_port or null);
+        vmagent = {
+          enable = when pushes true;
+          remoteWrite = {
+            url = set (d.metrics.remote_write_url or null);
+            bearerTokenFile = set (d.metrics.remote_write_bearer_token_file or null);
+          };
+          scrapeInterval = set (d.metrics.scrape_interval or null);
+          maxDiskUsagePerUrl = set (d.metrics.max_disk_usage_per_url or null);
+          externalLabels = when (pushes && d.metrics.external_labels != { }) d.metrics.external_labels;
+        };
       };
 
       proxy = {

@@ -9,6 +9,7 @@ fn wallet(backup: Option<BackupConfig>, proxy: Option<ProxyConfig>) -> Deploymen
         network: Network::Mutinynet,
         host: HostConfig::default(),
         bitcoind: BitcoindConfig::default(),
+        metrics: None,
         profile: ProfileConfig::WalletBackend(WalletStack {
             wallet: WalletBackendConfig::default(),
             backup,
@@ -84,4 +85,21 @@ fn a_directory_is_quoted_for_the_shell() {
     };
     let out = next_steps(&target, &wallet(None, None), &Report::default());
     assert!(out.contains("\n  cd 'my node'\n"), "{out}");
+}
+
+#[test]
+fn a_node_profile_names_the_metrics_token() {
+    let mut d = wallet(None, None);
+    d.profile = ProfileConfig::PrivateNode(PrivateNodeConfig::default());
+    d.metrics = Some(MetricsConfig {
+        remote_write_bearer_token_file: Some("/run/secrets/token".into()),
+        ..MetricsConfig::default()
+    });
+    assert_eq!(
+        d.secret_paths(),
+        [(
+            "metrics.remote_write_bearer_token_file".to_owned(),
+            "/run/secrets/token"
+        )]
+    );
 }

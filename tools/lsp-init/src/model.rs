@@ -1,5 +1,7 @@
 //! Spec 11: the values of `lsp.toml` that `lsp init` can write.
 
+use std::collections::BTreeMap;
+
 use lsp_core::keyword_enum;
 pub use lsp_core::types::{Network, ProfileKind};
 
@@ -29,17 +31,16 @@ pub struct Deployment {
     pub host: HostConfig,
     pub bitcoind: BitcoindConfig,
     pub profile: ProfileConfig,
+    pub metrics: Option<MetricsConfig>,
 }
 
 impl Deployment {
     /// The files `lsp.toml` names, which the target host must provide, with their keys.
     pub fn secret_paths(&self) -> Vec<(String, &str)> {
-        let Some(stack) = self.profile.wallet_stack() else {
-            return Vec::new();
-        };
         let mut paths: Vec<(String, Option<&str>)> = Vec::new();
         let mut add = |key: &str, path| paths.push((key.to_owned(), path));
-        match &stack.backup {
+        let stack = self.profile.wallet_stack();
+        match stack.and_then(|s| s.backup.as_ref()) {
             None => {}
             Some(BackupConfig::Posix {
                 encryption_passphrase_file,
@@ -57,7 +58,7 @@ impl Deployment {
                 );
             }
         }
-        if let Some(proxy) = &stack.proxy {
+        if let Some(proxy) = stack.and_then(|s| s.proxy.as_ref()) {
             if let ProxyTls::Acme {
                 environment_file, ..
             } = &proxy.tls
@@ -75,11 +76,29 @@ impl Deployment {
                 );
             }
         }
+        add(
+            "metrics.remote_write_bearer_token_file",
+            self.metrics
+                .as_ref()
+                .and_then(|m| m.remote_write_bearer_token_file.as_deref()),
+        );
         paths
             .into_iter()
             .filter_map(|(key, path)| Some((key, path?)))
             .collect()
     }
+}
+
+/// The `[metrics]` table, whose presence turns metrics on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MetricsConfig {
+    pub node_exporter_port: Option<u16>,
+    /// Turns vmagent on; `validate` refuses the keys below without it.
+    pub remote_write_url: Option<String>,
+    pub remote_write_bearer_token_file: Option<String>,
+    pub scrape_interval: Option<String>,
+    pub max_disk_usage_per_url: Option<String>,
+    pub external_labels: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

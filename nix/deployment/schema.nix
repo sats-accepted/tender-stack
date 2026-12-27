@@ -6,7 +6,8 @@ let
   address = import ../address.nix lib;
   service = options.services.lsp;
   server = service.ldk-server.regtest;
-  inherit (service) proxy;
+  inherit (service) metrics proxy;
+  inherit (metrics) vmagent;
   vssBackup = service.vss-server.regtest.backup;
   s3 = vssBackup.s3.type.getSubOptions [ ];
 
@@ -146,6 +147,15 @@ in
       rgs = optionalTable vhost;
     };
 
+    metrics = optionalTable {
+      node_exporter_port = nullable types.port;
+      remote_write_url = withDefault vmagent.remoteWrite.url.type null;
+      remote_write_bearer_token_file = withDefault vmagent.remoteWrite.bearerTokenFile.type null;
+      scrape_interval = nullable vmagent.scrapeInterval.type;
+      max_disk_usage_per_url = nullable vmagent.maxDiskUsagePerUrl.type;
+      external_labels = withDefault (types.attrsOf types.str) { };
+    };
+
     peers = withDefault (types.listOf (table {
       uri = required address.peerUriType;
       capacity_sats = required (types.ints.between 1000 100000000000);
@@ -189,6 +199,12 @@ in
       backupType = backup.type or null;
       encrypted = backup.encryption.enable or false;
       passphrase = backup.encryption.passphrase_file or null;
+
+      pushes = (d.metrics.remote_write_url or null) != null;
+      labels = d.metrics.external_labels or { };
+      needsRemoteWrite =
+        key: set:
+        rule (!pushes && set) "metrics.${key} requires metrics.remote_write_url: set it, or remove ${key}.";
 
       nodeId = peer: lib.head (lib.splitString "@" peer.uri);
       nodeIds = map nodeId d.peers;
@@ -294,5 +310,22 @@ in
     ++ lib.concatMap (
       id: rule true "[[peers]] lists node ${id} more than once: keep one entry for each node."
     ) repeated
-    ++ lib.concatMap peerRules d.peers;
+    ++ lib.concatMap peerRules d.peers
+    ++ lib.concatMap (key: needsRemoteWrite key ((d.metrics.${key} or null) != null)) [
+      "remote_write_bearer_token_file"
+      "scrape_interval"
+      "max_disk_usage_per_url"
+    ]
+    ++ needsRemoteWrite "external_labels" (labels != { })
+    ++ lib.concatLists (
+      lib.mapAttrsToList (
+        name: value:
+        rule (
+          builtins.match "[a-zA-Z][a-zA-Z0-9_]*" name == null
+        ) "metrics.external_labels name \"${name}\" must be a letter, then letters, digits and '_'."
+        ++ rule (
+          builtins.match "[^[:cntrl:]]*" value == null
+        ) "metrics.external_labels.${name} must hold no control character."
+      ) labels
+    );
 }

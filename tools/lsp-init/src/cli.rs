@@ -1,5 +1,6 @@
 //! Spec 11: the command line of `lsp init` as a pure function of its arguments.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
@@ -81,6 +82,9 @@ pub enum CliError {
         value: String,
         problem: PeerSyntax,
     },
+    DuplicateLabel {
+        name: String,
+    },
 }
 
 /// Why a `--peer` value does not parse.
@@ -138,6 +142,9 @@ impl fmt::Display for CliError {
             }
             Self::FlagRequires { flag, requires } => write!(f, "{flag} requires {requires}"),
             Self::MissingTarget => f.write_str("name the directory to create, or pass --toml-only"),
+            Self::DuplicateLabel { name } => {
+                write!(f, "--metrics-label names {name:?} more than once")
+            }
             Self::InvalidPeer { value, problem } => write!(
                 f,
                 "--peer takes <uri>,<capacity_sats>[,announce=<bool>][,min=<sats>], not {value:?}: {problem}"
@@ -165,6 +172,7 @@ impl CliError {
             Self::FlagRequires { .. } => "flag_requires",
             Self::MissingTarget => "missing_target",
             Self::InvalidPeer { .. } => "invalid_peer",
+            Self::DuplicateLabel { .. } => "duplicate_label",
         }
     }
 
@@ -182,6 +190,7 @@ impl CliError {
             | Self::FlagRequires { flag, .. } => Some(flag),
             Self::ConflictingFlags { first, .. } => Some(first),
             Self::InvalidPeer { .. } => Some("--peer"),
+            Self::DuplicateLabel { .. } => Some("--metrics-label"),
             Self::UnexpectedPositional { .. }
             | Self::NonUtf8Argument { .. }
             | Self::MissingTarget => None,
@@ -253,6 +262,12 @@ wallet backend, backups and proxy (wallet-backend and full-lsp):
   --proxy-vss-cert <path>  --proxy-vss-key <path>
   --proxy-esplora-domain <d>  --proxy-esplora-cert <path>  --proxy-esplora-key <path>
   --proxy-rgs-domain <d>  --proxy-rgs-cert <path>  --proxy-rgs-key <path>
+
+metrics (any of these writes [metrics]):
+  --metrics  --metrics-port <port>  --metrics-remote-write-url <url>
+  --metrics-bearer-token-file <path>  --metrics-scrape-interval <n(s|m|h)>
+  --metrics-max-disk-usage <n(KB|MB|GB|TB|KiB|MiB|GiB|TiB)>
+  --metrics-label <key=value>*
 
 * may be repeated.
 ";
@@ -373,6 +388,13 @@ flags! {
     "--proxy-rgs-domain" Value WalletStack,
     "--proxy-rgs-cert" Value WalletStack,
     "--proxy-rgs-key" Value WalletStack,
+    "--metrics" Switch Any,
+    "--metrics-port" Value Any,
+    "--metrics-remote-write-url" Value Any,
+    "--metrics-bearer-token-file" Value Any,
+    "--metrics-scrape-interval" Value Any,
+    "--metrics-max-disk-usage" Value Any,
+    "--metrics-label" Repeated Any,
 }
 
 /// The flags as given, in order, each at most once unless it repeats.
@@ -665,7 +687,40 @@ fn deployment(given: &Given) -> Result<Deployment, CliError> {
         },
         bitcoind,
         profile: profile_config(given, profile)?,
+        metrics: metrics(given)?,
     })
+}
+
+fn metrics(given: &Given) -> Result<Option<MetricsConfig>, CliError> {
+    if given.first(|n| n.starts_with("--metrics")).is_none() {
+        return Ok(None);
+    }
+    let mut external_labels = BTreeMap::new();
+    for label in given.list("--metrics-label").unwrap_or_default() {
+        let Some((name, value)) = label.split_once('=') else {
+            return Err(CliError::InvalidValue {
+                flag: "--metrics-label",
+                value: label,
+                expected: "key=value",
+            });
+        };
+        if external_labels
+            .insert(name.to_owned(), value.to_owned())
+            .is_some()
+        {
+            return Err(CliError::DuplicateLabel {
+                name: name.to_owned(),
+            });
+        }
+    }
+    Ok(Some(MetricsConfig {
+        node_exporter_port: given.number("--metrics-port", "a port")?,
+        remote_write_url: given.get("--metrics-remote-write-url"),
+        remote_write_bearer_token_file: given.get("--metrics-bearer-token-file"),
+        scrape_interval: given.get("--metrics-scrape-interval"),
+        max_disk_usage_per_url: given.get("--metrics-max-disk-usage"),
+        external_labels,
+    }))
 }
 
 type Matcher = fn(&str) -> bool;

@@ -42,6 +42,11 @@ Ask the person all of this before running anything. Do not guess an answer.
      encryption passphrase files).
    - TLS proxy: the domain names, and an ACME email (with a DNS provider for
      DNS-01) or certificate and key paths.
+   - Metrics (`--metrics`): node_exporter on loopback. To push them, a
+     Prometheus remote write URL (`--metrics-remote-write-url`), the host
+     path of its bearer token file (`--metrics-bearer-token-file`) and any
+     labels (`--metrics-label key=value`). The pushed series include
+     balances and channel counts. The URL and labels are world-readable.
 
 ## Safety rules
 

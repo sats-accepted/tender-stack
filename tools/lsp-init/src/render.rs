@@ -44,6 +44,7 @@ pub fn render(d: &Deployment) -> String {
             wallet_stack(&mut out, d.network, &full.stack);
         }
     }
+    metrics(&mut out, d.metrics.as_ref());
     peers(&mut out, d);
     out.0
 }
@@ -263,6 +264,38 @@ fn announcement_addresses(out: &mut Toml, network: Network, announce: Option<&[S
             format_args!("[\"203.0.113.10:{port}\"]"),
             "example; default none",
         );
+    }
+}
+
+fn metrics(out: &mut Toml, metrics: Option<&MetricsConfig>) {
+    let Some(m) = metrics else {
+        out.unset_table("metrics", "example; Prometheus node_exporter on loopback");
+        out.unset("node_exporter_port", 9100, "default");
+        out.unset(
+            "remote_write_url",
+            "\"https://metrics.example.com/api/v1/write\"",
+            "example; pushes with vmagent",
+        );
+        return;
+    };
+    out.table("metrics");
+    out.optional("node_exporter_port", m.node_exporter_port);
+    out.optional_string("remote_write_url", m.remote_write_url.as_deref());
+    out.optional_string(
+        "remote_write_bearer_token_file",
+        m.remote_write_bearer_token_file.as_deref(),
+    );
+    out.optional_string("scrape_interval", m.scrape_interval.as_deref());
+    out.optional_string(
+        "max_disk_usage_per_url",
+        m.max_disk_usage_per_url.as_deref(),
+    );
+    if !m.external_labels.is_empty() {
+        out.table("metrics.external_labels");
+        // `validate` holds a name to a TOML bare key.
+        for (name, value) in &m.external_labels {
+            out.string(name, value);
+        }
     }
 }
 

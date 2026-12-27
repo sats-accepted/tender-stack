@@ -132,6 +132,7 @@ on the host ([spec 10](specs/10-status.md)):
 lsp status           # a table of units, checks and a few facts from each service
 lsp status --json    # the same as JSON
 lsp status --check   # exit 1 if a unit or timer is unhealthy
+lsp status --prometheus  # the same as Prometheus metrics
 ```
 
 `--check` measures unit and timer health, not whether a service has
@@ -139,6 +140,23 @@ synced: an Esplora still indexing passes. A check marked
 `dependency_failed_trigger` (its timer fired while, say, the backup disk
 was missing) stays so until the service next completes; after fixing the
 cause, `systemctl start <service>` clears it.
+
+## Metrics
+
+A `[metrics]` table in `lsp.toml` serves `lsp status --prometheus` and the
+host's metrics from node_exporter on `127.0.0.1:9100`. With
+`remote_write_url`, vmagent also pushes them ([spec 13](specs/13-metrics.md)):
+
+```toml
+[metrics]
+remote_write_url = "https://metrics.example.com/api/v1/write"
+remote_write_bearer_token_file = "/run/secrets/metrics-token"
+
+[metrics.external_labels]
+environment = "staging"
+```
+
+`lsp init --metrics` writes the table, and the `--metrics-*` flags its keys.
 
 ## Bootstrap
 

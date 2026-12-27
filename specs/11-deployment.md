@@ -57,7 +57,14 @@ optional array of tables.
 | `[proxy]` | `enable` (default true), `bind_addresses`, `firewall_interfaces`, `http_redirect` | `proxy.*` |
 | `[proxy.acme]` | `enable` (default true), `accept_terms` (default false), `email`, `dns_provider`, `environment_file` | `proxy.acme.*` |
 | `[proxy.vss]`, `[proxy.esplora]`, `[proxy.rgs]` | required `domain`; `ssl_certificate`, `ssl_certificate_key`; `[proxy.vss]` also `max_request_body_size` (default 4194304) | the network's vhost; the body size on `vss-server.<net>` while the proxy is on |
+| `[metrics]` | `node_exporter_port`, `remote_write_url`, `remote_write_bearer_token_file`, `scrape_interval`, `max_disk_usage_per_url`, `external_labels` (default empty) | `metrics.enable`; `metrics.nodeExporter.port`; with a URL, `metrics.vmagent.*` (spec 13) |
 | `[[peers]]` | required `uri`, `capacity_sats`; `announce`, `min_channel_sats` | no option: channels to open, held to the rules below |
+
+`[metrics]` is off when absent, and an empty table turns on node_exporter
+alone. `remote_write_url` also turns on vmagent. It is an `http` or `https`
+URL without userinfo, spaces or commas, the token file is a path outside
+`/nix/store` without `%`, and the interval and size are written as spec
+13's options take them. `external_labels` is a table of strings.
 
 `uri` is `<node id>@<address>`, the node id a compressed public key in 66
 lowercase hex characters and the address one that
@@ -110,6 +117,12 @@ host's plain definition of the same option wins.
   least two labels; `email` is `local@domain`, without whitespace, where
   `domain` is a DNS hostname of at least two labels; and `dns_provider`
   is one or more of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`.
+- `metrics.remote_write_bearer_token_file`, `scrape_interval`,
+  `max_disk_usage_per_url` and a non-empty `external_labels` require
+  `remote_write_url`.
+- An external label's name is a letter followed by letters, digits and `_`
+  (a key starting with `_` fails evaluation), and its value holds no ASCII
+  control character.
 - No two `[[peers]]` entries have the same node id.
 - A peer's `capacity_sats` is at least its `min_channel_sats`.
 - `announce = true` is refused under `private-node`, and under `full-lsp`
@@ -228,15 +241,17 @@ In either mode:
 - The file shows unset optional keys and tables as comments, only those
   the profile and network accept, each with its default or an example
   and with that network's ports. The S3 and POSIX backup examples are
-  alternatives. A `[backup]` or `[proxy]` table that is set lists none
-  of its unset keys or tables. An unset key is never written as an
-  active one, which would override the modules' own default, such as
+  alternatives. A `[backup]`, `[proxy]` or `[metrics]` table that is set
+  lists none of its unset keys or tables. An unset key is never written as
+  an active one, which would override the modules' own default, such as
   Fulcrum's `txindex`.
 - It refuses a value or a combination that would fail a rule above or an
   assertion of the modules the file configures, and writes nothing.
 - A flag that the profile does not take, a repeated scalar flag, two flags
   that contradict each other and a flag missing the one it depends on each
   fail. An explicit `--lsps2-*` term overrides `--lsps2-preset default`.
+- Any `--metrics*` flag writes `[metrics]`. `--metrics-label <key=value>`
+  is repeated, once for each name. The questions do not ask about metrics.
 - A flag that names a secret takes the file's path. No error holds or
   prints the value of a secret path, an unknown flag is named without
   anything attached to it, and a stray argument is reported by its
@@ -271,8 +286,8 @@ It is stricter than the modules in these cases:
 
 ## Boundaries
 
-The module sets options of the profiles and services; what they do is specs
-01 to 10's. Its only input is the file.
+The module sets options of the profiles, services and metrics; what they do
+is specs 01 to 10's and 13's. Its only input is the file.
 
 With `configFile` set it also installs `lsp` and writes
 `/etc/lsp/bootstrap.json`, the manifest `lsp bootstrap` (spec 12) reads,
@@ -382,6 +397,16 @@ Checked 2026-12-27 for `[[peers]]`:
   which ldk-server `7da514d196ef` pins.
 - LND's default `minchansize` is 20,000 sat: `funding/manager.go`,
   `MinChanFundingSize`, at `v0.19.3-beta`.
+
+Checked 2026-12-28 for `[metrics]`:
+
+- `nix/metrics/module.nix` types the URL, interval, size and token file,
+  and asserts label names. It holds label values to nothing: the control
+  character rule is this file's own.
+- With vmagent on, the module registers `/var/lib/lsp-vmagent` and
+  `/var/lib/private/lsp-vmagent` as state directories, so `lsp init`
+  refuses a backup directory over them. `tests/init-scenarios.nix` runs
+  that and each `[metrics]` rule against both.
 
 ## Open questions
 

@@ -55,6 +55,38 @@ let
     uri = "${peerUri}"
     ${keys}
   '';
+  remoteWriteUrl = "https://metrics.example.test/api/v1/write";
+  metricsTable = keys: ''
+    [metrics]
+    ${keys}
+  '';
+  pushTable =
+    keys:
+    metricsTable ''
+      remote_write_url = "${remoteWriteUrl}"
+      ${keys}
+    '';
+  pushFlags = [
+    "--metrics-remote-write-url"
+    remoteWriteUrl
+  ];
+  # A value lsp.toml's types refuse, beside a file that differs only in it.
+  badMetric = name: args: cliError: toml: twin: {
+    inherit name cliError;
+    args = flags "private-node" "regtest" ++ args;
+    toml = head "private-node" "regtest" + toml;
+    nixMessages = null;
+    passingTwin = head "private-node" "regtest" + twin;
+  };
+  needsUrl = name: key: args: toml: {
+    inherit name;
+    args = flags "private-node" "regtest" ++ args;
+    cliError = "metrics.${key} requires metrics.remote_write_url";
+    toml = head "private-node" "regtest" + toml;
+    nixMessages = [
+      "lsp.toml: metrics.${key} requires metrics.remote_write_url: set it, or remove ${key}."
+    ];
+  };
   badPortPeer = "02${builtins.concatStringsSep "" (builtins.genList (_: "00") 32)}@127.0.0.1:65536";
 in
 {
@@ -261,6 +293,48 @@ in
         alias = "routing";
         backup = null;
         proxy = null;
+      }
+    )
+
+    (accept "metrics"
+      (
+        flags "private-node" "regtest"
+        ++ pushFlags
+        ++ [
+          "--metrics-port"
+          "9101"
+          "--metrics-bearer-token-file"
+          "/run/secrets/metrics-token"
+          "--metrics-scrape-interval"
+          "30s"
+          "--metrics-max-disk-usage"
+          "1GiB"
+          "--metrics-label"
+          "environment=test"
+          "--metrics-label"
+          "role=node"
+        ]
+      )
+      {
+        enabled = [
+          "bitcoind.regtest"
+          "ldk-server.regtest"
+        ];
+        alias = null;
+        backup = null;
+        proxy = null;
+        metrics = {
+          port = 9101;
+          vmagent = true;
+          url = remoteWriteUrl;
+          bearerTokenFile = "/run/secrets/metrics-token";
+          scrapeInterval = "30s";
+          maxDiskUsagePerUrl = "1GiB";
+          externalLabels = {
+            environment = "test";
+            role = "node";
+          };
+        };
       }
     )
   ];
@@ -603,6 +677,154 @@ in
         [bitcoind.p2p]
         port = 1
       '';
+    }
+    (
+      badMetric "metricsStoreToken"
+        (
+          pushFlags
+          ++ [
+            "--metrics-bearer-token-file"
+            storeSecret
+          ]
+        )
+        "metrics.remote_write_bearer_token_file must be outside /nix/store"
+        (pushTable "remote_write_bearer_token_file = \"${storeSecret}\"")
+        (pushTable "remote_write_bearer_token_file = \"/run/secrets/token\"")
+      // {
+        secret = storeSecret;
+      }
+    )
+    (badMetric "metricsPercentToken"
+      (
+        pushFlags
+        ++ [
+          "--metrics-bearer-token-file"
+          "/run/secrets/%n"
+        ]
+      )
+      "metrics.remote_write_bearer_token_file must not contain '%'"
+      (pushTable "remote_write_bearer_token_file = \"/run/secrets/%n\"")
+      (pushTable "remote_write_bearer_token_file = \"/run/secrets/token\"")
+    )
+    (
+      badMetric "metricsUrlUserinfo"
+        [
+          "--metrics-remote-write-url"
+          "https://writer:hunter2@metrics.example.test/write"
+        ]
+        "metrics.remote_write_url is not an http or https URL"
+        (metricsTable "remote_write_url = \"https://writer:hunter2@metrics.example.test/write\"")
+        (pushTable "")
+      // {
+        secret = "hunter2";
+      }
+    )
+    (badMetric "metricsUrlComma"
+      [
+        "--metrics-remote-write-url"
+        "${remoteWriteUrl},${remoteWriteUrl}"
+      ]
+      "metrics.remote_write_url is not an http or https URL"
+      (metricsTable "remote_write_url = \"${remoteWriteUrl},${remoteWriteUrl}\"")
+      (pushTable "")
+    )
+    (badMetric "metricsScrapeInterval"
+      (
+        pushFlags
+        ++ [
+          "--metrics-scrape-interval"
+          "0s"
+        ]
+      )
+      "metrics.scrape_interval"
+      (pushTable "scrape_interval = \"0s\"")
+      (pushTable "scrape_interval = \"1s\"")
+    )
+    (badMetric "metricsDiskUsage"
+      (
+        pushFlags
+        ++ [
+          "--metrics-max-disk-usage"
+          "100"
+        ]
+      )
+      "metrics.max_disk_usage_per_url"
+      (pushTable "max_disk_usage_per_url = \"100\"")
+      (pushTable "max_disk_usage_per_url = \"100MB\"")
+    )
+    # The module's parser refuses the key before any rule reads it.
+    (badMetric "metricsLabelUnderscore"
+      (
+        pushFlags
+        ++ [
+          "--metrics-label"
+          "_a=b"
+        ]
+      )
+      "metrics.external_labels name \"_a\""
+      (pushTable "external_labels = { _a = \"b\" }")
+      (pushTable "external_labels = { a = \"b\" }")
+    )
+    (needsUrl "metricsTokenNoUrl" "remote_write_bearer_token_file" [
+      "--metrics-bearer-token-file"
+      "/run/secrets/token"
+    ] (metricsTable "remote_write_bearer_token_file = \"/run/secrets/token\""))
+    (needsUrl "metricsIntervalNoUrl" "scrape_interval" [
+      "--metrics-scrape-interval"
+      "30s"
+    ] (metricsTable "scrape_interval = \"30s\""))
+    (needsUrl "metricsDiskNoUrl" "max_disk_usage_per_url" [
+      "--metrics-max-disk-usage"
+      "1GB"
+    ] (metricsTable "max_disk_usage_per_url = \"1GB\""))
+    (needsUrl "metricsLabelNoUrl" "external_labels" [
+      "--metrics-label"
+      "a=b"
+    ] (metricsTable "external_labels = { a = \"b\" }"))
+    {
+      name = "metricsLabelName";
+      args =
+        flags "private-node" "regtest"
+        ++ pushFlags
+        ++ [
+          "--metrics-label"
+          "bad-name=b"
+        ];
+      cliError = "metrics.external_labels name \"bad-name\"";
+      toml = head "private-node" "regtest" + pushTable "external_labels = { bad-name = \"b\" }";
+      nixMessages = [
+        "lsp.toml: metrics.external_labels name \"bad-name\" must be a letter, then letters, digits and '_'."
+      ];
+    }
+    {
+      name = "metricsLabelValue";
+      args =
+        flags "private-node" "regtest"
+        ++ pushFlags
+        ++ [
+          "--metrics-label"
+          "a=b\nc"
+        ];
+      cliError = "metrics.external_labels.a must hold no control character";
+      toml = head "private-node" "regtest" + pushTable ''external_labels = { a = "b\nc" }'';
+      nixMessages = [
+        "lsp.toml: metrics.external_labels.a must hold no control character."
+      ];
+    }
+    {
+      name = "backupOverVmagent";
+      args =
+        flags "wallet-backend" "regtest"
+        ++ pushFlags
+        ++ [
+          "--backup-posix"
+          "/var/lib/lsp-vmagent"
+        ];
+      cliError = ''over "/var/lib/lsp-vmagent"'';
+      toml = head "wallet-backend" "regtest" + posix "/var/lib/lsp-vmagent" + pushTable "";
+      nixMessages = [
+        "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/lsp-vmagent: /var/lib/lsp-vmagent/vss-regtest-postgresql must be outside it, ideally on another disk."
+      ];
     }
   ];
 

@@ -8,6 +8,7 @@ fn deployment(profile: ProfileConfig) -> Deployment {
         host: HostConfig::default(),
         bitcoind: BitcoindConfig::default(),
         profile,
+        metrics: None,
     }
 }
 

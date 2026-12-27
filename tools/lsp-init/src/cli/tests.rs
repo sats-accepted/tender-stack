@@ -246,6 +246,7 @@ fn every_flag_reaches_the_model() {
                 hostname: Some("node".into()),
                 hardened: false
             },
+            metrics: None,
             bitcoind: BitcoindConfig {
                 txindex: Some(true),
                 db_cache: Some(512),
@@ -814,4 +815,51 @@ fn a_broken_peer_flag_names_its_problem() {
             })
         );
     }
+}
+
+#[test]
+fn any_metrics_flag_writes_the_table() {
+    let metrics = |extra: &[&str]| {
+        let mut args = vec![
+            "--non-interactive",
+            "--toml-only",
+            "-",
+            "--profile",
+            "private-node",
+            "--network",
+            "regtest",
+        ];
+        args.extend_from_slice(extra);
+        match parse(args.into_iter().map(OsString::from)) {
+            Ok(Command::Write {
+                source: Source::Flags(d),
+                ..
+            }) => Ok(d.metrics),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e),
+        }
+    };
+    assert_eq!(metrics(&[]), Ok(None));
+    assert_eq!(metrics(&["--metrics"]), Ok(Some(MetricsConfig::default())));
+    assert_eq!(
+        metrics(&["--metrics-label", "a=b=c"]),
+        Ok(Some(MetricsConfig {
+            external_labels: [("a".to_owned(), "b=c".to_owned())].into(),
+            ..MetricsConfig::default()
+        }))
+    );
+    assert_eq!(
+        metrics(&["--metrics-label", "a"]),
+        Err(CliError::InvalidValue {
+            flag: "--metrics-label",
+            value: "a".to_owned(),
+            expected: "key=value",
+        })
+    );
+    assert_eq!(
+        metrics(&["--metrics-label", "a=1", "--metrics-label", "a=2"]),
+        Err(CliError::DuplicateLabel {
+            name: "a".to_owned()
+        })
+    );
 }

@@ -24,6 +24,10 @@ alias = "routing"
 # firewall_interfaces = ["eth0"]  # example; default none
 # log_level = "Info"  # default
 
+# [metrics]  # example; Prometheus node_exporter on loopback
+# node_exporter_port = 9100  # default
+# remote_write_url = "https://metrics.example.com/api/v1/write"  # example; pushes with vmagent
+
 [[peers]]
 uri = "02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@203.0.113.10:9735"
 capacity_sats = 100000
