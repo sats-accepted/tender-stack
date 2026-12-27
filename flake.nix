@@ -80,6 +80,8 @@
         {
           address-tests = import ./checks/address-tests.nix { inherit pkgs; };
 
+          commit-msg-hook = import ./checks/commit-msg-hook.nix { inherit pkgs; };
+
           metrics-assertions = import ./tests/metrics-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.metrics;

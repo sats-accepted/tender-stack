@@ -1,0 +1,157 @@
+# The commit-msg hook is executable, passes shellcheck, and accepts and refuses what it should.
+{ pkgs }:
+let
+  inherit (pkgs) lib;
+  hook = ../.githooks/commit-msg;
+
+  emDash = ''\xe2\x80\x94'';
+  eAcute = ''\xc3\xa9'';
+  chars = n: c: lib.concatStrings (lib.genList (_: c) n);
+  scissors = "# ------------------------ >8 ------------------------";
+
+  emptySubject = "subject line is empty";
+  tooLong = n: "subject line is ${toString n} characters, over 72";
+  period = "subject line ends with a period";
+  line2 = "line 2 is not blank";
+  dash = "message contains an em dash (U+2014)";
+  trailer = "message has an AI Co-Authored-By trailer";
+  generated = "message contains 'Generated with'";
+
+  # Messages are printf %b strings, so \n and \x escapes expand in the builder.
+  accepted = {
+    "plain subject" = "Add a hook\\n";
+    "subject and body" = "Add a hook\\n\\nIt checks messages.\\n";
+    "no final newline" = "Add a hook";
+    "72 characters" = "${chars 72 "a"}\\n";
+    "72 two-byte characters" = "${chars 72 eAcute}\\n";
+    "leading comment and blank line" = "# a comment\\n\\nAdd a hook\\n";
+    "comment on line 2" = "Add a hook\\n# a comment\\n\\nBody\\n";
+    "rejected text in comments" = "Add a hook\\n\\n# ${emDash} Generated with\\n";
+    "rejected text below scissors" =
+      "Add a hook\\n${scissors}\\ndiff ${emDash}\\n+Co-Authored-By: Claude\\n+Generated with\\n";
+    "human co-author" = "Add a hook\\n\\nCo-Authored-By: Alice <alice@example.com>\\n";
+  }
+  // lib.listToAttrs (
+    map (prefix: lib.nameValuePair "exempt ${prefix}" "${prefix}${chars 80 "a"}.\\n") [
+      "fixup! "
+      "squash! "
+      "Merge "
+      "Revert \""
+    ]
+  );
+
+  refused = {
+    "empty file" = {
+      message = "";
+      rules = [ emptySubject ];
+    };
+    "comments only" = {
+      message = "# a comment\\n\\n${scissors}\\ndiff\\n";
+      rules = [ emptySubject ];
+    };
+    "73 characters" = {
+      message = "${chars 73 "a"}\\n";
+      rules = [ (tooLong 73) ];
+    };
+    "73 two-byte characters" = {
+      message = "${chars 73 eAcute}\\n";
+      rules = [ (tooLong 73) ];
+    };
+    "trailing period" = {
+      message = "Add a hook.\\n";
+      rules = [ period ];
+    };
+    "trailing period before whitespace" = {
+      message = "Add a hook. \\r\\n";
+      rules = [ period ];
+    };
+    "body on line 2" = {
+      message = "Add a hook\\nBody\\n";
+      rules = [ line2 ];
+    };
+    "em dash in subject" = {
+      message = "Add ${emDash} hook\\n";
+      rules = [ dash ];
+    };
+    "em dash in body" = {
+      message = "Add a hook\\n\\nBody ${emDash} more\\n";
+      rules = [ dash ];
+    };
+    "generated with" = {
+      message = "Add a hook\\n\\ngenerated WITH a tool\\n";
+      rules = [ generated ];
+    };
+    "fixup keeps the other rules" = {
+      message = "fixup! Add ${emDash} hook\\nGenerated with x\\nCo-Authored-By: Claude\\n";
+      rules = [
+        line2
+        dash
+        trailer
+        generated
+      ];
+    };
+    "every subject rule at once" = {
+      message = "${chars 72 "a"}.\\nBody\\n";
+      rules = [
+        (tooLong 73)
+        period
+        line2
+      ];
+    };
+  }
+  // lib.listToAttrs (
+    map
+      (
+        who:
+        lib.nameValuePair "co-author ${who}" {
+          message = "Add a hook\\n\\nco-authored-by: ${who} <bot@example.com>\\n";
+          rules = [ trailer ];
+        }
+      )
+      [
+        "Claude"
+        "Anthropic"
+        "Gemini"
+        "Google"
+        "OpenAI"
+        "Codex"
+        "Cursor"
+        "noreply@anthropic.com"
+      ]
+  );
+
+  run = name: message: status: stderr: ''
+    printf '%b' ${lib.escapeShellArg message} > msg
+    check ${lib.escapeShellArg name} ${toString status} ${lib.escapeShellArg stderr} msg
+  '';
+  cases =
+    lib.mapAttrsToList (name: message: run name message 0 "") accepted
+    ++ lib.mapAttrsToList (
+      name: case: run name case.message 1 (lib.concatMapStrings (r: "commit-msg: ${r}\n") case.rules)
+    ) refused;
+in
+pkgs.runCommand "commit-msg-hook" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
+  [ -x ${hook} ]
+  shellcheck ${hook}
+
+  # The sandbox has no /usr/bin/env, so the hook runs through bash.
+  check() {
+    local name=$1 want=$2 stderr=$3 status=0
+    shift 3
+    bash ${hook} "$@" 2> err || status=$?
+    if [ "$status" -ne "$want" ] || ! diff <(printf '%s' "$stderr") err; then
+      echo "$name ($LC_ALL): exit $status, wanted $want"
+      exit 1
+    fi
+  }
+
+  for locale in C C.UTF-8; do
+    export LC_ALL=$locale
+    ${lib.concatStrings cases}
+  done
+
+  check "no argument" 1 $'commit-msg: usage: commit-msg <message-file>\n'
+  check "missing file" 1 $'commit-msg: cannot read message file: absent\n' absent
+  check "directory" 1 $'commit-msg: cannot read message file: .\n' .
+  touch $out
+''
