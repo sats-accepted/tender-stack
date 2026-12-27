@@ -167,6 +167,13 @@
             }
           );
 
+          bootstrap = pkgs.testers.runNixOSTest (
+            import ./tests/bootstrap.nix {
+              module = self.nixosModules.deployment;
+              ldkServer = self.nixosModules.ldk-server;
+            }
+          );
+
           deployment-assertions = import ./tests/deployment-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.deployment;

@@ -20,6 +20,7 @@ configuration.
 | Profiles | the modules above | `nixosModules.profiles` | [09](specs/09-profiles.md) | hosts running the services |
 | Status | `lsp-status` over systemd and the services | `nixosModules.status` | [10](specs/10-status.md) | operators and monitors |
 | Deployment | one typed `lsp.toml` over the profiles and services | `nixosModules.deployment` | [11](specs/11-deployment.md) | operators describing a host without Nix options |
+| Bootstrap | `lsp-bootstrap` over `lsp-status`, bitcoind and LDK Server | `nixosModules.deployment` | [12](specs/12-bootstrap.md) | operators taking a booted host to ready |
 
 ## Profiles
 
@@ -66,6 +67,8 @@ Decide before running `lsp-init`:
 - `routing-node`: the node's alias. `full-lsp`: the alias and the LSPS2
   fee terms.
 - RGS peers, if you want RGS on `signet` or `regtest`.
+- Channel peers, if any, on a node profile: each one's node id, address and
+  capacity.
 - Backups, if any: a directory on another disk, or S3 (bucket, endpoint,
   region, path prefix, and the host paths of the access key, secret key
   and encryption passphrase files).
@@ -82,7 +85,7 @@ Can wait until afterwards:
 - The secret files themselves, placed on the host.
 - Performance and log tuning.
 - Funding, channels, and a copy of the node's seed
-  (`ldk-server-export-seed-<network>`).
+  (`ldk-server-export-seed-<network>`): see [Bootstrap](#bootstrap).
 
 Hard or unsafe to change after the first start on a real host:
 
@@ -134,6 +137,35 @@ synced: an Esplora still indexing passes. A check marked
 `dependency_failed_trigger` (its timer fired while, say, the backup disk
 was missing) stays so until the service next completes; after fixing the
 cause, `systemctl start <service>` clears it.
+
+## Bootstrap
+
+A host deployed from `lsp.toml` has `lsp-bootstrap`
+([spec 12](specs/12-bootstrap.md)). Run it as root; it takes the host through
+chain sync, the seed backup, funding and the channels to the declared peers,
+and stops where only you can act:
+
+```toml
+[[peers]]
+uri = "<pubkey>@<host>:<port>"
+capacity_sats = 1000000
+# announce = true            # default: whether the node has an alias
+# min_channel_sats = 400000  # the peer's minimum, checked at build time
+```
+
+```sh
+lsp-bootstrap                        # one pass (--once, the default)
+lsp-bootstrap --watch --json         # repeat while waiting clears the pause
+lsp-bootstrap --confirm-seed-backup  # after the seed is backed up off the host
+lsp-bootstrap --retry-peer <pubkey>  # open again after a failed or unresolved open
+lsp-bootstrap --reopen-peer <pubkey> # open again after the channel closed
+```
+
+It exits 0 when ready, 10 when paused, 1 on a runtime, lock or state error and
+2 on a bad command line. It pauses for you to back up the seed and to send
+funds, and it never repeats an open by itself. An open that timed out or whose
+outcome is unknown may still fund, so `--retry-peer` then can open a second
+channel. `wallet-backend` only waits for the chain to sync.
 
 ## Flake outputs
 

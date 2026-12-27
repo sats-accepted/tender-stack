@@ -203,7 +203,15 @@ Checked 2026-12-27 in this repository:
   the host's commands.
 - `tests/deployment-assertions.nix` has the built program read the manifest
   Nix writes.
-- Inference: no test runs `lsp-bootstrap` against a running node.
+- `tests/bootstrap.nix` runs the installed program on regtest: a `full-lsp`
+  from initial block download through two announced opens, one at a time,
+  to ready, a rerun and a closed channel, and a `wallet-backend` to ready.
+  It reaches no rejection, timeout or unknown outcome.
+- An LDK peer asks for 6 confirmations before `channel_ready`
+  (`lightning/src/util/config.rs:270` at `8653ce2e17a3`), so its announced
+  channel awaits confirmations until then, as that test shows. The wait for
+  six confirmations on a ready channel takes a peer that asks for fewer, and
+  no VM test reaches it.
 
 ## Open questions
 

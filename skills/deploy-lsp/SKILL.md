@@ -33,7 +33,10 @@ Ask the person all of this before running anything. Do not guess an answer.
    (`--lsps2-preset default`, or each `--lsps2-*` term).
 5. RGS peers (`--rgs-peer <pubkey@host:port>`), if they want RGS on `signet`
    or `regtest`.
-6. Optional add-ons:
+6. Node profiles: the peers to open channels to, if any: node id and
+   address, capacity, and optionally whether to announce and the peer's
+   minimum channel size. Opening them spends the node's on-chain funds.
+7. Optional add-ons:
    - Backups: a directory on another disk, or S3 (bucket, endpoint, region,
      path prefix, and the host paths of the access key, secret key and
      encryption passphrase files).
@@ -58,6 +61,27 @@ Stop and warn the person, and wait for an explicit yes, before any of these:
 - `inbound_splice_min_depth = 0`. The client cannot fee-bump its own splices.
 - `bitcoind.p2p.listen = true` without `bind`. Bitcoin Core then listens on
   every interface.
+- `lsp-bootstrap --retry-peer` while the open is unresolved (`open_timed_out`
+  or `open_outcome_unknown`). The first open may still fund, and a second
+  channel then opens beside it.
+- `lsp-bootstrap --reopen-peer`. It spends funds on a new channel to a peer
+  whose channel closed.
+
+## Peers
+
+Node profiles can declare channels in `lsp.toml`, which `lsp-bootstrap` opens
+one at a time:
+
+```toml
+[[peers]]
+uri = "<pubkey>@<host>:<port>"
+capacity_sats = 1000000
+# announce = true            # default: whether the node has an alias
+# min_channel_sats = 400000  # the peer's minimum, checked at build time
+```
+
+The `lsp-init` flag, repeatable, is
+`--peer <uri>,<capacity_sats>[,announce=<bool>][,min=<sats>]`.
 
 ## Workflow
 
@@ -99,13 +123,38 @@ Stop and warn the person, and wait for an explicit yes, before any of these:
    It exits 1 if a unit or timer is unhealthy. It does not show that a
    service has finished syncing.
 
-5. Every profile but `wallet-backend` runs a node with a seed. Have the
-   person back it up off the machine, as root, encrypted:
+5. Run `lsp-bootstrap` on the host, as root, until it reports ready:
 
    ```sh
-   set -o pipefail
-   ldk-server-export-seed-<network> | age -r <recipient> > seed.age
+   lsp-bootstrap --once --json
    ```
 
-   Then have them check that it decrypts to 24 words. `[backup]` does not
-   cover the seed.
+   Exit 0 is ready, 10 is paused, 1 a runtime, lock or state error, 2 a bad
+   command line. `pause.reason` says why it stopped and `next_steps` what to
+   do. `--watch --json` repeats while blocks, a deposit or a peer can clear the
+   pause, printing one JSON line per change. Running it again is safe: it
+   never repeats an open by itself. It opens a declared peer's channel as soon
+   as the wallet can fund every unopened one.
+
+   It stops for the person at these:
+   - `seed_backup_required`: every profile but `wallet-backend` runs a node
+     with a seed. Have the person back it up off the machine, as root,
+     encrypted:
+
+     ```sh
+     set -o pipefail
+     ldk-server-export-seed-<network> | age -r <recipient> > seed.age
+     ```
+
+     Then have them check that it decrypts to 24 words, and run
+     `--confirm-seed-backup` only once they say it does. `[backup]` does not
+     cover the seed.
+   - `awaiting_funds`: relay `deposit_address` and `shortfall_sats`. The
+     person sends the funds.
+   - A peer that rejected, failed, timed out or closed: relay the reason.
+     After the cause is gone, `--retry-peer <pubkey>`, or
+     `--reopen-peer <pubkey>` for a closed channel.
+   - `blocked_below_peer_min`: raise the peer's `capacity_sats` and rebuild.
+
+   Ready does not show that an LSPS2 open works or that the node can receive:
+   `unverified` lists what was not checked.

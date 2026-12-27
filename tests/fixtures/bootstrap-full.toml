@@ -1,0 +1,21 @@
+schema_version = 1
+profile = "full-lsp"
+network = "regtest"
+
+[node]
+alias = "bootstrap-lsp"
+
+[lsps2]
+opening_fee_ppm = 10000
+min_opening_fee_msat = 0
+min_payment_size_msat = 1010102
+max_payment_size_msat = 250000000
+over_provisioning_ppm = 1000000
+
+[[peers]]
+uri = "032713c3f0458d32aa5eeacb5b86e52e9ff64fc96bad34842598f2f909cd337071@peer1:19735"
+capacity_sats = 100000
+
+[[peers]]
+uri = "0223349fbb14f5ae13da1d42d919ef09da385101e2309643cc284757a23aaa5879@peer2:19735"
+capacity_sats = 150000
