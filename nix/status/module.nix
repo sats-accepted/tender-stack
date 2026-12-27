@@ -68,7 +68,12 @@ let
     ++ perNetwork "ldk-server" (
       net: _: [ (daemon "ldk-server" net "ldk-server-${net}" { cli = bin "ldk-server-cli-${net}"; }) ]
     )
-    ++ optional (lsp.proxy.enable or false) (helper "nginx");
+    ++ optional (lsp.proxy.enable or false) (helper "nginx")
+    # lsp-metrics-collect runs this report, so watching it would report its own failure as the host's.
+    ++ optional (lsp.metrics.enable or false) (helper "lsp-node-exporter")
+    ++ optional ((lsp.metrics.enable or false) && (lsp.metrics.vmagent.enable or false)) (
+      helper "lsp-vmagent"
+    );
 
   pair = unit: {
     service = "${unit}.service";

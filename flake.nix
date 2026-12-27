@@ -80,6 +80,11 @@
         {
           address-tests = import ./checks/address-tests.nix { inherit pkgs; };
 
+          metrics-assertions = import ./tests/metrics-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.metrics;
+          };
+
           ipv6-listeners = pkgs.testers.runNixOSTest (
             import ./tests/ipv6-listeners.nix { module = self.nixosModules.default; }
           );
@@ -655,6 +660,7 @@
             self.nixosModules.esplora
             self.nixosModules.fulcrum
             self.nixosModules.ldk-server
+            self.nixosModules.metrics
             self.nixosModules.profiles
             self.nixosModules.proxy
             self.nixosModules.rgs
@@ -711,6 +717,18 @@
             packagesOption
             self.nixosModules.bitcoind
             ./nix/ldk-server/module.nix
+          ];
+        };
+
+        metrics = {
+          _file = ./nix/metrics/module.nix;
+          key = "lsp#metrics";
+          imports = [
+            packagesOption
+            self.nixosModules.esplora
+            self.nixosModules.status
+            self.nixosModules.vss-server
+            ./nix/metrics/module.nix
           ];
         };
 

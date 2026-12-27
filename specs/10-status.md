@@ -7,11 +7,11 @@ timer and program in turn whether it is well, and a failed backup or a
 timer whose job never ran shows nowhere unless asked for. `lsp status`
 asks them all, and `--check` answers a monitor with an exit code.
 
-`--prometheus` prints the report as metrics for a collector the host
-already runs. It starts nothing and listens nowhere.
+`--prometheus` prints the report as metrics, which spec 13 serves. The
+command itself starts nothing and listens nowhere.
 
-Rejected: alerting from the units (`OnFailure=`) and a metrics exporter
-daemon, until something consumes them.
+Rejected: alerting from the units (`OnFailure=`), until something
+consumes it.
 
 ## Behaviour
 
@@ -24,10 +24,17 @@ configuration enables. `lsp status` reads the manifest named by
 - the daemons `bitcoind-<net>`, `esplora-<net>`, `fulcrum-<net>`,
   `vss-server-<net>`, `vss-<net>-postgresql`, `rgs-<net>`,
   `rgs-<net>-postgresql`, `rgs-<net>-http` (with `http.enable`),
-  `ldk-server-<net>` and `nginx` (with `services.lsp.proxy.enable`);
+  `ldk-server-<net>`, `nginx` (with `services.lsp.proxy.enable`),
+  `lsp-node-exporter` (with `services.lsp.metrics.enable`) and
+  `lsp-vmagent` (with its `vmagent.enable` too);
 - the checks, each a oneshot service with its timer:
   `<cluster>-backup` and `<cluster>-backup-check` for each cluster with
   backups, and `rgs-<net>-freshness-check`.
+
+It does not list spec 13's `lsp-metrics-collect.service` or its timer:
+that service runs this command, so its own failure would make the report
+unhealthy. A collection that stopped shows as an old
+`lsp_status_scrape_timestamp_seconds`.
 
 It prints a table, with `--prometheus` metrics (below), or with `--json`
 one object: `healthy`, `units`,

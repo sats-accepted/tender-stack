@@ -106,6 +106,8 @@ let
             };
           };
           regtest.enable = true;
+          status.enable = true;
+          metrics.enable = true;
           proxy = {
             enable = true;
             bindAddresses = [ "192.0.2.1" ];
@@ -251,6 +253,7 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-unit-script-regtest-export-start/bin/regtest-export-start'
     '*-unit-script-regtest-payer-pre-start/bin/regtest-payer-pre-start'
     '*-proxy-await-binds'
+    '*-lsp-metrics-collect'
   )
 
   for pat in "''${expected_patterns[@]}"; do

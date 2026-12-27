@@ -19,6 +19,7 @@ configuration.
 | Host hardening | `dbus-broker` policy (nixpkgs) | `nixosModules.security` | [09](specs/09-profiles.md) | hosts running the services |
 | Profiles | the modules above | `nixosModules.profiles` | [09](specs/09-profiles.md) | hosts running the services |
 | Status | `lsp status` over systemd and the services | `nixosModules.status` | [10](specs/10-status.md) | operators and monitors |
+| Metrics | `node_exporter` and `vmagent` (nixpkgs) | `nixosModules.metrics` | [13](specs/13-metrics.md) | a Prometheus server or remote write endpoint |
 | Deployment | one typed `lsp.toml` over the profiles and services | `nixosModules.deployment` | [11](specs/11-deployment.md) | operators describing a host without Nix options |
 | Bootstrap | `lsp bootstrap` over `lsp status`, bitcoind and LDK Server | `nixosModules.deployment` | [12](specs/12-bootstrap.md) | operators taking a booted host to ready |
 

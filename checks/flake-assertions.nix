@@ -25,6 +25,7 @@ let
     self.nixosModules.esplora
     self.nixosModules.fulcrum
     self.nixosModules.ldk-server
+    self.nixosModules.metrics
     self.nixosModules.profiles
     self.nixosModules.proxy
     self.nixosModules.rgs
@@ -179,6 +180,14 @@ let
           signet.enable = true;
         };
         regtest.enable = true;
+        status.enable = true;
+        metrics = {
+          enable = true;
+          vmagent = {
+            enable = true;
+            remoteWrite.url = "https://metrics.example.test/api/v1/write";
+          };
+        };
       };
       boot.loader.grub.enable = false;
       fileSystems."/" = {
@@ -310,6 +319,9 @@ let
       "regtest-lsp-grpc"
       "regtest-payer-grpc"
       "regtest-export"
+      "lsp-node-exporter"
+      "lsp-metrics-collect"
+      "lsp-vmagent"
     ];
 
   enabledFlags =
@@ -322,6 +334,8 @@ let
       lsp.regtest.enable
       lsp.security.dbusHideProcessInformation
       lsp.status.enable
+      lsp.metrics.enable
+      lsp.metrics.vmagent.enable
       lsp.profiles.hardenedHost.enable
       lsp.profiles.privateNode.enable
       lsp.profiles.routingNode.enable
@@ -408,6 +422,7 @@ let
         "esplora"
         "fulcrum"
         "ldk-server"
+        "metrics"
         "profiles"
         "rgs"
         "regtest"
@@ -619,6 +634,16 @@ let
                 };
               } extra
             );
+          vmagentOn.services.lsp = {
+            status.enable = true;
+            metrics = {
+              enable = true;
+              vmagent = {
+                enable = true;
+                remoteWrite.url = "https://metrics.example.test/api/v1/write";
+              };
+            };
+          };
         in
         {
           ldk = vssIn "/var/lib/ldk-server-regtest" { services.lsp.ldk-server.regtest.enable = true; };
@@ -687,6 +712,8 @@ let
             };
           };
           rgsLdk = rgsIn "/var/lib/ldk-server-regtest" { services.lsp.ldk-server.regtest.enable = true; };
+          vmagent = vssIn "/var/lib/lsp-vmagent" vmagentOn;
+          vmagentPrivate = vssIn "/var/lib/private/lsp-vmagent" vmagentOn;
           s3SkipsOverlap = overlapMsgs {
             services.lsp = {
               regtest.enable = true;
@@ -763,6 +790,12 @@ let
         ];
         rgsLdk = [
           "services.lsp.rgs.regtest.backup.directory overlaps /var/lib/ldk-server-regtest: /var/lib/ldk-server-regtest must be outside it, ideally on another disk."
+        ];
+        vmagent = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/lsp-vmagent: /var/lib/lsp-vmagent must be outside it, ideally on another disk."
+        ];
+        vmagentPrivate = [
+          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/private/lsp-vmagent: /var/lib/private/lsp-vmagent must be outside it, ideally on another disk."
         ];
         s3SkipsOverlap = [ ];
       };
@@ -932,6 +965,8 @@ let
           line=${lib.escapeShellArg exec}
           port=$(printf '%s\n' "$line" | grep -oE -- '--http-addr=[^ ]+' | sed 's/.*://')
           add_port "esplora-${n}-http" "$port"
+          port=$(printf '%s\n' "$line" | grep -oE -- '--monitoring-addr=[^ ]+' | sed 's/.*://')
+          add_port "esplora-${n}-monitoring" "$port"
         '') esploraExecs
       )}
 
@@ -1000,6 +1035,10 @@ let
       add_port "regtest-payer-grpc-fwd" "$payer_fwd"
       add_port "regtest-payer-p2p" "$payer_p2p"
       add_port "regtest-payer-grpc" "$payer_grpc"
+      port=$(printf '%s\n' ${lib.escapeShellArg allSvcs.lsp-node-exporter.serviceConfig.ExecStart} | grep -oE -- '--web.listen-address=[^" ]+' | sed 's/.*://')
+      add_port "lsp-node-exporter" "$port"
+      port=$(printf '%s\n' ${lib.escapeShellArg allSvcs.lsp-vmagent.serviceConfig.ExecStart} | grep -oE -- '-httpListenAddr=[^" ]+' | sed 's/.*://')
+      add_port "lsp-vmagent" "$port"
 
       grep -qx 'listening_addresses = \["127.0.0.1:29735"\]' ${payerConf}
       grep -qx 'grpc_service_address = "127.0.0.1:23536"' ${payerConf}
@@ -1008,8 +1047,8 @@ let
 
       total=$(wc -l < "$ports_file")
       unique=$(awk '{ print $1 }' "$ports_file" | sort -u | wc -l)
-      if [ "$total" -ne 46 ] || [ "$unique" -ne 46 ]; then
-        echo "expected 46 unique TCP ports, got total=$total unique=$unique" >&2
+      if [ "$total" -ne 53 ] || [ "$unique" -ne 53 ]; then
+        echo "expected 53 unique TCP ports, got total=$total unique=$unique" >&2
         sort -n "$ports_file" >&2
         exit 1
       fi
