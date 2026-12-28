@@ -1,8 +1,60 @@
 //! Spec: specs/deployment-and-bootstrap.md: what `lsp init` leaves on disk and how it exits.
 
+use std::ffi::{CStr, c_char, c_int};
 use std::fs;
+use std::io::{IsTerminal, Write};
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+
+unsafe extern "C" {
+    fn grantpt(fd: c_int) -> c_int;
+    fn unlockpt(fd: c_int) -> c_int;
+    fn ptsname_r(fd: c_int, buf: *mut c_char, buflen: usize) -> c_int;
+}
+
+fn open_pty() -> (fs::File, fs::File) {
+    let master = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/ptmx")
+        .expect("open /dev/ptmx");
+    let fd = master.as_raw_fd();
+    let mut name = [0 as c_char; 128];
+    // SAFETY: fd is an open PTY master and name is a valid writable buffer of length 128.
+    unsafe {
+        assert_eq!(
+            grantpt(fd),
+            0,
+            "grantpt: {}",
+            std::io::Error::last_os_error()
+        );
+        assert_eq!(
+            unlockpt(fd),
+            0,
+            "unlockpt: {}",
+            std::io::Error::last_os_error()
+        );
+        let rc = ptsname_r(fd, name.as_mut_ptr(), name.len());
+        assert_eq!(
+            rc,
+            0,
+            "ptsname_r: {}",
+            std::io::Error::from_raw_os_error(rc)
+        );
+    }
+    // SAFETY: ptsname_r NUL-terminates the slave path inside name on success.
+    let slave_path = unsafe { CStr::from_ptr(name.as_ptr()) }
+        .to_str()
+        .expect("UTF-8 PTY path");
+    let slave = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(slave_path)
+        .expect("open PTY slave");
+    assert!(slave.is_terminal(), "PTY slave must report as a terminal");
+    (master, slave)
+}
 
 struct Scratch(PathBuf);
 
@@ -121,6 +173,52 @@ fn questions_need_a_terminal() {
     }
     assert!(!dir.0.join("repo").exists());
     assert!(!dir.0.join("lsp.toml").exists());
+}
+
+#[test]
+fn questions_run_on_a_terminal() {
+    let dir = Scratch::new("pty");
+    let (mut master, slave) = open_pty();
+    let child = Command::new(env!("CARGO_BIN_EXE_lsp"))
+        .args(["init", "--toml-only"])
+        .current_dir(&dir.0)
+        .stdin(Stdio::from(slave))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("lsp runs");
+    // Trailing Ctrl-D prevents a hang if an extra prompt is added.
+    master
+        .write_all(b"1\nregtest\n\n\ny\n\x04")
+        .expect("writes answers to PTY");
+    master.flush().expect("flushes PTY");
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = child.wait_with_output().expect("lsp exits");
+    drop(master);
+
+    let stdout = String::from_utf8(stdout).expect("UTF-8 stdout");
+    let stderr = String::from_utf8(stderr).expect("UTF-8 stderr");
+    assert_eq!(status.code(), Some(0), "stderr:\n{stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        !stderr.contains("standard input is not a terminal"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Profile (number or name): "), "{stderr}");
+    assert!(stderr.contains("[1/4] Network\n"), "{stderr}");
+    assert!(stderr.contains("[4/4] Review\n"), "{stderr}");
+    assert!(stderr.contains("Write this deployment [Y/n]: "), "{stderr}");
+    assert!(stderr.ends_with("lsp init: wrote lsp.toml\n"), "{stderr}");
+
+    let written = fs::read_to_string(dir.0.join("lsp.toml")).expect("lsp.toml");
+    let mut expected_args = PRIVATE.to_vec();
+    expected_args.insert(2, "-");
+    let (code, expected, _) = run(&dir, &expected_args);
+    assert_eq!(code, Some(0));
+    assert_eq!(written, expected);
 }
 
 fn scaffold<'a>(profile: &'a str, rest: &[&'a str]) -> Vec<&'a str> {
