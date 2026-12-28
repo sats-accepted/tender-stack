@@ -185,32 +185,12 @@ flag that states part of a deployment is refused.
 
 `--json` requires `--non-interactive` and conflicts with `--toml-only -`,
 because stdout then holds the file. With `--json`, stdout holds one JSON
-object and stderr holds nothing. The exit status is the same as without it.
-
-On success the object has these fields:
-
-- `ok`: `true`.
-- `mode`: `scaffold` or `toml-only`.
-- `profile`, `network`: the same as in `lsp.toml`.
-- `path`: the directory or file named.
-- `files_written`: for `scaffold`, names within `path`. For `toml-only`,
-  `path` alone.
-- `files_kept`: template files that `--force` left as they were.
-- `untracked_kept`: the `files_kept` that git does not track. It is empty
-  with `--no-git`.
-- `git_initialized`: whether this run ran `git init`.
-- `warnings`: objects with `code` and `message`.
-- `secret_paths`: the files the target host must provide.
-- `next_steps`: the commands and instructions to follow, in order.
-
-On failure the object has `ok`: `false`, `error_kind`, and `errors`. Each
-error is an object with `code`, `field` (a flag, an `lsp.toml` key or table,
-or `null`), and `message`. `error_kind` is `usage`, with exit 2, or one of
-`validation`, `downgrade`, and `io`, with exit 1. `io` covers every other
-refused or failed write.
-
-A command line that contains `--json` and cannot be read is reported this way
-too. `--help`, `--version`, and `--skill` print their text regardless. A
+object (`tools/lsp-init/src/json.rs`; errors carry `error_kind` as
+`usage`, `validation`, `downgrade`, or `io`) and stderr holds nothing.
+The exit status is the same with or without `--json`: 0 on success, 2 on
+usage errors, and 1 on validation, downgrade, or I/O errors. A command
+line containing `--json` that cannot be read is reported as JSON too;
+`--help`, `--version`, and `--skill` print their text regardless. A
 failure to write stdout itself is reported on stderr.
 
 After it writes a repository or a file without `--json`, `lsp init` prints to
@@ -290,7 +270,22 @@ In both modes:
 - A secret path that names anything under `/nix/store`, directly or through
   `//`, `/./`, or `/../`, or that holds a line break or NUL.
 
-## Boundaries
+## Failure modes
+
+- Changing `profile` from `full-lsp` to `private-node` or `routing-node` on
+  the same network moves a node that has run our fork onto upstream's package
+  over the same state directory. That move is untested and unsafe (spec 05).
+  The module cannot see the state. It refuses `[lsps2]` under those profiles
+  with that warning, but a file with `[lsps2]` removed evaluates.
+- `[bitcoind.p2p] listen = true` without `bind` makes Bitcoin Core listen on
+  every interface.
+- Nix reports a wrong type or unknown key under
+  `services.lsp.deployment._settings`, followed by the key's path in the
+  file.
+- Untested gap: `lsp init`'s terminal check is tested only in its refusing
+  (non-terminal) direction.
+
+## Boundaries & constraints
 
 The module sets options of the profiles, services, and metrics. Specs 01 to
 10 and 13 define what those options do. The module's only input is the file.
@@ -307,7 +302,7 @@ When `configFile` is set, the module also:
 - Fails evaluation when `services.lsp.status.enable` is off, or when a peer
   has `announce = true` and the node has no alias.
 
-Other boundaries:
+Other boundaries and constraints:
 
 - Change `network` only in `lsp.toml`. If you override a profile's network in
   Nix, the service settings stay on the file's network.
@@ -318,109 +313,54 @@ Other boundaries:
 - The file has no key for a node's port or an S3 CA certificate. A host sets
   those options in Nix.
 - Secret keys name files outside the Nix store. The deployment provides them.
+- The control-character rule for label values applies to `lsp.toml` alone;
+  a label set in Nix is not checked.
+- Every local user can read `lsp.toml` and every value in it through the Nix
+  store. That does not extend to the files it names.
 
-## Failure modes
+## External evidence
 
-- Changing `profile` from `full-lsp` to `private-node` or `routing-node` on
-  the same network moves a node that has run our fork onto upstream's package
-  over the same state directory. That move is untested and unsafe (spec 05).
-  The module cannot see the state. It refuses `[lsps2]` under those profiles
-  with that warning, but a file with `[lsps2]` removed evaluates.
-- `[bitcoind.p2p] listen = true` without `bind` makes Bitcoin Core listen on
-  every interface.
-- Nix reports a wrong type or unknown key under
-  `services.lsp.deployment._settings`, followed by the key's path in the
-  file.
+### nixpkgs
 
-## Constraints
+Against nixpkgs `d33083e70a19` (locked in `flake.lock`), Nix 2.35.6:
 
-Every local user can read the file and every value in it through the Nix
-store. That does not extend to the files it names.
+- `types.submodule` sets `shorthandOnlyDefinesConfig`, so a definition that
+  is not an attribute set (including a string holding a path) is imported as
+  a module (`lib/types.nix:1953-1958`, `:2161-2173`; checked 2026-12-26).
+- The module system rebuilds any type with `getSubModules` from its modules,
+  which drops a `check` added around a submodule (`lib/modules.nix:1673-1684`;
+  checked 2026-12-26).
+- `types.pathWith` with `inStore = false` (`lib/types.nix:998`; checked
+  2026-12-27) refuses only a path named like a store object and accepts
+  `/nix/store/foo`.
 
-## Evidence
-
-Checked 2026-12-26 against nixpkgs `d33083e70a19`, which this flake locks,
-with Nix 2.35.6.
-
-- `types.submodule` sets `shorthandOnlyDefinesConfig`, so a definition
-  that is not an attribute set is imported as a module:
-  `lib/types.nix:1953-1958` and `:2161-2173`. A string holding a path
-  passes.
-- The module system rebuilds any type with `getSubModules` from its
-  modules, which drops a `check` added around a submodule:
-  `lib/modules.nix:1673-1684`. The schema's tables set `getSubModules` to
-  null.
-- `tests/deployment-assertions.nix`: a string naming a module file is
-  refused where a table belongs, a `[_module]` table is refused, and an
-  unknown key and a wrong type under a disabled `[proxy]` fail. It also
-  evaluates each profile's file under `tests/fixtures/`, each refusal
-  above, and the values each key sets.
-- With `bitcoind.p2p.listen` and an empty `bind`, the module does not pass
-  Core a `-bind` (`nix/bitcoind/module.nix`, `p2pBinds`), and Core then binds
-  every interface (spec 02).
-- `tests/deployment.nix` boots each profile's file under
-  `tests/fixtures/` on regtest, one VM at a time. On each it verifies that the
-  services' units are the ones `lsp status` reports, that `--check` exits 0,
-  and that nothing listens on TCP beyond loopback. It also verifies these:
-  - Under `private-node`, the hardening sysctls, upstream's package, and no
-    Esplora, Fulcrum, RGS, or VSS unit.
-  - Under `routing-node`, `alias` and `announcement_addresses` in the node's
-    config.
-  - Under `wallet-backend`, no `ldk-server` unit.
-  - Under `full-lsp`, an LSPS2 section.
-
-  `wallet-backend` and `full-lsp` run the backup check before `lsp status`,
-  and both serve Esplora's tip.
-
-Checked 2026-12-27 for `lsp init`:
+### BOLT #7
 
 - A channel is announced only if `open_channel` set `announce_channel`;
   otherwise a node "MUST NOT send the `announcement_signatures` message"
-  (BOLT #7, The `announcement_signatures` Message). The alias question
-  says so.
+  (BOLT #7, The `announcement_signatures` Message; checked 2026-12-27), so
+  the `lsp init` alias question says an alias decides announcement.
 
-- ldk-server trims `node.alias` and refuses more than 32 bytes, but accepts
-  an empty result: `ldk-server/src/util/config.rs:1508-1519` at
-  `fa329db4a31e` and `:1596-1607` at `7da514d196ef`.
-- A module's `inStore = false` refuses only a path named like a store
-  object: `types.pathWith` (`lib/types.nix:998`) accepts `/nix/store/foo`,
-  evaluated against the locked nixpkgs.
-- `tools/lsp-init` mirrors the rules of `nix/deployment/schema.nix`,
-  `nix/address.nix`, `nix/listener.nix`, `nix/backups.nix`,
-  `nix/postgresql.nix`, `nix/bitcoind/module.nix`,
-  `nix/ldk-server/module.nix`, `nix/proxy/module.nix`,
-  `nix/rgs/module.nix` and `nix/profiles/module.nix`; its unit tests run
-  in the package's build.
+### ldk-server
 
-- git reads `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` in place of
-  the repository around its working directory (git(1), Environment
-  Variables); `tools/lsp/tests/init.rs` runs a scaffold with all three
-  set.
-- The tests of `tools/lsp-init` and `tools/lsp` run the scaffold,
-  `--force`, the guard and the questionnaire in the package's build. The
-  terminal check itself is tested only in its refusing direction.
-- `checks.lsp-lint` runs `cargo fmt --check` and clippy over `tools/`, with
-  warnings denied.
+- Trims `node.alias` and refuses more than 32 bytes, but accepts an empty
+  result (`ldk-server/src/util/config.rs:1508-1519` at `fa329db4a31e`,
+  `:1596-1607` at `7da514d196ef`; checked 2026-12-27).
 
-Checked 2026-12-27 for `[[peers]]`:
+### ldk-node
 
-- ldk-node opens an announced channel only with a node alias and listening
-  addresses, and fails it otherwise: `may_announce_channel`,
-  `src/config.rs:633-643` and `src/lib.rs:1885-1888` at `04b9ad35a2a2`,
-  which ldk-server `7da514d196ef` pins.
-- LND's default `minchansize` is 20,000 sat: `funding/manager.go`,
-  `MinChanFundingSize`, at `v0.19.3-beta`.
+- Opens an announced channel only with a node alias and listening addresses,
+  failing otherwise (`may_announce_channel`, `src/config.rs:633-643`,
+  `src/lib.rs:1885-1888` at `04b9ad35a2a2`, pinned by ldk-server
+  `7da514d196ef`; checked 2026-12-27).
 
-Checked 2026-12-28 for `[metrics]`:
+### LND
 
-- `nix/metrics/module.nix` types the URL, interval, size, and token file,
-  and asserts label names. It does not check label values. The control
-  character rule belongs to `lsp.toml` alone.
-- With vmagent on, the module registers `/var/lib/lsp-vmagent` and
-  `/var/lib/private/lsp-vmagent` as state directories, so `lsp init`
-  refuses a backup directory over them. `tests/init-scenarios.nix` runs that
-  refusal and each `[metrics]` rule against both `lsp init` and the modules.
+- Default `minchansize` is 20,000 sat (`funding/manager.go`,
+  `MinChanFundingSize`, at `v0.19.3-beta`; checked 2026-12-27).
 
-## Open questions
+### git
 
-None.
+- Reads `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_INDEX_FILE` in place of the
+  repository around its working directory (`git(1)`, Environment Variables;
+  checked 2026-12-27).
