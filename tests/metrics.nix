@@ -2,6 +2,25 @@
 { module }:
 let
   tokenFile = "/run/metrics-secrets/bearer-token";
+  collectorFqdn = "collector.metrics.test";
+
+  mkCerts =
+    pkgs:
+    pkgs.runCommand "metrics-test-certs" { nativeBuildInputs = [ pkgs.openssl ]; } ''
+      mkdir -p "$out"
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+        -nodes -keyout ca.key -out "$out/ca.crt" \
+        -days 3650 -subj "/CN=metrics-test-ca" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign"
+      openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+        -nodes -keyout "$out/server.key" -out server.csr \
+        -subj "/CN=${collectorFqdn}"
+      openssl x509 -req -in server.csr \
+        -CA "$out/ca.crt" -CAkey ca.key -CAcreateserial \
+        -out "$out/server.crt" -days 3650 \
+        -extfile <(printf 'subjectAltName=DNS:%s\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' "${collectorFqdn}")
+    '';
 
   # Test-only node secrets; ids from `lightning-hsmtool getnodeid`.
   clnNodes = {
@@ -25,10 +44,12 @@ in
       {
         config,
         lib,
+        nodes,
         pkgs,
         ...
       }:
       let
+        certs = mkCerts pkgs;
         bitcoind = config.services.bitcoind.regtest;
         inherit (config.services.lsp.bitcoind.regtest) rpc;
         bitcoin-cli = pkgs.writeShellScript "bitcoin-cli" ''
@@ -37,33 +58,52 @@ in
       in
       {
         imports = [ module ];
-        services.lsp = {
-          profiles.fullLsp = {
+        security.pki.certificateFiles = [ "${certs}/ca.crt" ];
+        networking.nameservers = [ "127.0.0.1" ];
+        services = {
+          dnsmasq = {
             enable = true;
-            network = "regtest";
-            rgs = {
-              enable = true;
-              peers = [ "${clnNodes.alice.id}@127.0.0.1:${toString clnNodes.alice.port}" ];
-            };
-            lsps2 = {
-              openingFeePpm = 10000;
-              minOpeningFeeMsat = 0;
-              minPaymentSizeMsat = 1010102;
-              maxPaymentSizeMsat = 250000000;
-              overProvisioningPpm = 1000000;
+            resolveLocalQueries = false;
+            settings = {
+              listen-address = "127.0.0.1";
+              bind-interfaces = true;
+              no-resolv = true;
+              no-hosts = true;
+              address = [ "/${collectorFqdn}/${nodes.receiver.networking.primaryIPAddress}" ];
             };
           };
-          metrics = {
+          resolved = {
             enable = true;
-            collectInterval = "10s";
-            vmagent = {
+            settings.Resolve.DNSSEC = "false";
+          };
+          lsp = {
+            profiles.fullLsp = {
               enable = true;
-              scrapeInterval = "5s";
-              remoteWrite = {
-                url = "http://receiver:8428/api/v1/write";
-                bearerTokenFile = tokenFile;
+              network = "regtest";
+              rgs = {
+                enable = true;
+                peers = [ "${clnNodes.alice.id}@127.0.0.1:${toString clnNodes.alice.port}" ];
               };
-              externalLabels.env = "regtest-test";
+              lsps2 = {
+                openingFeePpm = 10000;
+                minOpeningFeeMsat = 0;
+                minPaymentSizeMsat = 1010102;
+                maxPaymentSizeMsat = 250000000;
+                overProvisioningPpm = 1000000;
+              };
+            };
+            metrics = {
+              enable = true;
+              collectInterval = "10s";
+              vmagent = {
+                enable = true;
+                scrapeInterval = "5s";
+                remoteWrite = {
+                  url = "https://${collectorFqdn}:8428/api/v1/write";
+                  bearerTokenFile = tokenFile;
+                };
+                externalLabels.env = "regtest-test";
+              };
             };
           };
         };
@@ -127,6 +167,7 @@ in
     receiver =
       { pkgs, ... }:
       let
+        certs = mkCerts pkgs;
         receiver =
           pkgs.writers.writePython3 "remote-write-receiver"
             {
@@ -138,6 +179,7 @@ in
               import http.server
               import json
               import os
+              import ssl
 
               import zstandard
 
@@ -165,13 +207,20 @@ in
                       with open(f"{STATE}/requests", "a") as f:
                           f.write(json.dumps({"status": status, "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body), "encoding": self.headers["Content-Encoding"]}) + "\n")
                       self.send_response(status)
+                      if status != 204:
+                          self.send_header("Content-Length", "0")
                       self.end_headers()
 
 
-              http.server.ThreadingHTTPServer(("0.0.0.0", 8428), Handler).serve_forever()
+              ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+              ctx.load_cert_chain("${certs}/server.crt", "${certs}/server.key")
+              server = http.server.ThreadingHTTPServer(("0.0.0.0", 8428), Handler)
+              server.socket = ctx.wrap_socket(server.socket, server_side=True)
+              server.serve_forever()
             '';
       in
       {
+        security.pki.certificateFiles = [ "${certs}/ca.crt" ];
         networking.firewall.allowedTCPPorts = [ 8428 ];
         systemd.services.receiver = {
           wantedBy = [ "multi-user.target" ];
@@ -184,174 +233,193 @@ in
       };
   };
 
-  testScript = ''
-    import json
-    import shlex
+  testScript =
+    { nodes, ... }:
+    let
+      receiverIp = nodes.receiver.networking.primaryIPAddress;
+    in
+    ''
+      import json
+      import shlex
 
-    UNITS = ["lsp-node-exporter.service", "lsp-vmagent.service", "lsp-metrics-collect.timer"]
-    ESPLORA_METRICS = "http://127.0.0.1:4228/metrics"
-
-
-    def cli(node, command):
-        return json.loads(server.succeed(f"lightning-cli --network=regtest --lightning-dir=/var/lib/cln-{node} {command}"))
-
-
-    def scrape():
-        return server.succeed("curl -sSf http://127.0.0.1:9100/metrics")
+      UNITS = ["lsp-node-exporter.service", "lsp-vmagent.service", "lsp-metrics-collect.timer"]
+      ESPLORA_METRICS = "http://127.0.0.1:4228/metrics"
 
 
-    def sample(text, series):
-        values = [line.rsplit(" ", 1)[1] for line in text.splitlines() if line.startswith((series + " ", series + "{"))]
-        assert values, (series, text)
-        return float(values[0])
+      def cli(node, command):
+          return json.loads(server.succeed(f"lightning-cli --network=regtest --lightning-dir=/var/lib/cln-{node} {command}"))
 
 
-    def requests():
-        return [json.loads(line) for line in receiver.succeed("cat /var/lib/receiver/requests").splitlines()]
+      def scrape():
+          return server.succeed("curl -sSf http://127.0.0.1:9100/metrics")
 
 
-    start_all()
-    server.wait_for_unit("multi-user.target")
-    receiver.wait_for_unit("receiver.service")
-    receiver.wait_for_open_port(8428)
+      def sample(text, series):
+          values = [line.rsplit(" ", 1)[1] for line in text.splitlines() if line.startswith((series + " ", series + "{"))]
+          assert values, (series, text)
+          return float(values[0])
 
-    # Withheld until the receiver has refused a write, so a resend is observed.
-    receiver.wait_until_succeeds("grep -q '\"status\": 503' /var/lib/receiver/requests", timeout=120)
-    token = server.succeed("cat ${tokenFile}")
-    assert len(token) == 64, len(token)
-    receiver.succeed(f"umask 077 && printf %s {token} > /run/receiver-token")
 
-    server.wait_for_unit("bitcoind-regtest.service")
-    for node in ["alice", "bob"]:
-        server.wait_until_succeeds(f"lightning-cli --network=regtest --lightning-dir=/var/lib/cln-{node} getinfo")
-    btc = "runuser -u bitcoind-regtest -- bitcoin-cli -regtest -rpccookiefile=/run/bitcoind-regtest/cookie"
-    address = cli("alice", "newaddr bech32")["bech32"]
-    server.succeed(f"{btc} generatetoaddress 101 {address}")
-    server.wait_until_succeeds(
-        "lightning-cli --network=regtest --lightning-dir=/var/lib/cln-alice getinfo | grep -q '\"blockheight\": 101'"
-    )
-    cli("alice", "connect ${clnNodes.bob.id}@127.0.0.1:${toString clnNodes.bob.port}")
-    cli("alice", "-k fundchannel id=${clnNodes.bob.id} amount=1000000 announce=true")
-    server.succeed(f"{btc} generatetoaddress 6 {address}")
+      def requests():
+          return [json.loads(line) for line in receiver.succeed("cat /var/lib/receiver/requests").splitlines()]
 
-    for unit in ["esplora-regtest", "vss-server-regtest", "ldk-server-regtest", "rgs-regtest"]:
-        server.wait_for_unit(f"{unit}.service")
-    server.wait_until_succeeds("ldk-server-cli-regtest get-node-info")
-    # Each generation links every 3-hour timestamp since 2022.
-    server.wait_until_succeeds("test -s /var/lib/rgs-regtest/symlinks/update_time.txt", timeout=900)
 
-    with subtest("units are active and lsp status watches the daemons, not the collection"):
-        for unit in UNITS:
-            server.wait_for_unit(unit)
-        server.wait_until_succeeds("lsp status --check", timeout=120)
-        status, out = server.execute("lsp status --json --check")
-        assert status == 0, (status, out)
-        report = json.loads(out)
-        watched = [e["unit"] for e in report["units"] + report["checks"]]
-        assert "lsp-node-exporter.service" in watched and "lsp-vmagent.service" in watched, watched
-        assert not any(u.startswith("lsp-metrics-collect") for u in watched), watched
+      start_all()
+      server.wait_for_unit("multi-user.target")
+      server.wait_for_unit("dnsmasq.service")
+      server.wait_for_unit("systemd-resolved.service")
+      receiver.wait_for_unit("receiver.service")
+      receiver.wait_for_open_port(8428)
 
-    with subtest("node_exporter serves the host's metrics and lsp's"):
-        server.wait_until_succeeds("curl -sSf http://127.0.0.1:9100/metrics | grep -x 'lsp_healthy 1'", timeout=60)
-        assert server.succeed("stat -c '%a %U' /run/lsp-metrics/lsp.prom").split() == ["644", "root"]
-        # A collection from before the block or snapshot may still be served.
-        for series in ["^lsp_esplora_tip_height{.* 107$", "^lsp_rgs_update_timestamp_seconds{"]:
-            server.wait_until_succeeds(f"curl -sSf http://127.0.0.1:9100/metrics | grep '{series}'", timeout=60)
-        text = scrape()
-        for name in [
-            "node_cpu_seconds_total",
-            "node_memory_MemTotal_bytes",
-            "node_network_receive_bytes_total",
-            "lsp_status_scrape_timestamp_seconds",
-            "lsp_unit_healthy",
-            "lsp_bitcoind_blocks",
-            "lsp_esplora_tip_height",
-            "lsp_rgs_update_timestamp_seconds",
-            "lsp_ldk_best_block_height",
-            "lsp_ldk_spendable_onchain_balance_sats",
-        ]:
-            sample(text, name)
-        assert sample(text, "node_textfile_scrape_error") == 0
-        for collector in ["cpu", "diskstats", "filesystem", "meminfo", "netdev", "textfile"]:
-            assert f'node_scrape_collector_success{{collector="{collector}"}} 1\n' in text, collector
-        node_id = json.loads(server.succeed("ldk-server-cli-regtest get-node-info"))["node_id"]
-        assert len(node_id) == 66 and node_id not in text and "node_id" not in text
+      with subtest("collector resolves via local DNS and vmagent keeps AF_INET/AF_INET6 only"):
+          hosts = server.succeed("cat /etc/hosts")
+          assert "${collectorFqdn}" not in hosts, hosts
+          resolved = server.succeed("resolvectl query ${collectorFqdn}")
+          assert "${receiverIp}" in resolved, resolved
+          ahosts = server.succeed("getent ahostsv4 ${collectorFqdn}")
+          assert "${receiverIp}" in ahosts, ahosts
+          families = server.succeed("systemctl show -P RestrictAddressFamilies lsp-vmagent.service").split()
+          assert families == ["AF_INET", "AF_INET6"], families
 
-    with subtest("the timer collects again"):
-        first = int(sample(scrape(), "lsp_status_scrape_timestamp_seconds"))
-        server.wait_until_succeeds(
-            f"awk '$1 == \"lsp_status_scrape_timestamp_seconds\" && $2 > {first} {{ found = 1 }} END {{ exit !found }}' /run/lsp-metrics/lsp.prom",
-            timeout=60,
-        )
+      # Withheld until the receiver has refused a write, so a resend is observed.
+      receiver.wait_until_succeeds("grep -q '\"status\": 503' /var/lib/receiver/requests", timeout=120)
+      token = server.succeed("cat ${tokenFile}")
+      assert len(token) == 64, len(token)
+      receiver.succeed(f"umask 077 && printf %s {token} > /run/receiver-token")
 
-    with subtest("esplora and vss answer /metrics"):
-        vss = "http://127.0.0.1:18080/metrics"
-        for url in [ESPLORA_METRICS, vss]:
-            code = server.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {url}")
-            assert code == "200", (url, code)
+      server.wait_for_unit("bitcoind-regtest.service")
+      for node in ["alice", "bob"]:
+          server.wait_until_succeeds(f"lightning-cli --network=regtest --lightning-dir=/var/lib/cln-{node} getinfo")
+      btc = "runuser -u bitcoind-regtest -- bitcoin-cli -regtest -rpccookiefile=/run/bitcoind-regtest/cookie"
+      address = cli("alice", "newaddr bech32")["bech32"]
+      server.succeed(f"{btc} generatetoaddress 101 {address}")
+      server.wait_until_succeeds(
+          "lightning-cli --network=regtest --lightning-dir=/var/lib/cln-alice getinfo | grep -q '\"blockheight\": 101'"
+      )
+      cli("alice", "connect ${clnNodes.bob.id}@127.0.0.1:${toString clnNodes.bob.port}")
+      cli("alice", "-k fundchannel id=${clnNodes.bob.id} amount=1000000 announce=true")
+      server.succeed(f"{btc} generatetoaddress 6 {address}")
 
-    with subtest("vmagent pushes all three jobs with the token"):
-        pushed = "grep -aq {} /var/lib/receiver/payload"
-        for needle in [
-            "node_cpu_seconds_total",
-            "lsp_healthy",
-            "electrs_",
-            "vss-server",
-            "esplora",
-            "regtest-test",
-        ]:
-            receiver.wait_until_succeeds(pushed.format(needle), timeout=90)
-        targets = json.loads(server.succeed("curl -sSf http://127.0.0.1:8429/api/v1/targets"))["data"]["activeTargets"]
-        health = {t["labels"]["job"]: t["health"] for t in targets}
-        assert health == {"node": "up", "vss-server": "up", "esplora": "up"}, targets
-        assert server.succeed("stat -c %a /var/lib/private/lsp-vmagent").strip() == "700"
-        seen = requests()
-        assert {r["status"] for r in seen} == {204, 503} and all(r["bytes"] > 0 for r in seen), seen
-        refused = {r["sha256"] for r in seen if r["status"] == 503}
-        retry(lambda _: refused <= {r["sha256"] for r in requests() if r["status"] == 204})
-        receiver.fail(f"grep -aq {node_id} /var/lib/receiver/payload")
-        for header in ["", "-H 'Authorization: Bearer wrong'"]:
-            code = receiver.succeed(
-                f"curl -s -o /dev/null -w '%{{http_code}}' {header} --data x http://127.0.0.1:8428/api/v1/write"
-            )
-            assert code == "401", (header, code)
+      for unit in ["esplora-regtest", "vss-server-regtest", "ldk-server-regtest", "rgs-regtest"]:
+          server.wait_for_unit(f"{unit}.service")
+      server.wait_until_succeeds("ldk-server-cli-regtest get-node-info")
+      # Each generation links every 3-hour timestamp since 2022.
+      server.wait_until_succeeds("test -s /var/lib/rgs-regtest/symlinks/update_time.txt", timeout=900)
 
-    with subtest("nothing answers another host"):
-        receiver.succeed("ping -c1 server")
-        for port in [9100, 8429, 4228]:
-            server.succeed(f"ss -Htln sport = {port} | grep -q ' 127.0.0.1:{port} '")
-            receiver.fail(f"curl -s --max-time 5 http://server:{port}/metrics")
+      with subtest("units are active and lsp status watches the daemons, not the collection"):
+          for unit in UNITS:
+              server.wait_for_unit(unit)
+          server.wait_until_succeeds("lsp status --check", timeout=120)
+          status, out = server.execute("lsp status --json --check")
+          assert status == 0, (status, out)
+          report = json.loads(out)
+          watched = [e["unit"] for e in report["units"] + report["checks"]]
+          assert "lsp-node-exporter.service" in watched and "lsp-vmagent.service" in watched, watched
+          assert not any(u.startswith("lsp-metrics-collect") for u in watched), watched
 
-    with subtest("the token is in no unit, argument, config or log"):
-        pid = server.succeed("systemctl show -P MainPID lsp-vmagent.service").strip()
-        cmdline = server.succeed(f"tr '\\0' '\\n' < /proc/{pid}/cmdline").splitlines()
-        config = next(a.split("=", 1)[1] for a in cmdline if a.startswith("-promscrape.config="))
-        assert config.endswith("-promscrape.yml"), config
-        server.succeed("logger -t metrics-test scanner-self-test && journalctl --sync")
+      with subtest("node_exporter serves the host's metrics and lsp's"):
+          server.wait_until_succeeds("curl -sSf http://127.0.0.1:9100/metrics | grep -x 'lsp_healthy 1'", timeout=60)
+          assert server.succeed("stat -c '%a %U' /run/lsp-metrics/lsp.prom").split() == ["644", "root"]
+          # A collection from before the block or snapshot may still be served.
+          for series in ["^lsp_esplora_tip_height{.* 107$", "^lsp_rgs_update_timestamp_seconds{"]:
+              server.wait_until_succeeds(f"curl -sSf http://127.0.0.1:9100/metrics | grep '{series}'", timeout=60)
+          text = scrape()
+          for name in [
+              "node_cpu_seconds_total",
+              "node_memory_MemTotal_bytes",
+              "node_network_receive_bytes_total",
+              "lsp_status_scrape_timestamp_seconds",
+              "lsp_unit_healthy",
+              "lsp_bitcoind_blocks",
+              "lsp_esplora_tip_height",
+              "lsp_rgs_update_timestamp_seconds",
+              "lsp_ldk_best_block_height",
+              "lsp_ldk_spendable_onchain_balance_sats",
+          ]:
+              sample(text, name)
+          assert sample(text, "node_textfile_scrape_error") == 0
+          for collector in ["cpu", "diskstats", "filesystem", "meminfo", "netdev", "textfile"]:
+              assert f'node_scrape_collector_success{{collector="{collector}"}} 1\n' in text, collector
+          node_id = json.loads(server.succeed("ldk-server-cli-regtest get-node-info"))["node_id"]
+          assert len(node_id) == 66 and node_id not in text and "node_id" not in text
 
-        def scanned():
-            return {
-                "units": server.succeed("find -L /etc/systemd/system -type f -exec cat {} +"),
-                "cmdline": "\n".join(cmdline),
-                "config": server.succeed(f"cat {config}"),
-                "journal": server.succeed("journalctl --no-pager"),
-            }
+      with subtest("the timer collects again"):
+          first = int(sample(scrape(), "lsp_status_scrape_timestamp_seconds"))
+          server.wait_until_succeeds(
+              f"awk '$1 == \"lsp_status_scrape_timestamp_seconds\" && $2 > {first} {{ found = 1 }} END {{ exit !found }}' /run/lsp-metrics/lsp.prom",
+              timeout=60,
+          )
 
-        def holding(needle, sources):
-            return sorted(name for name, text in sources.items() if needle in text)
+      with subtest("esplora and vss answer /metrics"):
+          vss = "http://127.0.0.1:18080/metrics"
+          for url in [ESPLORA_METRICS, vss]:
+              code = server.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {url}")
+              assert code == "200", (url, code)
 
-        sources = scanned()
-        for needle, source in [
-            ("lsp-vmagent", "units"),
-            ("scanner-self-test", "journal"),
-            ("-remoteWrite.bearerTokenFile", "cmdline"),
-            ("regtest-test", "config"),
-        ]:
-            assert source in holding(needle, sources), (needle, source)
-        assert holding(token, sources) == [], holding(token, sources)
+      with subtest("vmagent pushes all three jobs with the token"):
+          pushed = "grep -aq {} /var/lib/receiver/payload"
+          for needle in [
+              "node_cpu_seconds_total",
+              "lsp_healthy",
+              "electrs_",
+              "vss-server",
+              "esplora",
+              "regtest-test",
+          ]:
+              receiver.wait_until_succeeds(pushed.format(needle), timeout=90)
+          targets = json.loads(server.succeed("curl -sSf http://127.0.0.1:8429/api/v1/targets"))["data"]["activeTargets"]
+          health = {t["labels"]["job"]: t["health"] for t in targets}
+          assert health == {"node": "up", "vss-server": "up", "esplora": "up"}, targets
+          assert server.succeed("stat -c %a /var/lib/private/lsp-vmagent").strip() == "700"
+          seen = requests()
+          assert {r["status"] for r in seen} == {204, 503} and all(r["bytes"] > 0 for r in seen), seen
+          refused = {r["sha256"] for r in seen if r["status"] == 503}
+          retry(lambda _: refused <= {r["sha256"] for r in requests() if r["status"] == 204})
+          receiver.fail(f"grep -aq {node_id} /var/lib/receiver/payload")
+          for header in ["", "-H 'Authorization: Bearer wrong'"]:
+              code = receiver.succeed(
+                  f"curl -s -o /dev/null -w '%{{http_code}}' --resolve ${collectorFqdn}:8428:127.0.0.1 {header} --data x https://${collectorFqdn}:8428/api/v1/write"
+              )
+              assert code == "401", (header, code)
 
-    with subtest("the units' exposure"):
-        for unit, threshold in [("lsp-node-exporter.service", 14), ("lsp-vmagent.service", 12)]:
-            print(server.succeed(f"systemd-analyze security --no-pager --threshold={threshold} {shlex.quote(unit)}"))
-  '';
+      with subtest("nothing answers another host"):
+          receiver.succeed("ping -c1 server")
+          for port in [9100, 8429, 4228]:
+              server.succeed(f"ss -Htln sport = {port} | grep -q ' 127.0.0.1:{port} '")
+              receiver.fail(f"curl -s --max-time 5 http://server:{port}/metrics")
+
+      with subtest("the token is in no unit, argument, config or log"):
+          pid = server.succeed("systemctl show -P MainPID lsp-vmagent.service").strip()
+          cmdline = server.succeed(f"tr '\\0' '\\n' < /proc/{pid}/cmdline").splitlines()
+          assert "-remoteWrite.url=https://${collectorFqdn}:8428/api/v1/write" in cmdline, cmdline
+          assert not any("tlsInsecureSkipVerify" in a for a in cmdline), cmdline
+          config = next(a.split("=", 1)[1] for a in cmdline if a.startswith("-promscrape.config="))
+          assert config.endswith("-promscrape.yml"), config
+          server.succeed("logger -t metrics-test scanner-self-test && journalctl --sync")
+
+          def scanned():
+              return {
+                  "units": server.succeed("find -L /etc/systemd/system -type f -exec cat {} +"),
+                  "cmdline": "\n".join(cmdline),
+                  "config": server.succeed(f"cat {config}"),
+                  "journal": server.succeed("journalctl --no-pager"),
+              }
+
+          def holding(needle, sources):
+              return sorted(name for name, text in sources.items() if needle in text)
+
+          sources = scanned()
+          for needle, source in [
+              ("lsp-vmagent", "units"),
+              ("scanner-self-test", "journal"),
+              ("-remoteWrite.bearerTokenFile", "cmdline"),
+              ("regtest-test", "config"),
+          ]:
+              assert source in holding(needle, sources), (needle, source)
+          assert holding(token, sources) == [], holding(token, sources)
+
+      with subtest("the units' exposure"):
+          for unit, threshold in [("lsp-node-exporter.service", 14), ("lsp-vmagent.service", 12)]:
+              print(server.succeed(f"systemd-analyze security --no-pager --threshold={threshold} {shlex.quote(unit)}"))
+    '';
 }
