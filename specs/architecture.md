@@ -1,0 +1,469 @@
+# Architecture and cross-service contracts
+
+This document owns the cross-service contracts for `lightning-service-provider`:
+profile composition, trust and network boundaries, secret handling, backup and
+migration safety, cross-service failure modes, rejected designs, and open
+questions. Per-service NixOS options, default ports, and assertions live in
+`nix/*/module.nix`. End-to-end and evaluation checks live in `tests/*.nix`.
+Pinned upstream internals and protocol citations live in
+`specs/upstream-evidence.md`.
+
+## Profiles and service composition
+
+Profiles live in `nix/profiles/module.nix` and stay off by default.
+`nixosModules.profiles` works without `nixosModules.default`. No profile opens
+a firewall port or moves a listener off loopback. Host definitions override
+profile defaults, except local `bitcoind`. Dependent modules (`esplora`,
+`fulcrum`, `rgs`, and `ldk-server`) enable local `bitcoind` at normal priority
+unless `bitcoind.remote` is set. `privateNode`, `routingNode`, `walletBackend`,
+and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
+
+- **`privateNode` and `routingNode`.** Enable `bitcoind` and bare upstream
+  `ldk-server` without LSPS2 and with `rgsServerUrl` unset, so the node
+  verifies live P2P gossip. `privateNode` stays unannounced. `routingNode`
+  requires `alias` and forwards `announcementAddresses`. Both exclude `mainnet`
+  until `ldk-server` adds mainnet support.
+- **`walletBackend`.** A zero-sats server for self-custodial hardware and
+  mobile `ldk-node` wallets. Runs `bitcoind`, the operator's own Esplora, VSS
+  (which stores what the wallet encrypts), and RGS where public peers exist
+  (default on for `mainnet` and `mutinynet`, optional with named peers on
+  `signet` and `regtest`, absent on `testnet4`). `fulcrum.enable` defaults to
+  `false`. `backupDir` enables PostgreSQL backups under `<backupDir>/<cluster>`
+  for POSIX repositories, while S3 clusters keep their own repositories. It
+  runs no Lightning node and holds no hot keys, so wallets pair it with manual
+  channels or any LSPS2 LSP.
+- **`fullLsp`.** Enables `walletBackend` plus LSPS2-enabled `ldk-server` on
+  one network, excluding `mainnet` until the mainnet milestone. Leaves
+  `rgsServerUrl` unset even when local RGS runs, because the node sits beside
+  an unpruned `bitcoind` and verifies live P2P gossip while RGS serves wallet
+  clients. Enabling two of `privateNode`, `routingNode`, and `fullLsp` on one
+  network, or setting a different `walletBackend.network`, fails evaluation.
+  Disabling `lsps2.enable` or switching to a node profile on the same network
+  runs upstream `ldk-server` over the fork's state directory, which is unsafe.
+- **`hardenedHost`.** Enables `networking.firewall.enable` and
+  `services.lsp.security.dbusHideProcessInformation` via `mkDefault`, and sets
+  ten kernel sysctls (`nix/profiles/module.nix`) at priority 900 (above
+  nixpkgs' `mkDefault`, below a host's plain setting). `kernel.core_pattern =
+  "|/bin/false"` drops core dumps even when `systemd.coredump.enable = true`.
+- **D-Bus process listing (`nix/security/module.nix`).**
+  `services.lsp.security.dbusHideProcessInformation` (default `false`) creates
+  group `proc` and loads a `dbus-broker` policy after systemd's own. That
+  policy denies the seven `org.freedesktop.systemd1` process-listing methods
+  (`Manager.GetUnitProcesses`, plus `GetProcesses` on `Service`, `Slice`,
+  `Scope`, `Socket`, `Mount`, and `Swap`) to every caller except root and
+  members of `proc`. `/proc` is not mounted with `hidepid`, so shell users
+  still read `/proc`, and other D-Bus queries such as unit properties remain
+  readable. If a future systemd release adds another process-listing method, it
+  stays open until added here. Never place secrets on command lines.
+- **`regtest` profile and `regtest-vm` (`nix/regtest/module.nix`).** Runs
+  `bitcoind.regtest` (with wallet, `-fallbackfee=0.0001`, host `pkgs.bitcoind`),
+  `esplora.regtest`, LSPS2 `regtest-lsp`, `regtest-payer`, `rgs.regtest`
+  (taking gossip from the LSP), and `vss-server.regtest`. Public BIP39
+  test-vector seeds and the `regtest` RPC password (`harness`, `payer`) stay
+  isolated to regtest instances and never touch other networks. Admin APIs
+  themselves bind loopback behind `regtest-*-grpc` forwarders, and
+  `regtest-export` clears bitcoind IBD and exports `0600` TLS certificates and
+  `0400` macaroons.
+  - On a NixOS host, empty `services.lsp.regtest.firewall.interfaces` keeps
+    every service on loopback. Setting it binds every regtest service,
+    including the `regtest-*-grpc` forwarders, on `0.0.0.0`, opens every
+    regtest port including `13537` and `23537` on those interfaces, and
+    requires `rpcAllowFrom`.
+  - `packages.regtest-vm` runs a rootless QEMU guest, restricts host ports to
+    `1024-32767`, and keeps disk state across `down` and `up` only with
+    `--keep` (kept bitcoind wallets restart unloaded and need `loadwallet`).
+    `--client-bind IPV4` binds only the four client ports (`esplora`,
+    `lsp_p2p`, `rgs`, `vss`), refuses `0.0.0.0`, and keeps all five admin ports
+    (`bitcoind_rpc`, `lsp_grpc`, `payer_p2p`, `payer_grpc`, `ssh`) on
+    `127.0.0.1`.
+
+## Trust, network, and secret boundaries
+
+### Closed by default, listeners, and package provenance
+
+- **Listener and firewall invariants (`nix/listener.nix`, `nix/address.nix`).**
+  Every service binds loopback by default and opens zero firewall ports unless
+  `firewall.interfaces` names them. `bindAddress` (not `firewall.interfaces`)
+  decides what a service binds. Address options accept IPv4 and non-link-local
+  IPv6, rejecting IPv4-mapped IPv6 (`::ffff:0:0/96`) and unscoped link-local
+  (`fe80::/10`). Under `firewall.managed = true` (default), binding beyond
+  loopback fails evaluation if `networking.firewall.enable` is off (even with
+  standalone firewalld), and naming interfaces on loopback fails evaluation.
+  Setting `firewall.managed = false` opts out for an external firewall and
+  forbids `firewall.interfaces`.
+- **`bitcoind` RPC and inbound P2P rules.** `bitcoind` `rpc.bind` has no
+  firewall assertion. Evaluation requires only that `rpc.bind` and
+  `rpc.allowFrom` are set together or neither. The module opens no RPC port, so
+  the host must filter RPC in its own firewall. Inbound P2P is off by default
+  (`-listen=0`). Opting in via `p2p.listen = true` passes
+  `-listen=1 -listenonion=0 -natpmp=0` (disabling router port mapping), opens
+  `p2p.port` only on `p2p.firewall.interfaces`, and enforces
+  `p2p.firewall.managed` plus rejection of `p2p.bind` or interfaces while
+  `p2p.listen` is off.
+- **Address families and ephemeral ports.** Under Linux's default
+  `net.ipv6.bindv6only = 0`, `electrs` binds `::` dual-stack (IPv6 and IPv4).
+  Bitcoin Core (`IPV6_V6ONLY`), Fulcrum, and nginx (`rgs-*-http`) bind `::`
+  IPv6-only and refuse IPv4. `bitcoind` and `proxy` therefore collapse
+  wildcards per address family. Default ports inside Linux's `32768-60999`
+  ephemeral range (`bitcoind` mutinynet, testnet4, and signet RPC and P2P
+  ports, plus `vss-server`, `fulcrum`, and `rgs` defaults) risk collisions.
+  Because `bitcoind` `rpc.port` (`38332`, `48332`, `58332`) is read-only, hosts
+  can only reserve those RPC ports in `net.ipv4.ip_local_reserved_ports`. Other
+  ephemeral-range ports can be reserved or overridden.
+- **Package provenance (`nix/packages-option.nix`).**
+  `services.lsp.useVersionLockedPkgs` defaults to `true`, using this flake's
+  pinned `packages.<system>`. Setting it to `false` builds default service
+  packages from host `pkgs`, with two exceptions. `blockstream-electrs` always
+  builds from this flake's `electrs` input to keep its crate and RocksDB
+  matched, and runtime helpers (`postgresql_18`, `nginx`, `pgbackrest`, and CLI
+  helpers in `nix/packages-option.nix`) always follow host `pkgs`.
+
+### Secret non-disclosure and VSS signature auth
+
+- **Secret paths and delivery.** Operator secrets live outside `/nix/store`
+  (typically under `/run/secrets` via `sops-nix`) and never enter `/nix/store`,
+  unit files, CLI arguments, scrape configs, or logs. Modules enforcing
+  `LoadCredential=` specifier safety (`nix/postgresql.nix`,
+  `nix/proxy/module.nix`, `nix/metrics/module.nix`) also reject `%` characters
+  in secret paths. `nix/remote-bitcoind.nix`, `nix/bitcoind/module.nix`, and
+  `nix/ldk-server/module.nix` enforce paths outside `/nix/store` without a `%`
+  check. Units load secrets via `LoadCredential=` (backup passphrases and S3
+  keys, remote bitcoind passwords, proxy custom TLS keys, `vmagent` auth files)
+  or privileged `ExecStartPre` writing `0600` runtime files in `/run`
+  (`bitcoind` `passwordFile` to `rpcauth.conf`). By contrast, `bitcoind`
+  `passwordHMAC` and `vmagent` URLs, usernames, and external labels enter
+  `/nix/store`, so `passwordHMAC` needs a long random password.
+- **VSS signature-auth boundary (`nix/vss-server/module.nix`).** VSS stores
+  payloads verbatim and assumes clients (such as `ldk-node`) encrypt values and
+  obfuscate keys. The module enforces signature auth alone:
+  - `package` must declare `passthru.lsp.signatureAuth` to assert `sigs` is
+    built. Without `sigs` and a JWT key, `--cfg noop_authorizer` serves
+    unauthenticated and commingles storage by store id.
+  - On every enabled network, evaluation forbids `VSS_JWT_RSA_PEM` across unit
+    `environment`, `systemd.globalEnvironment` (unless masked `null`),
+    `systemd.settings.Manager.DefaultEnvironment`, `Environment=`, and
+    `PassEnvironment=`, and forbids `EnvironmentFile=`. Evaluation cannot
+    inspect runtime `systemctl set-environment`.
+  - Signature auth isolates storage by key but lets any key create storage, so
+    `firewall.interfaces` is the gatekeeper. Signatures sign a constant, public
+    key, and timestamp (not the request) and stay valid for 24 hours either
+    side of now. Over plain HTTP, an observer can replay a header for a day to
+    read ciphertext, list keys, overwrite, or delete objects. Plain HTTP fits a
+    mutinynet LAN only. `nixosModules.proxy` closes network replay, though not
+    to the TLS terminator. At `debug`, `tokio-postgres` logs SQL parameters.
+
+### Authentication boundaries, proxy security, and unit sandboxing
+
+- **`bitcoind` RPC auth and wallet keys.** Local `__cookie__` (`rpc.group`)
+  has no whitelist and allows every RPC including `stop`. Remote or restricted
+  callers use `rpc.users` whitelists, where refused calls return HTTP 403.
+  Remote Fulcrum requires 14 RPC calls and remote Esplora requires 12
+  (`specs/upstream-evidence.md`). Remote RPC Basic Auth and `bitcoind` `/rest/`
+  use cleartext HTTP for trusted private links only. With `wallet = true`,
+  `bitcoind`'s data directory holds the only copy of wallet keys and the module
+  does not back them up.
+- **Unauthenticated endpoints.** `bitcoind` `/rest/` answers any local user or
+  `rpc.allowFrom` host. Fulcrum Electrum TCP and Esplora REST HTTP have no auth
+  and no transport encryption. Anyone on the path can observe queried scripts
+  and transactions, broadcast, or withhold and rewrite replies, including a
+  spend, so named firewall interfaces must reach trusted clients only. RGS HTTP
+  snapshots have no auth and strip node signatures, so clients trust server
+  verification and the transport. VSS `/metrics` answers without auth (blocked
+  by the proxy allowlist). Electrs' Prometheus monitoring port stays on
+  loopback. `node_exporter` `/metrics` and `/run/lsp-metrics/lsp.prom` have no
+  auth and are readable by any local user, exposing channel counts and balances
+  that `lsp status` hides from unprivileged users.
+- **Reverse proxy boundaries (`nix/proxy/module.nix`).** Every service vhost is
+  TLS-only (`onlySSL = true`), with separate port-80 redirect vhosts when
+  `httpRedirect` is on. Backends must be enabled and bound to loopback unless
+  `allowNonLoopbackBackend = true` (skipped for static RGS when
+  `rgs.<net>.http.enable = false`). Rate limiting keys on IPv4 `/32` and IPv6
+  `/64`, returning HTTP `429` (plus `limit_conn` on VSS). VSS vhosts require a
+  non-null `maxRequestBodySize` mirrored into `client_max_body_size`. Esplora
+  vhosts disable `access_log` and set `error_log /dev/null crit` by default.
+- **Unit sandboxing and resolver masking (`nix/hardening.nix`,
+  `nix/resolver-mask.nix`).** Service units inherit `nix/hardening.nix`
+  (`ProtectSystem=strict`, `ProtectProc=invisible`, `ProcSubset=pid`,
+  `PrivateIPC=true`, `LimitCORE=0`, `UMask=0077`, and read-only `/dev`
+  including `/dev/shm`, `/dev/mqueue`, and `/dev/hugepages`, plus `/run`
+  outside declared `RuntimeDirectory` and `ReadWritePaths`), with five explicit
+  exceptions: `lsp-node-exporter` sets `ProcSubset=all`, `rgs-<net>` sets
+  `UMask=0027`, `regtest-export` sets `UMask=0022`, `lsp-metrics-collect` runs
+  as root with `PrivateTmp`, `ProtectHome`, and `ProtectSystem=full`, and
+  `proxy` uses nixpkgs' `services.nginx` unit. Privileged `+` `ExecStartPre`
+  commands export `HOME=/var/empty`, and PostgreSQL forces
+  `dynamic_shared_memory_type = sysv` because `/dev/shm` is read-only. While
+  any VSS or RGS network is enabled, `nix/resolver-mask.nix` masks `/run/nscd`,
+  `/run/systemd/resolve`, `/run/dbus`, and (with Avahi) `/run/avahi-daemon` via
+  `InaccessiblePaths` on VSS, RGS HTTP, and PostgreSQL plus backup units, using
+  create-only `:` `tmpfiles.d` prefixes and `nscd`
+  `RuntimeDirectoryPreserve=true`. Importing `nixosModules.default` with zero
+  services enabled leaves `tmpfiles` and `nscd` untouched. Units that deny
+  `AF_UNIX` (Fulcrum, Esplora, RGS freshness check, regtest gRPC forwarders)
+  need no mask. `vss-server` and `rgs-*-http` keep `AF_INET` and `AF_INET6`, so
+  masking blocks Unix-socket resolvers and D-Bus alone. PostgreSQL and backup
+  units set `PrivateNetwork=true` and `IPAddressDeny=any`, except under
+  `backup.type = "s3"`.
+
+## Backups, recovery, and migration
+
+### Funds-safety rollback hazard
+
+Backups are off by default. Losing a VSS cluster without backups loses every
+client's state. With backups enabled, restoring recovers every write up to the
+last archived WAL segment, and later writes are lost (up to `archiveTimeout`,
+plus the open segment if `pg_wal` is lost with the cluster).
+
+Rolling back VSS PostgreSQL risks total channel loss under BOLT 5 (inferred
+from `rust-lightning`). Because `ChannelMonitor` persists before sending
+messages while `ChannelManager` persists lazily, a restored store can pair a
+stale `ChannelManager` with a monitor holding an already-revoked commitment. On
+startup, LDK force-closes and broadcasts that revoked commitment so the peer
+can claim all channel funds (otherwise the client refuses to start or panics on
+reconnect). Clients cannot detect rollback because `ldk-node` writes every key
+with version `-1`. Never start a client that wrote past the restore point
+against a restored store. Recover via LDK's procedure: an empty
+`ChannelManager` and no monitors, after the peer force-closes.
+
+### Point-in-time recovery and storage invariants
+
+VSS and RGS clusters share `nix/postgresql.nix`. Each cluster runs a dedicated
+Unix-socket PostgreSQL instance with peer auth, a major-version guard at
+`/var/lib/<cluster>/<major>`, and 1 MiB WAL segments (`initdb --wal-segsize=1`).
+With `backup.enable`, PostgreSQL archives zstd-compressed WAL via pgBackRest,
+closes dirty segments after `backup.archiveTimeout` seconds (default 60), and
+runs a post-start `CHECKPOINT` because PostgreSQL's checkpointer skips
+`archive_timeout` on its first sleep. Scheduled backups take a full backup,
+keep `backup.retention` (default 7) backups with WAL, and run `verify`. An
+hourly `backup-check` takes a first backup if absent, forces a WAL switch, and
+fails unless archiving succeeds. Both jobs share a lock and never start
+PostgreSQL. `restore_command` calls `pgbackrest-<cluster>-cmd`, passing exit
+`0` and `1` (absent WAL) and mapping other errors (including bad credentials)
+to exit `255` so PostgreSQL aborts recovery with `FATAL` instead of promoting a
+rolled-back store.
+
+- **POSIX versus S3.** `backup.type = "posix"` writes to `backup.directory`
+  (dir `0700`, files `0640`, subdirs `0750`) and requires `backup.s3 = null`.
+  Host tools shipping a live POSIX repository off-site must skip
+  `*.pgbackrest.tmp` files and avoid running across the backup schedule
+  (restoring from a live copy is inferred and untested). `backup.type = "s3"`
+  requires `backup.directory = null`, `backup.encryption.enable = true`
+  (AES-256-CBC via `passphraseFile`), HTTPS-only endpoints with TLS
+  verification always on, and `uriStyle = "path"` for IP endpoints or dotted
+  bucket names. Each cluster needs its own S3 bucket or `path` prefix (an
+  operator obligation, not checked by Nix evaluation). S3 drops
+  `PrivateNetwork`, `IPAddressDeny`, and resolver-socket masking on PostgreSQL
+  and its backup jobs, adds `network-online.target` to backup jobs, keeps
+  `-/run/dbus` masked, and keeps PostgreSQL Unix-socket-only
+  (`-c listen_addresses=`, `--auth-host=reject`). Enabling encryption on a
+  plaintext repository fails with exit `95` (`CryptoError`). Losing
+  `passphraseFile` makes backups unrecoverable.
+- **Non-overlapping repositories (`nix/backups.nix`).** POSIX `backup.directory`
+  forbids `.` and `..` and fails evaluation if it overlaps `/tmp`, `/var/tmp`,
+  `/run`, another cluster's repository, or any enabled service's state or blocks
+  directory (including `/var/lib/private/*`, `lsp-vmagent`, and auto-generated
+  `ldk-server` RPC password paths).
+- **WAL conversion and disk mounts.** To convert a cluster made with another
+  WAL segment size, stop PostgreSQL cleanly, run `pg_resetwal --wal-segsize=1`,
+  and create a fresh repository because segment names may be reused. Declare
+  POSIX backup disks in `fileSystems` with `nofail` (and
+  `x-systemd.device-timeout`) so a missing disk does not halt boot and systemd
+  binds backup jobs' `RequiresMountsFor=` to that disk rather than `/`.
+  PostgreSQL uses `WantsMountsFor=` so it starts without the backup disk. Mount
+  alternate disks for `DynamicUser` units (`fulcrum`, `esplora`) at
+  `/var/lib/private/<service>-<net>`. Mounts at `/var/lib/<service>-<net>` or
+  below the private directory fail evaluation.
+
+### Restoring a PostgreSQL cluster
+
+For VSS, never start `vss-server-<net>` until affected clients are held offline.
+
+1. Stop `vss-server-<net>` and `vss-<net>-postgresql` (or RGS equivalents).
+2. Move any damaged `/var/lib/<cluster>/<major>` aside.
+3. Run `pgbackrest-<cluster> restore` as root to restore and replay WAL.
+4. Start `<cluster>.service`, then run `<cluster>-backup.service` (new timeline).
+5. Start `vss-server-<net>` only after clients past the restore point stay off.
+
+### Legacy VSS singleton orphan guard and migration
+
+`services.vss-server` is removed via `mkRemovedOptionModule`. Before `makeRepo`
+and `initdb`, a privileged `+` `ExecStartPre` checks whether
+`/var/lib/vss-<net>-postgresql/<major>/PG_VERSION` is absent while any
+`/var/lib/vss-postgresql/*/PG_VERSION` exists. If both hold, PostgreSQL exits
+`1` without chowning backups or initialising an empty cluster, preventing
+`vss-server-<net>` from binding or serving an empty store.
+
+Migrate `/var/lib/vss-postgresql` to `/var/lib/vss-<net>-postgresql/<major>`
+without rebooting anywhere between steps 1 and 7, and run `nixos-rebuild switch`
+only at step 4:
+
+1. Stop `vss-server.service` and leave it stopped.
+2. While `vss-postgresql.service` still runs, dump `vss` with `umask 077` via
+   peer auth using the running unit's binary, and confirm `pg_dump` exits `0`
+   because a truncated dump can still load cleanly:
+   `PG_BIN=$(dirname "$(readlink -f "/proc/$(systemctl show -P MainPID vss-postgresql)/exe")")`
+   `(umask 077; runuser -u vss-postgresql -- "$PG_BIN/pg_dump" --host=/run/vss-postgresql --dbname=vss --no-owner --no-privileges > /root/vss-migration.sql)`
+3. Stop `vss-postgresql.service` and keep `/var/lib/vss-postgresql` in place
+   through step 4.
+4. Switch config to `services.lsp.vss-server.<net>` (keeping port, bind, and
+   firewall, with a fresh `backup.directory`) and run `nixos-rebuild switch`.
+   Expect a non-zero exit from the orphan guard.
+5. Stop `vss-server-<net>` and `vss-<net>-postgresql`, move
+   `/var/lib/vss-postgresql` aside, run `systemctl reset-failed` on both, and
+   start `vss-<net>-postgresql.service`.
+6. Restore atomically as `vss-<net>` before `vss-server-<net>` creates `vss_db`
+   and confirm exit `0`:
+   `PG_BIN=$(dirname "$(readlink -f "/proc/$(systemctl show -P MainPID vss-<net>-postgresql)/exe")")`
+   `runuser -u vss-<net> -- "$PG_BIN/psql" --host=/run/vss-<net>-postgresql --dbname=vss_<net> --single-transaction --set=ON_ERROR_STOP=1 < /root/vss-migration.sql`
+7. Start `vss-server-<net>.service`, verify reads, and run
+   `systemctl start vss-<net>-postgresql-backup-check.service` before retiring
+   old backups.
+
+Interrupted or multi-network migration recovery (inferred and untested): if
+legacy `vss-server` restarted before step 4, stop it and repeat from step 2. If
+a reboot or rebuild happens after step 5 and **before step 6 finishes**, stop
+the new units and backup timers, remove the empty `/var/lib/vss-<net>-postgresql`,
+move the fresh backup directory contents aside (never the legacy repository),
+and resume at step 5's `reset-failed`. Never delete `/var/lib/vss-<net>-postgresql`
+once step 6 has finished, because the restored cluster may already hold newer
+client writes. For multiple networks, stop all new units, move
+`/var/lib/vss-postgresql` aside once, and finish steps 5 and 6 for every
+network before starting any `vss-server-<net>`.
+
+## Cross-service failure modes and operational traps
+
+- **VSS and PostgreSQL.** Missing backup secrets fail PostgreSQL and backup
+  jobs with `status=243/CREDENTIALS`. Repeated S3 recovery failures can exhaust
+  `startLimitBurst = 5`, needing `systemctl reset-failed` after S3 returns. An
+  unmounted POSIX backup disk lets VSS serve while `pg_wal` grows and hourly
+  checks fail on dependency. Once remounted, the disk stays writable inside
+  PostgreSQL's namespace until PostgreSQL restarts. Whenever an on-chain sync
+  (every 80 s by default) modifies BDK's `tx_graph`, `ldk-node` rewrites the
+  entire merged `tx_graph`, filling archived WAL with incompressible ciphertext.
+- **`bitcoind`.** Unsetting `prune` never restores pruned blocks and needs a
+  reindex with re-download, while `esplora`, `rgs`, and P2P-gossip `ldk-server`
+  assertions check `prune == null` at evaluation time only. Remote `bitcoind`
+  instances must also run unpruned (except for `ldk-server` with
+  `rgsServerUrl` set), plus `txindex = true` for Fulcrum and
+  `rest.enable = true` for RGS. Remote Fulcrum, Esplora, RGS, and
+  `ldk-server` units drop local `bitcoind-<net>` ordering without adding
+  `network-online.target`. If the endpoint is unreachable or refuses calls,
+  Fulcrum (every 5 s on lost connection or 401; 2 s `polltime` on 403) and
+  Esplora (every 3 s) retry in-process without opening their client ports
+  until that process syncs. RGS stays up and verifies no new channels, so a
+  fresh instance writes no snapshot; an unreachable `bitcoind` never makes
+  RGS exit (losing PostgreSQL or connecting to no Lightning peer at startup
+  does). All three units stay active and do not appear in
+  `systemctl --failed`. On the fork (`packages.ldk-server`), `ldk-server`
+  fails to build its node and systemd restarts it every 30 s; on upstream
+  (`packages.ldk-server-upstream`), it also exits 255 and restarts every
+  30 s with a fresh wallet, with `zeroFeeCommitments = true` (the default),
+  with any existing zero-fee-commitment channel or monitor, or when a fee
+  request times out after 10 s (a host that drops packets). Otherwise, if
+  calls fail fast (refused, 401, 403), it starts on fallback fee rates
+  (1 sat/vB on regtest and signet networks, `ldk-node`'s per-target defaults
+  on testnet4) and retries sync in the background (remote failure behaviour
+  for all four services is inferred from source and untested). On mutinynet,
+  if the seed peer is down on first start (DNS seeds off, empty address
+  book), `bitcoind` stays at height 0 until the seed returns. A missing `blocksDir`
+  fails mount setup with `226/NAMESPACE`. Non-loopback `rpc.bind` or
+  `p2p.bind` waits up to 60 s for assignment and IPv6 DAD, blocking the whole
+  unit including RPC clients. Missing, unreadable, or empty `passwordFile`
+  lets `bitcoind` start without that user and return HTTP 401 until
+  `bitcoind` restarts after the file appears. Chain-load hangs have
+  `TimeoutStartSec=infinity` and do not appear in `systemctl --failed`.
+- **Fulcrum.** `ProcSubset=pid` hides `/proc/meminfo`, pinning default `db_mem`
+  to 512 MiB regardless of host RAM (raise with `dbMem` on HDDs). Unknown
+  config keys fail silently. Fulcrum opens its port only after `bitcoind`
+  leaves IBD and Fulcrum catches up. Enabling `txindex` on an existing
+  `bitcoind` builds it in the background, so older transaction lookups fail
+  until built while Fulcrum checks `txindex` once and only logs if missing.
+  Mount errors fail the dependency without `Restart=`.
+- **Esplora.** First pass and full compaction peak memory (3.37 GiB and OOM
+  kill on mutinynet light mode, with restarts redoing compaction; resuming an
+  interrupted block import is inferred and untested).
+  `--daemon-rpc-conn-max-age=20` prevents 3 s idle-timeout retry
+  stalls against Core's 30 s `-rpcservertimeout` (lowering Core's timeout below
+  20 s restores them). `lightMode` is immutable per database directory, so
+  switching builds a new index beside the old one and leaves the old directory.
+  HTTP `port` binds after the first pass, while `monitoringPort` binds at
+  startup before opening the database.
+- **RGS.** PostgreSQL grows without bound because RGS runs no `DELETE`.
+  Snapshots run every 10,800 s (3 hours) with a brief 404 swap window
+  (`rgs-<net>-freshness-check` retries 5 times, 3 s apart, with initial-sync
+  grace from `/run/rgs-<net>` mtime). Log filtering avoids journald's 10,000
+  per 30 s rate limit dropping warnings, but breaks if upstream rewords those
+  lines. Symlink targets exceed ext4's 60-byte fast-symlink limit and take one
+  4 KiB block each (about 23 MiB per year per network).
+  `bitcoind.remote.address` rejects IPv6 because `lightning-block-sync` sends
+  unbracketed `Host` headers.
+- **Proxy (`nix/proxy/module.nix`).** `proxy_request_buffering off` keeps large
+  VSS bodies off disk, so large unauthenticated POSTs race between HTTP `401`
+  and nginx `502` (`EPIPE`). Bodies over `maxRequestBodySize` return HTTP `413`.
+  `defaultServer = true` rejects unknown SNI at TLS handshake, closes HTTP/1.1
+  unknown `Host` and port 80 with `444`, and returns HTTP/2 `421`. Disabling it
+  weakens Esplora URL privacy unless the host adds a non-logging
+  `default_server`. `RefreshOnReload = "extensions credentials"` refreshes
+  `LoadCredential=` TLS keys on `systemctl reload nginx`. Non-loopback
+  `bindAddresses` wait up to 60 s for IPv6 DAD before `nginx -t`.
+- **Status and metrics (`nix/metrics/module.nix`).** `lsp-node-exporter`
+  disables `timex` because `adjtimex` sits in `@clock` (`@privileged`).
+  `lsp-vmagent` raises `maxDiskUsagePerUrl` below 512 MiB to its 512 MiB floor
+  and drops oldest samples when full. `lsp status` excludes
+  `lsp-metrics-collect.service` and its timer from `/etc/lsp/status.json` to
+  avoid self-referential failures. Stopped collection appears through an ageing
+  `lsp_status_scrape_timestamp_seconds`. `lsp status --check` judges units and
+  monotonic timer triggers, not sync readiness. `dependency_failed_trigger`
+  stays until any run of the service completes (scheduled, or manual via
+  `systemctl start <service>` after fixing the cause).
+- **Regtest state traps.** Pre-per-network kept `regtest-vm` disks contain
+  `/var/lib/vss-postgresql`, tripping the orphan guard and stalling
+  `regtest-export` until `regtest-vm up` times out (run once without `--keep`).
+  A host where `ldk-server-regtest` ran before the profile keeps its random
+  seed, so `rgs-regtest` (dialling the fixed BIP39 id) takes no gossip until
+  `/var/lib/ldk-server-regtest` is deleted. Regtest's LSP must keep
+  `rgsServerUrl` unset. An LDK Server node on RGS relays no peer gossip and
+  answers no gossip queries, so RGS would learn only the LSP's own channels
+  (inferred, untested).
+
+## Rejected alternatives
+
+| Area | Rejected alternative | Reason |
+| --- | --- | --- |
+| VSS auth | JWT auth | `vss-server` verifies tokens but issues none. |
+| PostgreSQL | Host `services.postgresql`, sharing VSS's cluster with RGS, `DynamicUser` | Couples versions, restarts, and RGS's unbounded growth. `DynamicUser` failed `initdb` uid lookup on first boot. |
+| Backups | Nightly `pg_dump`, custom `archive_command` shell, nixpkgs `services.pgbackrest`, default-on unencrypted S3 | `pg_dump` risks BOLT 5 rollback loss. pgBackRest handles copy, retention, and verify. nixpkgs' module is singleton. S3 stays opt-in with mandatory TLS and AES-256-CBC. |
+| `bitcoind` | Stock Core or Inquisition on mutinynet, default inbound P2P, custom unit, `-disablewallet` on mainnet, flavour options | Mutinynet 30 s blocks change consensus. Inquisition trails Core. Outbound-only needs no port. nixpkgs' unit keeps data dirs. No-wallet builds omit wallet code. `passthru` travels with the build. |
+| Fulcrum | Fulcrum 1.12.0.1 and older, Electrum peering, local RPC users | Zero-fee commitments need Electrum 1.6 (`broadcast_package`). Peering dials testnet3 on signet. Local cookie avoids secrets. |
+| Esplora | `mempool/electrs`, nixpkgs `blockstream-electrs`, `blk*.dat` import, `--cookie USER:PASS` | `mempool/electrs` skips confirmed history when 50 mempool txs fill page 1 (inferred from reading, not run). nixpkgs mismatches RocksDB 10.10.1 against 10.4.2. `blk*.dat` hardcodes signet magic. CLI flags leak secrets. |
+| RGS | v1-only snapshots, `static-web-server`, host web server inside RGS, `testnet4` | v1 lacks BOLT 12 node details. nginx `try_files` rewrites `/<timestamp>` cleanly. Using the host web server inside RGS would mutate another service's config and make every host repeat the rewrite (solved opt-in by `nixosModules.proxy`). Pinned RGS panics on `testnet4`. |
+| Regtest | Named `ldk-server` instances for payer, mining to payer | Named instances complicate all `ldk-server` options for one test node. Clients fund via `bitcoind` wallet RPCs. |
+| Proxy | Embedding nginx and ACME in service modules, shared port 80 and 443 blocks, disabling TLS or store TLS keys | Couples services, risks plaintext serving or Esplora URL logging, and exposes private keys. |
+| Hardening | Mounting `/proc` with `hidepid` | Restricts the entire host, which is separate from unit sandboxing. |
+| Status and metrics | `OnFailure=` unit alerting, HTTP listener in `lsp status`, Prometheus server on the host | No local alert consumer exists. `node_exporter` textfile collector serves host and LSP metrics. Storing history on the monitored host fails with that host. |
+
+## Open questions
+
+- **VSS mainnet durability and rollback detection.** Whether to add a
+  synchronous PostgreSQL replica (losing zero committed writes) before VSS
+  holds mainnet channel state, and whether `ldk-node` should persist
+  `global_version` to detect rollback client-side. Also whether to reduce WAL
+  growth from `tx_graph` rewrites or scope VSS `logLevel` to VSS crates alone.
+- **Mainnet sizing and sync time.** Mainnet measurements still missing cover
+  Esplora JSON-RPC indexing time, memory, and disk growth (`light` versus
+  `full`). They also cover RGS memory, database growth, pruning, default-peer
+  completeness, and Fulcrum `dbMem` impact on initial sync time.
+- **Off-LAN TLS and test gaps.** Whether off-LAN Fulcrum, Esplora, or
+  `node_exporter` deployments need built-in TLS and auth. Untested VM paths
+  include S3 backup endpoint DNS resolution and `uriStyle = "host"` (the VM
+  test uses `127.0.0.1:7070` with `"path"`), live ACME HTTP-01/DNS-01
+  issuance, `nixosModules.proxy` serving RGS files directly through an
+  RGS-written symlink into `snapshots/` (the proxy VM test uses a regular
+  file), broadcast calls over remote RPC whitelists (`sendrawtransaction` for
+  Esplora and Fulcrum, and `submitpackage` for Fulcrum rest on source audit
+  alone), `vmagent` DNS and HTTPS trust-store verification, `lsp status` over
+  `nginx.service`, and `rgs-<net>-freshness-check.timer` continuing after a
+  `Requisite=` miss.
+- **Health checks on service facts.** Whether `lsp status --check` should fail
+  on service facts (such as an Esplora tip lagging `bitcoind`) once a monitor
+  exists that can act on them.
