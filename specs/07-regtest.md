@@ -105,7 +105,8 @@ Rejected:
   `regtest-vm`'s host port forward (`8080 + offset`).
 - `regtest-vm up` keeps its state in `--dir` (default
   `$XDG_STATE_HOME/lsp-regtest`). It starts on a new disk unless you
-  pass `--keep`. It refuses to start while a guest from the same
+  pass `--keep`. With `--keep`, the chain and the LSP's balance survive
+  `down` and `up`. It refuses to start while a guest from the same
   directory runs. It forwards each guest port at the host port that
   `regtest-vm ports` lists, plus `--offset`.
   - By default every forward binds 127.0.0.1 alone.
@@ -138,30 +139,6 @@ Rejected:
 - `regtest-vm down` powers the guest off and kills it if it is still
   running 30 s later. A recorded pid counts as the guest only while it
   belongs to a process whose command line names the directory's disk.
-
-## Boundaries
-
-- The profile owns the services' settings on regtest and the payer. It
-  owns no state outside its own regtest instances.
-  The host owns how a client reaches the interfaces. `regtest-vm`
-  forwards from host loopback by default, or from the `--client-bind`
-  address for the four client ports. The host firewall still controls
-  LAN access.
-- `regtest-vm` needs Nix and runs nothing as root. If the user can read
-  and write `/dev/kvm`, it runs under KVM. Otherwise QEMU emulates the
-  guest, which is far slower (not measured).
-- The client owns its own nodes, which reach the network over
-  bitcoind's RPC as `harness` or `payer` and over the LSP's P2P port.
-  The client also owns its wallet in bitcoind, created with
-  `createwallet`.
-- The LSP takes its graph from its peers: `rgsServerUrl` is unset, as
-  in spec 05's default (maintainer, 2026-12-15). RGS here takes gossip
-  from the LSP alone. An LDK Server node with an RGS source relays none
-  of its peers' gossip and answers no gossip query. It passes on only
-  its own channels' announcements (Evidence). Inferred, untested: if the
-  LSP were fed from RGS, it would learn only its own channels. RGS would
-  never hear of channels that the LSP is not party to, such as those
-  between a client's own nodes.
 
 ## Failure modes
 
@@ -203,9 +180,36 @@ Rejected:
 - Inferred, untested: if you pass `--client-bind` an IPv4 address that
   no host interface has, it passes validation and `ports`. QEMU then
   fails to bind at start, and `up` exits pointing at `console.log`.
+- Untested: cross-host LAN reachability with `--client-bind` (only a
+  loopback alias `127.0.0.2` has been measured), `--keep` persistence
+  across `down` and `up` (manual only, no automated test), and QEMU
+  software emulation performance when `/dev/kvm` is unavailable.
 
-## Constraints
+## Boundaries & constraints
 
+- The profile owns the services' settings on regtest and the payer. It
+  owns no state outside its own regtest instances.
+  The host owns how a client reaches the interfaces. `regtest-vm`
+  forwards from host loopback by default, or from the `--client-bind`
+  address for the four client ports. The host firewall still controls
+  LAN access.
+- `regtest-vm` needs Nix and runs nothing as root. If the user can read
+  and write `/dev/kvm`, it runs under KVM. Otherwise QEMU emulates the
+  guest, which is far slower.
+- Enabling the regtest profile adds no RPC user, fallback fee, or wallet
+  to mainnet or mutinynet `bitcoind`.
+- The client owns its own nodes, which reach the network over
+  bitcoind's RPC as `harness` or `payer` and over the LSP's P2P port.
+  The client also owns its wallet in bitcoind, created with
+  `createwallet`.
+- The LSP takes its graph from its peers: `rgsServerUrl` is unset, as
+  in spec 05's default. RGS here takes gossip from the LSP alone. An LDK
+  Server node with an RGS source relays none of its peers' gossip and
+  answers no gossip query; it passes on only its own channels'
+  announcements (External evidence). Inferred, untested: if the LSP were
+  fed from RGS, it would learn only its own channels, and RGS would
+  never hear of channels that the LSP is not party to, such as those
+  between a client's own nodes.
 - The seeds and the RPC password are public. The seeds are BIP39's test
   vectors, and the password is in this spec. They control only this
   profile's regtest instances. The seeds are the keys of the regtest LSP
@@ -225,117 +229,76 @@ Rejected:
   any key may store (spec 01), and an LSP whose seed is public. The five
   admin ports stay on 127.0.0.1.
 
-## Evidence
+## External evidence
 
-- ldk-server reads its BIP39 mnemonic from `keys_mnemonic` in its
-  storage directory and writes a random one only when the file is
-  absent: ldk-server ba5c446 ldk-server/src/util/entropy.rs:20-48. Read
-  2026-12-15. On the zero-entropy vector the LSP's node id is
-  032713c3…7071: `tests/regtest.nix` reads it from the export, and RGS
-  connects to it by that id.
-- The admin API's self-signed certificate names `localhost` and
-  127.0.0.1 plus any `[tls] hosts`: ba5c446
-  ldk-server/src/util/tls.rs:119-120. Read 2026-12-15.
-- The admin macaroon is at
-  `<storage>/<network>/macaroons/admin.macaroon` and the certificate at
-  `<storage>/tls.crt`: ba5c446 ldk-server/src/main.rs:110,148,
-  ldk-server/src/macaroons/persistence.rs:26-28,
-  ldk-server/src/util/tls.rs:65. Read 2026-12-15.
-- Core's wallet falls back to no fee rate by default
-  (`DEFAULT_FALLBACK_FEE = 0`, v32.1 src/wallet/wallet.h:106) and then
-  refuses to send without an estimate: "Fee estimation failed.
-  Fallbackfee is disabled." (src/wallet/spend.cpp:1174). Read
-  2026-12-15.
-- RGS's snapshot interval must be a positive multiple of 10800 s
-  (`RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL`, default 10800): rgs
-  5e9bf58 src/config.rs:46-53. Read 2026-12-15.
-- Core sets initial block download at each start and clears it once
-  the tip is within `-maxtipage`, default 24 h: v32.1
-  src/validation.cpp:3291-3299, src/chain.h:431-437,
-  src/kernel/chainstatemanager_opts.h:24. electrs a5e1bd6 waits while
-  bitcoind reports it (src/daemon.rs:1266-1271) and logs "waiting for
-  bitcoind sync to finish". Read 2026-12-15.
-- The two seeds are the 24-word vectors for entropy 00…00 and ff…ff
-  in the vectors that BIP 39 links from its "Test vectors" section
-  (trezor/python-mnemonic vectors.json). ldk-server parses the file as
-  a BIP39 mnemonic and fails on one it cannot parse (ba5c446
-  ldk-server/src/util/entropy.rs:26-32). Both nodes start, and
-  `tests/regtest.nix` reads both node ids above from the export. Read
-  2026-12-15.
-- `tests/regtest-assertions.nix` evaluates the profile, closed and
-  open, beside a host `services.lsp.vss-server.mainnet` bound to another
-  address on another interface, and beside mainnet and mutinynet
-  bitcoind. None of the profile's assertions fails, `vss-server.mainnet`
-  keeps its bind and interfaces, `regtest-export` waits for
-  `vss-server-regtest`, opening the profile opens port `18080`, and
-  neither other network gains an RPC user, the fallback fee, or the
-  wallet.
-- `tests/regtest.nix` runs the profile (which enables
-  `vss-server-regtest` itself) and a second machine as the client. It
-  checks that `vss-server-regtest` answers `/metrics` and rejects
-  unsigned `/vss/getObject` with `401`, reads the export, funds through
-  a bitcoind wallet as `harness`, has the payer open an announced
-  channel to the LSP, buys a JIT channel from a client node of its own
-  through the LSP, paid by the payer, and finds the channel in an RGS
-  snapshot after a restart.
-- `checks.regtest-vm-ports`, 2026-12-25: exercises `regtest-vm ports`
-  with `--offset` and `--client-bind`, verifies rejection of
-  out-of-range ports, malformed offsets and timeouts, non-IPv4
-  `--client-bind` values, and `0.0.0.0`, and runs
-  `nix/regtest/launcher.sh` `up` against a stub VM to verify
-  `QEMU_NET_OPTS` and `<dir>/env` (four client ports on `--client-bind`,
-  five admin ports on `127.0.0.1`, `REGTEST_RGS_URL` ending in
-  `/snapshot/v2`).
-- Measured 2026-12-25 on a 32-core x86_64 host:
-  `regtest-vm up --offset 1000 --client-bind 127.0.0.2` booted to
-  `ready` in 16 s. `ss -Hltn` showed `esplora` (4002), `vss` (9080),
-  `rgs` (19011) and `lsp_p2p` (20735) bound to `127.0.0.2` and all five
-  admin ports bound to `127.0.0.1`, with Esplora (`/blocks/tip/height`
-  = 1), VSS (`/metrics` = 200) and RGS's HTTP server answering on
-  `127.0.0.2`, and `regtest-vm down` shutting the guest down over
-  `127.0.0.1:19022`. Cross-host LAN reachability was not tested.
-- QEMU's user network takes forwards from `QEMU_NET_OPTS` at start, so
-  the guest carries none of its own: nixpkgs 3457b69
-  nixos/modules/virtualisation/qemu-vm.nix:1352-1371. Read 2026-12-15.
-- `ip_local_port_range`, the ports Linux gives outgoing TCP and UDP,
-  defaults to 32768-60999 (torvalds/linux
-  Documentation/networking/ip-sysctl.rst, read 2026-12-15 on master),
-  and read so on the measured host. There a forward to 33002 failed to
-  bind once while nothing listened on it. That an outgoing connection
-  held it is inferred.
-- Measured 2026-12-15 on a 32-core x86_64 host, every package already
-  built: `up` to `ready` 16-17 s on a new disk and 11-12 s with
-  `--keep`, 18 s for a second copy beside the first. QEMU's resident
-  memory was 706-748 MiB per guest. The disk was 84 MiB new and 120 MiB
-  after a wallet and a funded LSP. After `down` and `up --keep`, the
-  chain and the LSP's balance were kept and the client's wallet loaded
-  again with `loadwallet`.
-- The admin macaroon is written mode 0400 (ba5c446
-  ldk-server/src/macaroons/persistence.rs:115). The certificate is
-  written with `fs::write` (ldk-server/src/util/tls.rs:141), so under
-  the unit's `UMask=0077` (nix/hardening.nix) it is 0600. Read
-  2026-12-15.
-- QEMU falls back to emulation where KVM is missing: nixpkgs 3457b69
-  nixos/lib/qemu-common.nix:39 asks for `accel=kvm:tcg`. Read
-  2026-12-15.
+### ldk-server
 
+Checked 2026-12-15 at `ldk-server` `ba5c446`:
+- Reads its BIP39 mnemonic from `keys_mnemonic` in its storage
+  directory, writes a random one only when absent, and fails on an
+  unparseable file (`ldk-server/src/util/entropy.rs:20-48`).
+- Admin API self-signed certificate names `localhost` and `127.0.0.1`
+  plus any `[tls] hosts` (`ldk-server/src/util/tls.rs:119-120`).
+- Admin macaroon is at `<storage>/<network>/macaroons/admin.macaroon`
+  with mode `0400` (`ldk-server/src/main.rs:110, 148`,
+  `ldk-server/src/macaroons/persistence.rs:26-28, 115`). The certificate
+  is at `<storage>/tls.crt`, written with `fs::write`
+  (`ldk-server/src/util/tls.rs:65, 141`), so under `UMask=0077` it is
+  `0600`.
+
+### BIP 39
+
+Checked 2026-12-15:
+- The two seeds are the 24-word vectors for entropy `00…00` and `ff…ff`
+  in the vectors linked from BIP 39's "Test vectors" section
+  (`trezor/python-mnemonic` `vectors.json`).
+
+### Bitcoin Core
+
+Checked 2026-12-15 at Bitcoin Core `v32.1`:
+- Wallet fallback fee defaults to 0 (`DEFAULT_FALLBACK_FEE = 0`,
+  `src/wallet/wallet.h:106`) and refuses to send without an estimate
+  (`"Fee estimation failed. Fallbackfee is disabled."`,
+  `src/wallet/spend.cpp:1174`).
+- Sets initial block download at each start and clears it once the tip
+  is within `-maxtipage`, default 24 h (`src/validation.cpp:3291-3299`,
+  `src/chain.h:431-437`, `src/kernel/chainstatemanager_opts.h:24`).
+
+### Blockstream/electrs
+
+Checked 2026-12-15 at `a5e1bd6`:
+- Waits while bitcoind reports IBD (`src/daemon.rs:1266-1271`), logging
+  `"waiting for bitcoind sync to finish"`.
+
+### rapid-gossip-sync-server
+
+Checked 2026-12-15 at `5e9bf58`:
+- `RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL` must be a positive
+  multiple of 10800 s (default 10800, `src/config.rs:46-53`).
+
+### ldk-node and rust-lightning
+
+Checked 2026-12-15 at `ldk-node` `681da29` and `rust-lightning`
+`d94367cb`:
 - With an RGS source, ldk-node gives the peer handler an
-  `IgnoringMessageHandler` for routing messages instead of its P2P
-  gossip sync: ldk-node 681da29 src/builder.rs:2389-2410,2450-2470.
-  That handler answers every announcement `Ok(false)`, every channel
-  update `Ok(None)`, and range queries with nothing (rust-lightning
-  d94367cb lightning/src/ln/peer_handler.rs:172-213). The peer handler
-  forwards a peer's announcement only on `true` and its update only on
-  `Some` (:2737-2768), and broadcasts the node's own channel
-  announcements whatever the handler answers (:3371-3383). Read
-  2026-12-15.
-- `checks/flake-assertions.nix`, 2026-12-25: asserts `regtest-lsp-grpc`
-  and `regtest-payer-grpc` set `RestrictAddressFamilies = [ "AF_INET"
-  "AF_INET6" ]` with no `InaccessiblePaths`, and `ldk-server-regtest`,
-  `regtest-payer` and `regtest-export` carry no `InaccessiblePaths`.
-- `tests/regtest-assertions.nix`, 2026-12-25: pins that setting
-  `services.lsp.rgs.regtest.http.enable = false` fails evaluation.
+  `IgnoringMessageHandler` for routing messages instead of P2P gossip
+  sync (`ldk-node` `src/builder.rs:2389-2410, 2450-2470`). That handler
+  answers announcements `Ok(false)`, updates `Ok(None)`, and range
+  queries with nothing (`rust-lightning`
+  `lightning/src/ln/peer_handler.rs:172-213`). The peer handler relays
+  peer gossip only on `true`/`Some` (`:2737-2768`), while still
+  broadcasting its own channel announcements (`:3371-3383`).
 
-## Open questions
+### nixpkgs QEMU VM
 
-- None.
+Checked 2026-12-15 at nixpkgs `3457b69`:
+- QEMU's user network takes port forwards from `QEMU_NET_OPTS` at start
+  (`nixos/modules/virtualisation/qemu-vm.nix:1352-1371`).
+- Falls back to software emulation where KVM is missing via `accel=kvm:tcg`
+  (`nixos/lib/qemu-common.nix:39`).
+
+### Linux
+
+Checked 2026-12-15 at `torvalds/linux` master:
+- `ip_local_port_range` defaults to `32768-60999`
+  (`Documentation/networking/ip-sysctl.rst`).
