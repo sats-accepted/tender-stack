@@ -101,19 +101,6 @@ Rejected:
   `/var/lib/rgs-<net>/symlinks/v2/$ts.bin` directly, and the module adds
   `rgs-<net>` to the `SupplementaryGroups` of `systemd.services.nginx`.
 
-## Boundaries
-
-The module owns `services.nginx`, `security.acme.certs.<domain>`, the
-firewall ports on `firewall.interfaces`, and the `nginx` unit's
-`ExecStartPre` bind wait, `LoadCredential`, and RGS `SupplementaryGroups`.
-It does not own:
-- DNS records, router port forwarding, or public reachability for ACME
-  validation.
-- DNS-01 provider credentials (`acme.environmentFile`).
-- Custom TLS certificates and keys when `acme.enable = false`.
-- Enabling or configuring backend services. It imports the VSS, Esplora,
-  and RGS modules only for option access and assertions.
-
 ## Failure modes
 
 - An explicit non-loopback address in `bindAddresses` is missing or stuck
@@ -131,89 +118,66 @@ It does not own:
   `80` closes the connection (`444`).
 - A client sends a large unauthenticated VSS POST body (under
   `maxRequestBodySize`). `vss-server` rejects unauthenticated headers
-  before it reads the body (`server/src/vss_service.rs:219-222`). nginx
-  streams the body with `proxy_request_buffering off`, so the early
-  upstream close races between HTTP `401` and nginx `502` (`EPIPE`). nginx
-  does not buffer the body to a temporary file.
+  before it reads the body. nginx streams the body with
+  `proxy_request_buffering off`, so the early upstream close races
+  between HTTP `401` and nginx `502` (`EPIPE`). nginx does not buffer the
+  body to a temporary file.
+- A client sends a VSS POST body larger than `maxRequestBodySize`. nginx
+  returns HTTP `413`.
 - A custom `sslCertificateKey` is missing. `LoadCredential=` fails the
-  start of `nginx`.
+  start of `nginx` (inferred).
+- Untested: HTTP-01 and DNS-01 certificate issuance against a live ACME
+  server is not covered by VM tests.
+- Untested: direct static RGS serving in VM tests uses a regular fixture
+  file at `symlinks/v2/0.bin` rather than an RGS-written symlink into
+  `snapshots/`.
 
-## Constraints
+## Boundaries & constraints
 
+The module owns `services.nginx`, `security.acme.certs.<domain>`, the
+firewall ports on `firewall.interfaces`, and the `nginx` unit's
+`ExecStartPre` bind wait, `LoadCredential`, and RGS `SupplementaryGroups`.
+It does not own:
+- DNS records, router port forwarding, or public reachability for ACME
+  validation.
+- DNS-01 provider credentials (`acme.environmentFile`).
+- Custom TLS certificates and keys when `acme.enable = false`.
+- Enabling or configuring backend services. It imports the VSS, Esplora,
+  and RGS modules only for option access and assertions.
+
+Constraints:
 - `services.lsp.proxy` stays closed by default (`enable = false`,
   `bindAddresses = [ "127.0.0.1" ]`, no firewall interfaces).
 - Secret paths (`acme.environmentFile`, `sslCertificate`,
   `sslCertificateKey`) reject `/nix/store` paths and `%` characters.
 - `rgs` omits `testnet4`, matching spec 04.
 
-## Evidence
+## External evidence
 
-- Read 2026-12-25, nixpkgs `d33083e7` (`nginx/default.nix` and
-  `security/acme/default.nix`):
-  - `nginx.service` runs as `User = nginx` (`nginx/default.nix:1656`).
-  - `rejectSSL = true` emits `ssl_reject_handshake on`
-    (`nginx/default.nix:527-529`).
-  - `recommendedProxySettings` on locations inherits the global option and
-    appends an include that sets `Host` (`nginx/default.nix:593-595`).
-  - `acmeRoot = null` prevents a conflicting `webroot` for DNS-01
-    (`nginx/default.nix:1804-1806`,
-    `security/acme/default.nix:1243-1265`).
-  - nixpkgs builds nginx with
-    `--http-log-path=/var/log/nginx/access.log`
-    (`pkgs/servers/http/nginx/generic.nix:149`).
-- Read 2026-12-25, `systemd 262.2` `systemd.service(5)`:
-  `RefreshOnReload=` defaults to `extensions`. Setting
-  `RefreshOnReload = "extensions credentials"` refreshes
-  `LoadCredential=` files on service reload.
-- `tests/proxy-assertions.nix` (2026-12-25) pins:
-  - HTTP-01 and DNS-01 ACME evaluation.
-  - `acme.environmentFile` requiring `dnsProvider`.
-  - Non-conflicting `security.acme.acceptTerms`.
-  - `recommendedProxySettings = false`, and a single `Host` header per
-    proxied location in the rendered `nginx.conf`.
-  - Per-vhost `limit_req_status` and `limit_conn_status 429`, absent from
-    `http {}` scope.
-  - Firewall port generation (`[ 443 ]` and `[ 80 443 ]`) and bind
-    deduplication with mixed wildcard collapse.
-  - Duplicate case-insensitive domains.
-  - Disabled and non-loopback backends.
-  - Finite VSS `maxRequestBodySize`.
-  - ACME and custom certificate mutual exclusion.
-  - Valid and invalid (`/nix/store`, `%`) secret paths.
-  - Firewall invariants.
-  - The omitted `rgs.testnet4`.
-  - `SupplementaryGroups`, `LoadCredential`, `RefreshOnReload`, and the
-    ordering of `ExecStartPre` `proxy-await-binds`.
-- `tests/proxy.nix` (2026-12-25) verifies:
-  - Late-assigned `bindAddresses` (`SubState == "start-pre"` before
-    assignment and `NRestarts == "0"` after).
-  - `0600 root:root` custom keys through `LoadCredential`, and live
-    certificate and key rotation through `systemctl reload nginx` that
-    preserves `MainPID`.
-  - The VSS allowlist (`401` on `/vss/getObject`, `404` on `/metrics`).
-  - The rendered `proxy_request_buffering off;`, plus 10x 2 MiB unsigned
-    POSTs returning `401` or `502`. `vss-server` closes before it drains
-    the body on auth failure (`server/src/vss_service.rs:219-222`). No
-    `"a client request body is buffered to a temporary file"` warning
-    appears under `services.nginx.logError = "stderr warn"`. That setting
-    is confirmed to emit the warning when `proxy_request_buffering off;`
-    is removed.
-  - An oversized 5 MiB POST returning `413`. It also serves as a positive
-    control for the journal error log, which logs `/vss/putObjects`.
-  - IPv6 `/64` rate-limit bucketing (`429` within `/64`, `200` from
-    another `/64`).
-  - Esplora privacy, with a `/var/log/nginx/access.log` positive control
-    (`POST /vss/getObject`), across `429`, `502`, port-`80` `301`,
-    wrong-`Host` on `80` (curl exit `52`), wrong-SNI on `443` (curl exit
-    `35`), and valid-SNI wrong-`Host` on `443` (HTTP/1.1 curl exit `56`,
-    HTTP/2 `421`).
-  - Direct static RGS serving over IPv4 and IPv6 (`200` on
-    `/snapshot/v2/0`, `404` on `/other`). The test uses a regular fixture
-    file at `symlinks/v2/0.bin`, not RGS's symlink into `snapshots/`.
-- `checks/shellcheck-services.nix` (2026-12-25) scans
-  `proxy-await-binds`.
+### nixpkgs nginx and ACME
 
-## Open questions
+Checked 2026-12-25 at nixpkgs `d33083e7`:
+- `nginx.service` runs as `User = nginx`
+  (`nixos/modules/services/web-servers/nginx/default.nix:1656`).
+- `rejectSSL = true` emits `ssl_reject_handshake on`
+  (`nginx/default.nix:527-529`).
+- `recommendedProxySettings` on locations inherits the global option and
+  appends an include that sets `Host` (`nginx/default.nix:593-595`).
+- `acmeRoot = null` prevents a conflicting `webroot` for DNS-01
+  (`nginx/default.nix:1804-1806`,
+  `security/acme/default.nix:1243-1265`).
+- nixpkgs builds nginx with `--http-log-path=/var/log/nginx/access.log`
+  (`pkgs/servers/http/nginx/generic.nix:149`).
 
-- None for the initial release. VM checks do not test HTTP-01 or DNS-01
-  issuance against a live ACME server.
+### systemd
+
+Checked 2026-12-25 at `systemd 262.2` (`systemd.service(5)`):
+- `RefreshOnReload=` defaults to `extensions`. Setting
+  `RefreshOnReload = "extensions credentials"` refreshes `LoadCredential=`
+  files on service reload.
+
+### vss-server
+
+Checked 2026-12-25 at `vss-server` `4063706`:
+- `vss-server` rejects unauthenticated request headers before draining
+  the body (`server/src/vss_service.rs:219-222`).
