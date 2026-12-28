@@ -37,6 +37,10 @@ in
       services.lsp.rgs.regtest = {
         enable = true;
         peers = [ "${nodes.alice.id}@127.0.0.1:${toString nodes.alice.port}" ];
+        backup = {
+          enable = true;
+          directory = "/var/backups/rgs-regtest-postgresql";
+        };
       };
       specialisation.noHttp.configuration.services.lsp.rgs.regtest.http.enable = false;
       virtualisation.memorySize = 2048;
@@ -129,6 +133,45 @@ in
 
     psql = "runuser -u rgs-regtest-postgresql -- psql --host=/run/rgs-regtest-postgresql --dbname=rgs-regtest --tuples-only --no-align"
     assert server.succeed(f"{psql} --command='SELECT count(*) FROM channel_announcements'").strip() == "1"
+
+    query = "--tuples-only --no-align --command='SELECT current_user, current_database()'"
+    assert (
+        server.succeed(f"HOME=/tmp/evil PGUSER=bogus PGDATABASE=bogus psql-rgs-regtest {query}").strip()
+        == "rgs-regtest|rgs-regtest"
+    )
+    assert (
+        server.succeed(
+            "psql-rgs-regtest --tuples-only --no-align --command='SELECT count(*) FROM channel_announcements'"
+        ).strip()
+        == "1"
+    )
+    assert (
+        server.succeed(
+            "runuser -u rgs-regtest -- psql-rgs-regtest --tuples-only --no-align --command='SELECT count(*) FROM channel_announcements'"
+        ).strip()
+        == "1"
+    )
+    status, out = server.execute(f"runuser -u nobody -- psql-rgs-regtest {query} 2>&1")
+    assert status == 2 and 'role "nobody" does not exist' in out, (status, out)
+
+    server.succeed("systemctl start rgs-regtest-postgresql-backup-check.service")
+    backup_info = json.loads(
+        server.succeed("PGBACKREST_REPO1_PATH=/tmp/evil pgbackrest-rgs-regtest-postgresql info --output=json")
+    )[0]
+    assert backup_info["name"] == "rgs-regtest-postgresql", backup_info
+    assert backup_info["status"]["code"] == 0, backup_info
+    assert any(b["type"] == "full" for b in backup_info["backup"]), backup_info
+    server.succeed("PGBACKREST_REPO1_PATH=/tmp/evil pgbackrest-rgs-regtest-postgresql check")
+    cluster_info = json.loads(
+        server.succeed("runuser -u rgs-regtest-postgresql -- pgbackrest-rgs-regtest-postgresql info --output=json")
+    )[0]
+    assert cluster_info["status"]["code"] == 0, cluster_info
+    nobody_info = json.loads(
+        server.succeed("runuser -u nobody -- pgbackrest-rgs-regtest-postgresql info --output=json")
+    )[0]
+    assert nobody_info["status"]["code"] == 99 and "Permission denied" in nobody_info["repo"][0]["status"]["message"], nobody_info
+    status, out = server.execute("runuser -u nobody -- pgbackrest-rgs-regtest-postgresql check 2>&1")
+    assert status == 27 and 'role "nobody" does not exist' in out, (status, out)
 
     # A v2 full snapshot: prefix, version, regtest's chain hash, then its reference timestamp.
     full = "/var/lib/rgs-regtest/symlinks/v2/0.bin"
@@ -285,6 +328,38 @@ in
     assert server.succeed("systemctl is-active rgs-regtest.service || true").strip() == "inactive"
     next_elapse = server.succeed("systemctl show -P NextElapseUSecRealtime rgs-regtest-freshness-check.timer").strip()
     assert next_elapse not in ("", "n/a"), next_elapse
+
+    server.succeed("journalctl --sync")
+    timer_miss_cursor = server.succeed(
+        "journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'"
+    ).strip()
+    assert timer_miss_cursor != "", "empty timer-miss journal cursor"
+    last_trigger_before = server.succeed(
+        "systemctl show -P LastTriggerUSec rgs-regtest-freshness-check.timer"
+    ).strip()
+    server.succeed(
+        "install -d -m 0755 /run/systemd/system/rgs-regtest-freshness-check.timer.d && "
+        "printf '[Timer]\\nOnCalendar=\\nOnCalendar=*:*:0/5\\nAccuracySec=1s\\n' "
+        "> /run/systemd/system/rgs-regtest-freshness-check.timer.d/test-interval.conf && "
+        "systemctl daemon-reload && systemctl restart rgs-regtest-freshness-check.timer"
+    )
+    timer_miss_log = ""
+    for _ in range(60):
+        cur_trigger = server.succeed(
+            "systemctl show -P LastTriggerUSec rgs-regtest-freshness-check.timer"
+        ).strip()
+        if cur_trigger not in ("", "n/a", last_trigger_before):
+            timer_miss_log = fc_journal(timer_miss_cursor)
+            if "failed with result 'dependency'" in timer_miss_log:
+                break
+        time.sleep(0.5)
+    assert "Dependency failed for" in timer_miss_log and "failed with result 'dependency'" in timer_miss_log, timer_miss_log
+    assert server.succeed("systemctl is-active rgs-regtest.service || true").strip() == "inactive"
+    assert server.succeed("systemctl show -P ActiveState rgs-regtest-freshness-check.timer").strip() == "active"
+    assert server.succeed("systemctl show -P SubState rgs-regtest-freshness-check.timer").strip() == "waiting"
+    next_elapse = server.succeed("systemctl show -P NextElapseUSecRealtime rgs-regtest-freshness-check.timer").strip()
+    assert next_elapse not in ("", "n/a"), next_elapse
+
     server.succeed("systemctl start rgs-regtest.service")
     server.wait_for_unit("rgs-regtest.service")
     assert server.succeed("stat -c '%a %U' /run/rgs-regtest").split() == ["750", "rgs-regtest"]
@@ -292,6 +367,32 @@ in
     server.wait_until_succeeds(
         f"journalctl -u rgs-regtest _PID={pre_switch_pid} | grep -q 'Sleeping until next snapshot capture'",
         timeout=600,
+    )
+
+    server.succeed("journalctl --sync")
+    timer_ok_cursor = server.succeed(
+        "journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'"
+    ).strip()
+    last_trigger_ok = server.succeed(
+        "systemctl show -P LastTriggerUSec rgs-regtest-freshness-check.timer"
+    ).strip()
+    timer_ok_log = ""
+    for _ in range(60):
+        cur_trigger = server.succeed(
+            "systemctl show -P LastTriggerUSec rgs-regtest-freshness-check.timer"
+        ).strip()
+        if cur_trigger not in ("", "n/a", last_trigger_ok):
+            timer_ok_log = fc_journal(timer_ok_cursor)
+            if "Finished Check that rgs-regtest's snapshots are fresh." in timer_ok_log:
+                break
+        time.sleep(0.5)
+    assert "Finished Check that rgs-regtest's snapshots are fresh." in timer_ok_log, timer_ok_log
+    assert server.succeed("systemctl show -P Result rgs-regtest-freshness-check.service").strip() == "success"
+    assert server.succeed("systemctl show -P ExecMainStatus rgs-regtest-freshness-check.service").strip() == "0"
+    server.succeed(
+        "rm -f /run/systemd/system/rgs-regtest-freshness-check.timer.d/test-interval.conf && "
+        "rmdir /run/systemd/system/rgs-regtest-freshness-check.timer.d && "
+        "systemctl daemon-reload && systemctl restart rgs-regtest-freshness-check.timer"
     )
 
     server.succeed("systemd-analyze security --no-pager --threshold=11 rgs-regtest.service")

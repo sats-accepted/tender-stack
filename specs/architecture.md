@@ -460,10 +460,9 @@ network before starting any `vss-server-<net>`.
   completeness, and Fulcrum `dbMem` impact on initial sync time.
 - **Off-LAN TLS and test gaps.** Whether off-LAN Fulcrum, Esplora, or
   `node_exporter` deployments need built-in TLS and auth. Untested VM paths
-  include live ACME HTTP-01/DNS-01 issuance, broadcast calls over remote RPC
+  include live ACME HTTP-01/DNS-01 issuance and broadcast calls over remote RPC
   whitelists (`sendrawtransaction` for Esplora and Fulcrum, and
-  `submitpackage` for Fulcrum rest on source audit alone), and
-  `rgs-<net>-freshness-check.timer` continuing after a `Requisite=` miss.
+  `submitpackage` for Fulcrum rest on source audit alone).
 - **Health checks on service facts.** Whether `lsp status --check` should fail
   on service facts (such as an Esplora tip lagging `bitcoind`) once a monitor
   exists that can act on them.
