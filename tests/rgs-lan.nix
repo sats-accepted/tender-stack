@@ -34,6 +34,26 @@
         virtualisation.vlans = [ 2 ];
         environment.systemPackages = [ pkgs.curl ];
       };
+
+    lateBind =
+      { pkgs, ... }:
+      {
+        imports = [ module ];
+        virtualisation.vlans = [ ];
+        services.lsp.rgs.regtest = {
+          enable = true;
+          peers = [ "020000000000000000000000000000000000000000000000000000000000000000@127.0.0.1:9735" ];
+          bitcoind.remote = {
+            address = "127.0.0.1";
+            port = 18443;
+          };
+          http.enable = true;
+          bindAddress = "192.0.2.20";
+          firewall.managed = false;
+        };
+        systemd.services.rgs-regtest.enable = false;
+        environment.systemPackages = [ pkgs.curl ];
+      };
   };
 
   testScript =
@@ -62,5 +82,31 @@
       other.succeed("ping -c 1 -W 5 ${eth2}")
       status, _ = other.execute("curl -sS --connect-timeout 5 http://${eth2}:18011/snapshot/v2/0")
       assert status == 28, f"curl exited {status}"
+
+      with subtest("rgs-http recovers when its non-loopback address appears after boot"):
+          lateBind.wait_for_unit("multi-user.target")
+          lateBind.wait_until_succeeds(
+              "[ \"$(systemctl show -P SubState rgs-regtest-http.service)\" = auto-restart ]",
+              timeout=30,
+          )
+          state = lateBind.succeed(
+              "systemctl show -P ActiveState -P SubState rgs-regtest-http.service"
+          ).splitlines()
+          assert state == ["activating", "auto-restart"], state
+          journal = lateBind.succeed("journalctl -u rgs-regtest-http.service --no-pager")
+          assert "Cannot assign requested address" in journal, journal
+
+          lateBind.succeed(
+              "ip link add dummy0 type dummy"
+              " && ip addr add 192.0.2.20/24 dev dummy0"
+              " && ip link set dummy0 up"
+          )
+          lateBind.wait_until_succeeds("systemctl is-active rgs-regtest-http.service", timeout=60)
+          recovered = lateBind.succeed(
+              "systemctl show -P ActiveState -P SubState -P NRestarts rgs-regtest-http.service"
+          ).splitlines()
+          assert recovered[0] == "active" and recovered[1] == "running" and int(recovered[2]) >= 1, recovered
+          code = lateBind.succeed("curl -s -o /dev/null -w '%{http_code}' http://192.0.2.20:18011/")
+          assert code == "404", code
     '';
 }

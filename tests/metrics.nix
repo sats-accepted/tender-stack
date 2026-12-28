@@ -231,6 +231,24 @@ in
         };
         environment.systemPackages = [ pkgs.curl ];
       };
+
+    lateBind =
+      { pkgs, ... }:
+      {
+        imports = [ module ];
+        virtualisation.vlans = [ ];
+        services.lsp = {
+          status.enable = true;
+          metrics = {
+            enable = true;
+            nodeExporter = {
+              bind = "192.0.2.21";
+              firewall.managed = false;
+            };
+          };
+        };
+        environment.systemPackages = [ pkgs.curl ];
+      };
   };
 
   testScript =
@@ -421,5 +439,31 @@ in
       with subtest("the units' exposure"):
           for unit, threshold in [("lsp-node-exporter.service", 14), ("lsp-vmagent.service", 12)]:
               print(server.succeed(f"systemd-analyze security --no-pager --threshold={threshold} {shlex.quote(unit)}"))
+
+      with subtest("node_exporter recovers when its non-loopback address appears after boot"):
+          lateBind.wait_for_unit("multi-user.target")
+          lateBind.wait_until_succeeds(
+              "[ \"$(systemctl show -P SubState lsp-node-exporter.service)\" = auto-restart ]",
+              timeout=30,
+          )
+          state = lateBind.succeed(
+              "systemctl show -P ActiveState -P SubState lsp-node-exporter.service"
+          ).splitlines()
+          assert state == ["activating", "auto-restart"], state
+          journal = lateBind.succeed("journalctl -u lsp-node-exporter.service --no-pager")
+          assert "cannot assign requested address" in journal, journal
+
+          lateBind.succeed(
+              "ip link add dummy0 type dummy"
+              " && ip addr add 192.0.2.21/24 dev dummy0"
+              " && ip link set dummy0 up"
+          )
+          lateBind.wait_until_succeeds("systemctl is-active lsp-node-exporter.service", timeout=30)
+          recovered = lateBind.succeed(
+              "systemctl show -P ActiveState -P SubState -P NRestarts lsp-node-exporter.service"
+          ).splitlines()
+          assert recovered[0] == "active" and recovered[1] == "running" and int(recovered[2]) >= 1, recovered
+          body = lateBind.succeed("curl -sSf http://192.0.2.21:9100/metrics")
+          assert "node_cpu_seconds_total" in body, body
     '';
 }
