@@ -1,4 +1,4 @@
-//! Spec 12: the host behind the engine's effects: its commands, clock and state directory.
+//! Spec: specs/deployment-and-bootstrap.md: the host behind the engine's effects: its commands, clock and state directory.
 
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};

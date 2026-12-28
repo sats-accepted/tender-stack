@@ -1,4 +1,4 @@
-# Spec 06: Esplora, the module's assertions and the command line it writes, evaluated without a VM.
+# Spec: specs/architecture.md: Esplora, the module's assertions and the command line it writes, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;

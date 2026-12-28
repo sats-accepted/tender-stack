@@ -1,4 +1,4 @@
-# Spec 02: bitcoind, the module's assertions, evaluated without a VM.
+# Spec: specs/architecture.md: bitcoind, the module's assertions, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;

@@ -1,4 +1,4 @@
-# Spec 07: starts, stops and reaches the regtest guest; sourced after `vm`, the guest's runner, is set.
+# Spec: specs/architecture.md: starts, stops and reaches the regtest guest; sourced after `vm`, the guest's runner, is set.
 # shellcheck shell=bash
 
 usage() {

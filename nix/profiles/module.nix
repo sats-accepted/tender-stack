@@ -1,4 +1,4 @@
-# Spec 09: operator profiles, defaults for a hardened host and for the services a node, a wallet backend or an LSP runs.
+# Spec: specs/architecture.md: operator profiles, defaults for a hardened host and for the services a node, a wallet backend or an LSP runs.
 {
   config,
   lib,
@@ -72,7 +72,7 @@ let
 in
 {
   options.services.lsp.profiles = {
-    hardenedHost.enable = mkEnableOption "host hardening defaults: the firewall, spec 09's D-Bus restriction and kernel sysctls";
+    hardenedHost.enable = mkEnableOption "host hardening defaults: the firewall, the D-Bus restriction (specs/architecture.md) and kernel sysctls";
 
     privateNode = {
       enable = mkEnableOption "a private unannounced Lightning node: bitcoind and bare ldk-server without LSPS2";

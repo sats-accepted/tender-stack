@@ -1,4 +1,4 @@
-# Spec 05: the LSP's node, the module's assertions, option types and capabilities, evaluated without a VM.
+# Spec: specs/ldk-server-fork.md: the LSP's node, the module's assertions, option types and capabilities, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;

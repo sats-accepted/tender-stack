@@ -1,4 +1,4 @@
-# Spec 05: the LSP's node moves from the previous build to the package on its state directory, keeping its channels, balances and routing.
+# Spec: specs/ldk-server-fork.md: the LSP's node moves from the previous build to the package on its state directory, keeping its channels, balances and routing.
 {
   module,
   previous,
@@ -29,7 +29,7 @@ in
         # Base config runs package so server.crash()/start() boots the upgraded build directly onto the WAL database.
         inherit package;
         rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
-        # Spec 05's schedule.
+        # LSPS2 schedule (specs/ldk-server-fork.md).
         lsps2 = {
           enable = true;
           openingFeePpm = 10000;

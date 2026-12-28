@@ -1,4 +1,4 @@
-//! Spec 12: the progress that outlives a run, and the lock that keeps runs apart.
+//! Spec: specs/deployment-and-bootstrap.md: the progress that outlives a run, and the lock that keeps runs apart.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};

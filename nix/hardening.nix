@@ -1,4 +1,4 @@
-# Specs 01-07: the systemd hardening every unit here starts from; each adds what its service tolerates.
+# Spec: specs/architecture.md: the systemd hardening every unit here starts from; each adds what its service tolerates.
 {
   CapabilityBoundingSet = "";
   LimitCORE = 0;

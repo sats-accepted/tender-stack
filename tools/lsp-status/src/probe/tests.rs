@@ -1,4 +1,4 @@
-//! Spec 10: the shell's own failures: commands, the Esplora request and the update time.
+//! Spec: specs/deployment-and-bootstrap.md: the shell's own failures: commands, the Esplora request and the update time.
 
 use std::net::TcpListener;
 

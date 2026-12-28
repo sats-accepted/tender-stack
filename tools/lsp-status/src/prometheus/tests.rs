@@ -1,4 +1,4 @@
-//! Spec 10: the metrics written for a report, and what they leave out.
+//! Spec: specs/deployment-and-bootstrap.md: the metrics written for a report, and what they leave out.
 
 use super::*;
 use crate::manifest::{Kind, Service};

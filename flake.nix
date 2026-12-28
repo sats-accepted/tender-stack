@@ -207,7 +207,7 @@
             import ./tests/esplora-regtest.nix { module = self.nixosModules.esplora; }
           );
 
-          # Checks that nixpkgs' Fulcrum speaks the protocol range spec 03 requires.
+          # Checks that nixpkgs' Fulcrum speaks the protocol range specs/upstream-evidence.md records.
           fulcrum =
             pkgs.runCommand "fulcrum-protocol" { nativeBuildInputs = [ self.packages.${system}.fulcrum ]; }
               ''
@@ -600,13 +600,12 @@
               status=1
             fi
             for f in "''${files[@]}"; do
-              n=$(head -n 1 "$f" | sed -nE 's/^# Spec ([0-9]{2}): .+/\1/p')
-              set -- specs/"$n"-*.md
-              if [ -z "$n" ]; then
-                echo "$f: first line does not name its spec as '# Spec NN: ...'"
+              spec=$(head -n 1 "$f" | sed -nE 's|^# Spec: (specs/[a-z0-9-]+\.md): .+|\1|p')
+              if [ -z "$spec" ]; then
+                echo "$f: first line does not name its spec as '# Spec: specs/<name>.md: ...'"
                 status=1
-              elif [ ! -e "$1" ]; then
-                echo "$f: names spec $n, but there is no specs/$n-*.md"
+              elif [ ! -e "$spec" ]; then
+                echo "$f: names $spec, which does not exist"
                 status=1
               fi
             done

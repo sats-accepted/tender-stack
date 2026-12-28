@@ -1,4 +1,4 @@
-//! Spec 11: the questionnaire, over any input and output.
+//! Spec: specs/deployment-and-bootstrap.md: the questionnaire, over any input and output.
 
 use std::fmt;
 use std::io::{self, BufRead, Write};

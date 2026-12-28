@@ -1,4 +1,4 @@
-# Spec 11: what lsp.toml sets, what it refuses and how strictly it is typed, evaluated without a VM.
+# Spec: specs/deployment-and-bootstrap.md: what lsp.toml sets, what it refuses and how strictly it is typed, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;
@@ -114,7 +114,7 @@ let
     "lsp.toml: [${name}] is not allowed with profile = \"${profile}\": use wallet-backend or full-lsp, or remove it.";
   forked =
     profile:
-    "lsp.toml: [lsps2] is not allowed with profile = \"${profile}\": only full-lsp serves LSPS2. Switching an existing full-lsp node off the fork onto upstream ldk-server is untested and unsafe (specs/05-ldk-server.md), so a node that has run the fork keeps profile = \"full-lsp\".";
+    "lsp.toml: [lsps2] is not allowed with profile = \"${profile}\": only full-lsp serves LSPS2. Switching an existing full-lsp node off the fork onto upstream ldk-server is untested and unsafe (specs/ldk-server-fork.md), so a node that has run the fork keeps profile = \"full-lsp\".";
   clientTrustsRefusal = "lsp.toml: lsps2.client_trusts_lsp = true requires lsps2.existing_client_buys = \"open\" or \"splice_or_open\": unset, it is \"splice_or_fail\", which the build refuses with client_trusts_lsp on.";
   testnet4Rgs =
     key:

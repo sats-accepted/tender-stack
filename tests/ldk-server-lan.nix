@@ -1,4 +1,4 @@
-# Spec 05: the LSP's P2P port on a LAN, from either side of the firewall, with the admin API still on loopback alone.
+# Spec: specs/ldk-server-fork.md: the LSP's P2P port on a LAN, from either side of the firewall, with the admin API still on loopback alone.
 { module }:
 {
   name = "ldk-server-lan";

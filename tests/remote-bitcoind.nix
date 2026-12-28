@@ -1,4 +1,4 @@
-# Spec 03: Remote bitcoind, for specs 04-06 too: esplora and fulcrum over IPv6 RPC, ldk-server over IPv4 RPC, and rgs over IPv4 REST.
+# Spec: specs/architecture.md: Remote bitcoind across services: esplora and fulcrum over IPv6 RPC, ldk-server over IPv4 RPC, and rgs over IPv4 REST.
 { module }:
 let
   # Test-only node secrets; ids from `lightning-hsmtool getnodeid`.

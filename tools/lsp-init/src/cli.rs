@@ -1,4 +1,4 @@
-//! Spec 11: the command line of `lsp init` as a pure function of its arguments.
+//! Spec: specs/deployment-and-bootstrap.md: the command line of `lsp init` as a pure function of its arguments.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -213,7 +213,7 @@ Usage: lsp init <dir> [flags]
        lsp init --toml-only [path|-] [flags]
 
 Asks for a deployment and creates its repository in <dir>, or writes the
-lsp.toml of spec 11 alone, to lsp.toml unless a path or - for stdout is given.
+lsp.toml (specs/deployment-and-bootstrap.md) alone, to lsp.toml unless a path or - for stdout is given.
 Secrets are named by the path of a file outside /nix/store, never given.
 AI agents: run lsp skill first for the agent deployment workflow.
 

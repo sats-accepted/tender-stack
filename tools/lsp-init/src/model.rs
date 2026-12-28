@@ -1,4 +1,4 @@
-//! Spec 11: the values of `lsp.toml` that `lsp init` can write.
+//! Spec: specs/deployment-and-bootstrap.md: the values of `lsp.toml` that `lsp init` can write.
 
 use std::collections::BTreeMap;
 
@@ -274,7 +274,7 @@ pub struct WalletBackendConfig {
 }
 
 impl WalletBackendConfig {
-    /// Spec 09: RGS is on by default where it has public peers.
+    /// specs/architecture.md: RGS is on by default where it has public peers.
     pub fn rgs_on(&self, network: Network) -> bool {
         network != Network::Testnet4
             && self

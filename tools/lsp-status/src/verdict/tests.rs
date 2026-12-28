@@ -1,4 +1,4 @@
-//! Spec 10: the verdicts on what systemctl and busctl answer, the failures a VM does not produce included.
+//! Spec: specs/deployment-and-bootstrap.md: the verdicts on what systemctl and busctl answer, the failures a VM does not produce included.
 
 use super::*;
 

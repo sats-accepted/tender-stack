@@ -1,4 +1,4 @@
-# Spec 03: Fulcrum on mainnet over an offline bitcoind, on loopback by default, its database on a host's bind mount.
+# Spec: specs/architecture.md: Fulcrum on mainnet over an offline bitcoind, on loopback by default, its database on a host's bind mount.
 { module }:
 let
   database = "/var/lib/private/fulcrum-mainnet";

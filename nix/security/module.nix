@@ -1,4 +1,4 @@
-# Spec 09: host hardening options.
+# Spec: specs/architecture.md: host hardening options.
 {
   config,
   lib,

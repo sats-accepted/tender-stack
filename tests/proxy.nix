@@ -1,4 +1,4 @@
-# Spec 08: nginx TLS proxy VM test covering late bindAddresses, LoadCredential keys, VSS unbuffered streaming, IPv6 /64 rate limits, Esplora privacy, and direct RGS static serving.
+# Spec: specs/architecture.md: nginx TLS proxy VM test covering late bindAddresses, LoadCredential keys, VSS unbuffered streaming, IPv6 /64 rate limits, Esplora privacy, and direct RGS static serving.
 { module }:
 {
   name = "proxy";

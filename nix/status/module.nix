@@ -1,4 +1,4 @@
-# Spec 10: lsp status, one read-only command over the enabled services' units and state.
+# Spec: specs/deployment-and-bootstrap.md: lsp status, one read-only command over the enabled services' units and state.
 {
   config,
   lib,

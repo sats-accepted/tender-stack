@@ -1,4 +1,4 @@
-# Spec 11: the typed schema of lsp.toml and the cross-field rules its types cannot state.
+# Spec: specs/deployment-and-bootstrap.md: the typed schema of lsp.toml and the cross-field rules its types cannot state.
 { lib, options }:
 let
   inherit (lib) mkOption optional types;
@@ -238,7 +238,7 @@ in
     ++ rule (isFull && d.lsps2 == null) "profile = \"full-lsp\" requires [lsps2] with the fee terms."
     ++
       rule (isNode && d.lsps2 != null)
-        "[lsps2] is not allowed with profile = \"${profile}\": only full-lsp serves LSPS2. Switching an existing full-lsp node off the fork onto upstream ldk-server is untested and unsafe (specs/05-ldk-server.md), so a node that has run the fork keeps profile = \"full-lsp\"."
+        "[lsps2] is not allowed with profile = \"${profile}\": only full-lsp serves LSPS2. Switching an existing full-lsp node off the fork onto upstream ldk-server is untested and unsafe (specs/ldk-server-fork.md), so a node that has run the fork keeps profile = \"full-lsp\"."
     ++ rule (
       isWallet && d.lsps2 != null
     ) "[lsps2] is not allowed with profile = \"wallet-backend\": only full-lsp serves LSPS2. Remove it."

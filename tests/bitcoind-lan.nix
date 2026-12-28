@@ -1,4 +1,4 @@
-# Spec 02: bitcoind, mainnet's RPC and REST bound to a LAN address, reached from an allowed host and refused to another; regtest's bound to 0.0.0.0.
+# Spec: specs/architecture.md: bitcoind, mainnet's RPC and REST bound to a LAN address, reached from an allowed host and refused to another; regtest's bound to 0.0.0.0.
 { module }:
 let
   # Test-only: share/rpcauth/rpcauth.py probe test-only-password

@@ -1,4 +1,4 @@
-//! Specs 10, 11 and 12: `lsp`, one command over the deployment's tools.
+//! Spec: specs/deployment-and-bootstrap.md: `lsp`, one command over the deployment's tools.
 
 use std::ffi::OsString;
 use std::io::{self, Write as _};

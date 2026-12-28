@@ -1,4 +1,4 @@
-//! Spec 11: a `Deployment` as TOML 1.0, the same bytes for the same value.
+//! Spec: specs/deployment-and-bootstrap.md: a `Deployment` as TOML 1.0, the same bytes for the same value.
 
 use std::fmt::Write as _;
 
@@ -6,7 +6,7 @@ use crate::model::*;
 
 pub fn render(d: &Deployment) -> String {
     let mut out = Toml(String::from(
-        "# Written by lsp init (spec 11). Secrets are named by file path, never written here.\n\
+        "# Written by lsp init (specs/deployment-and-bootstrap.md). Secrets are named by file path, never written here.\n\
          schema_version = 1\n",
     ));
     out.string("profile", d.profile.kind().as_str());

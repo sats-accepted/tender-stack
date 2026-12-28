@@ -1,4 +1,4 @@
-# Spec 06: Esplora, one Blockstream electrs per network over services.lsp.bitcoind's RPC.
+# Spec: specs/architecture.md: Esplora, one Blockstream electrs per network over services.lsp.bitcoind's RPC.
 {
   config,
   lib,

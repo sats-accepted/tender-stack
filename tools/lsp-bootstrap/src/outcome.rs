@@ -1,4 +1,4 @@
-//! Spec 12: what `connect-peer` and `open-channel --wait` did, from how they ended.
+//! Spec: specs/deployment-and-bootstrap.md: what `connect-peer` and `open-channel --wait` did, from how they ended.
 
 use lsp_core::json::JsonValue;
 

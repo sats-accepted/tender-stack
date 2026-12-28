@@ -1,4 +1,4 @@
-# Specs 01, 03, 04, 05, 06: a TCP listener's options, host:port formatting, firewall rules, and assertions.
+# Spec: specs/architecture.md: a TCP listener's options, host:port formatting, firewall rules, and assertions.
 lib:
 let
   inherit (lib)

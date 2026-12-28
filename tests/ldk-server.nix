@@ -1,4 +1,4 @@
-# Spec 05: the LSP's node on regtest: it starts, follows bitcoind over its own RPC user, and keeps its seed and password to itself.
+# Spec: specs/ldk-server-fork.md: the LSP's node on regtest: it starts, follows bitcoind over its own RPC user, and keeps its seed and password to itself.
 { module }:
 let
   password = "test-only-password";

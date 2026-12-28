@@ -1,4 +1,4 @@
-# Spec 04: RGS, one rapid gossip sync server per network over services.lsp.bitcoind's REST, its v2 snapshots optionally served by nginx.
+# Spec: specs/architecture.md: RGS, one rapid gossip sync server per network over services.lsp.bitcoind's REST, its v2 snapshots optionally served by nginx.
 {
   config,
   lib,
@@ -38,7 +38,7 @@ let
       rgsNetwork = "bitcoin";
       # RGS README's demo port.
       httpPort = 8011;
-      # 1ml.com's channel-count ranking and each node's announced socket, 2026-12-02 (spec 04).
+      # 1ml.com's channel-count ranking and each node's announced socket, 2026-12-02 (specs/upstream-evidence.md).
       peers = [
         "02437c00ef5de2686a6bd60f8acb5c83d17010916010a15f479d5ef84c04f04485@67.208.234.136:9735"
         "027100442c3b79f606f80f322d98d499eefcb060599efc5d4ecb00209c2cb54190@3.230.33.224:9735"
@@ -54,7 +54,7 @@ let
     mutinynet = {
       rgsNetwork = "signet";
       httpPort = 38011;
-      # mutinynet.com's connectivity ranking and each node's announced socket, 2026-12-02 (spec 04).
+      # mutinynet.com's connectivity ranking and each node's announced socket, 2026-12-02 (specs/upstream-evidence.md).
       peers = [
         "02465ed5be53d04fde66c9418ff14a5f2267723810176c9212b722e542dc1afb1b@45.79.52.207:9735"
         "035a4e767bb1be29ed20219b40f07d9be03656a5f83485821878963c05290a877c@54.158.203.78:9746"

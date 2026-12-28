@@ -1,4 +1,4 @@
-//! Spec 11: where `lsp init` writes, checked in full before anything is written.
+//! Spec: specs/deployment-and-bootstrap.md: where `lsp init` writes, checked in full before anything is written.
 
 use std::ffi::OsStr;
 use std::fmt;

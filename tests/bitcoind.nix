@@ -1,4 +1,4 @@
-# Spec 02: bitcoind, a mainnet, a mutinynet and a regtest instance (nixpkgs' bitcoind, with its wallet, loaded once `wallet` is on) on one host, started offline at their genesis blocks,
+# Spec: specs/architecture.md: bitcoind, a mainnet, a mutinynet and a regtest instance (nixpkgs' bitcoind, with its wallet, loaded once `wallet` is on) on one host, started offline at their genesis blocks,
 # mainnet's block files on a disk of their own, its REST on and an RPC user, and mutinynet's user from a password file.
 { module }:
 let

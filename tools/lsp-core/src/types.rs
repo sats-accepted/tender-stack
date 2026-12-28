@@ -1,4 +1,4 @@
-//! Spec 11: the domain types of a deployment.
+//! Spec: specs/deployment-and-bootstrap.md: the domain types of a deployment.
 
 /// A fieldless enum and the word each variant is written as.
 #[macro_export]

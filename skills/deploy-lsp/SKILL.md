@@ -67,7 +67,7 @@ Stop and warn the person, and wait for an explicit yes, before any of these:
   because BOLT #2 fixes `announce_channel` when a channel opens.
 - Moving `full-lsp` to `private-node` or `routing-node` on the same network.
   The move runs upstream's node on state written by our fork, which is
-  untested and unsafe (spec 05). Pass `--allow-fork-downgrade` only after they accept that.
+  untested and unsafe (specs/ldk-server-fork.md). Pass `--allow-fork-downgrade` only after they accept that.
 - `inbound_splice_min_depth = 0`. The client cannot fee-bump its own splices.
 - `bitcoind.p2p.listen = true` without `bind`. Bitcoin Core then listens on
   every network interface.

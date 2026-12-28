@@ -1,6 +1,6 @@
 { sources }:
 pkgs: {
-  # Spec 02: stock Core, for mainnet.
+  # specs/architecture.md: stock Core, for mainnet.
   bitcoind = (pkgs.bitcoind.override { withWallet = false; }).overrideAttrs (
     finalAttrs: old: {
       passthru = old.passthru // {

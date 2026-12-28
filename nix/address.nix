@@ -1,4 +1,4 @@
-# Specs 01-06: pure IPv4/IPv6 address and CIDR parsing, normalization, and host:port formatting.
+# Spec: specs/architecture.md: pure IPv4/IPv6 address and CIDR parsing, normalization, and host:port formatting.
 lib:
 let
   inherit (lib)

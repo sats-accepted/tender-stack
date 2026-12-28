@@ -1,4 +1,4 @@
-//! Spec 11: what an existing `lsp.toml` says it deploys, and the fork-downgrade guard.
+//! Spec: specs/deployment-and-bootstrap.md: what an existing `lsp.toml` says it deploys, and the fork-downgrade guard.
 
 use std::fmt;
 use std::fs;
@@ -47,7 +47,7 @@ impl fmt::Display for ForkDowngrade {
         };
         write!(
             f,
-            "the existing file is {existing}: {} may run upstream's ldk-server over the state of our fork, which is untested and unsafe (spec 05)",
+            "the existing file is {existing}: {} may run upstream's ldk-server over the state of our fork, which is untested and unsafe (specs/ldk-server-fork.md)",
             self.target
         )
     }

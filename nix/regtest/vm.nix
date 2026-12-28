@@ -1,4 +1,4 @@
-# Spec 07: the regtest network as a QEMU guest on user networking, its export and SSH key shared with the launcher.
+# Spec: specs/architecture.md: the regtest network as a QEMU guest on user networking, its export and SSH key shared with the launcher.
 { modulesPath, ... }:
 {
   imports = [ "${modulesPath}/virtualisation/qemu-vm.nix" ];

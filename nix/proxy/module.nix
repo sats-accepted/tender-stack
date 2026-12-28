@@ -1,4 +1,4 @@
-# Spec 08: optional TLS reverse proxy (nginx + ACME) fronting VSS, Esplora, and RGS.
+# Spec: specs/architecture.md: optional TLS reverse proxy (nginx + ACME) fronting VSS, Esplora, and RGS.
 {
   config,
   lib,

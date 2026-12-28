@@ -1,4 +1,4 @@
-# Specs 01-06: pure unit tests for nix/address.nix.
+# Spec: specs/architecture.md: pure unit tests for nix/address.nix.
 { pkgs }:
 let
   inherit (pkgs) lib;

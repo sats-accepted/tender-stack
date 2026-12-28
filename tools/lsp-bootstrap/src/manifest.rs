@@ -1,4 +1,4 @@
-//! Spec 12: the host's manifest, which `nixosModules.deployment` writes.
+//! Spec: specs/deployment-and-bootstrap.md: the host's manifest, which `nixosModules.deployment` writes.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

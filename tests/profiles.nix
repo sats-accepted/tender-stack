@@ -1,4 +1,4 @@
-# Spec 09: a hardened host running the full LSP profile on regtest, with backups.
+# Spec: specs/architecture.md: a hardened host running the full LSP profile on regtest, with backups.
 { module }:
 {
   name = "profiles";

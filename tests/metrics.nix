@@ -1,4 +1,4 @@
-# Spec 13: metrics on the full LSP profile on regtest, scraped locally and pushed by vmagent to another host.
+# Spec: specs/architecture.md: metrics on the full LSP profile on regtest, scraped locally and pushed by vmagent to another host.
 { module }:
 let
   tokenFile = "/run/metrics-secrets/bearer-token";

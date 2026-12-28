@@ -1,4 +1,4 @@
-//! Spec 12: the effects of `lsp bootstrap`.
+//! Spec: specs/deployment-and-bootstrap.md: the effects of `lsp bootstrap`.
 
 use std::io::{self, Write as _};
 use std::process::ExitCode;

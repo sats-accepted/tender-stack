@@ -2,7 +2,7 @@
 name = "lsp-init"
 version = "0.1.0"
 edition = "2024"
-description = "Writes the lsp.toml of spec 11"
+description = "Writes the lsp.toml of specs/deployment-and-bootstrap.md"
 license = "MIT OR Apache-2.0"
 publish = false
 

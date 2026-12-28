@@ -1,4 +1,4 @@
-# Spec 01: VSS with backups on a second disk: writes before and after the base backup survive the cluster's loss, and VSS outlives the disk.
+# Spec: specs/architecture.md: VSS with backups on a second disk: writes before and after the base backup survive the cluster's loss, and VSS outlives the disk.
 { module }:
 let
   # Upstream's ping test bodies (.github/workflows/ping-tests.yml:60,64 at 406370659b56), and the same for k2 to k4:

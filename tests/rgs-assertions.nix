@@ -1,4 +1,4 @@
-# Spec 04: RGS, the module's assertions, regtest's missing peers and its package's place in the unit, evaluated without a VM.
+# Spec: specs/architecture.md: RGS, the module's assertions, regtest's missing peers and its package's place in the unit, evaluated without a VM.
 {
   pkgs,
   module,

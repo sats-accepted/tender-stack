@@ -1,4 +1,4 @@
-//! Spec 11: what `lsp init` says once it has written a deployment.
+//! Spec: specs/deployment-and-bootstrap.md: what `lsp init` says once it has written a deployment.
 
 use std::fmt::Write as _;
 use std::path::Path;

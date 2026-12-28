@@ -1,4 +1,4 @@
-# Spec 13: metrics' assertions and units, evaluated without a VM, and its binaries run on what Nix writes.
+# Spec: specs/architecture.md: metrics' assertions and units, evaluated without a VM, and its binaries run on what Nix writes.
 { pkgs, module }:
 let
   inherit (pkgs) lib;

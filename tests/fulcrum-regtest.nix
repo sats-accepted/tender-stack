@@ -1,4 +1,4 @@
-# Spec 03: Fulcrum on regtest follows the blocks a client mines.
+# Spec: specs/architecture.md: Fulcrum on regtest follows the blocks a client mines.
 { module }:
 {
   name = "fulcrum-regtest";

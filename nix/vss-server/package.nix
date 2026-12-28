@@ -1,4 +1,4 @@
-# Spec 01: VSS, vss-server built with signature auth alone.
+# Spec: specs/architecture.md: VSS, vss-server built with signature auth alone.
 {
   lib,
   rustPlatform,

@@ -1,4 +1,4 @@
-//! Spec 11: the effects of `lsp init`.
+//! Spec: specs/deployment-and-bootstrap.md: the effects of `lsp init`.
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};

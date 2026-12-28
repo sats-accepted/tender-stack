@@ -1,4 +1,4 @@
-# Spec 11: each profile's deployment file boots its services on regtest, healthy and on loopback alone.
+# Spec: specs/deployment-and-bootstrap.md: each profile's deployment file boots its services on regtest, healthy and on loopback alone.
 { module, upstreamPackage }:
 let
   node = configFile: {

@@ -1,4 +1,4 @@
-# Spec 01: VSS on a LAN, as the desktop runs it, with signed requests from either side of its firewall.
+# Spec: specs/architecture.md: VSS on a LAN, as the desktop runs it, with signed requests from either side of its firewall.
 { module }:
 let
   # Upstream's ping test bodies (.github/workflows/ping-tests.yml:60,64 at 406370659b56):

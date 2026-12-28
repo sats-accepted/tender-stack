@@ -1,4 +1,4 @@
-//! Spec 10: what the configuration enables, as written at build time.
+//! Spec: specs/deployment-and-bootstrap.md: what the configuration enables, as written at build time.
 
 use std::fmt;
 use std::io;

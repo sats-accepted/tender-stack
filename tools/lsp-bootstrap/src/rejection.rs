@@ -1,4 +1,4 @@
-//! Spec 12: what a counterparty's rejection says about its smallest channel.
+//! Spec: specs/deployment-and-bootstrap.md: what a counterparty's rejection says about its smallest channel.
 
 use lsp_core::keyword_enum;
 

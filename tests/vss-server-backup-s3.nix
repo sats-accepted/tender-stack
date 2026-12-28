@@ -1,4 +1,4 @@
-# Spec 01: VSS with encrypted pgBackRest backups to a local TLS S3 gateway (versitygw) under a non-default prefix.
+# Spec: specs/architecture.md: VSS with encrypted pgBackRest backups to a local TLS S3 gateway (versitygw) under a non-default prefix.
 { module }:
 let
   put1 = "0A0773746F726549641A150A026B3110FFFFFFFFFFFFFFFFFF011A046B317631";

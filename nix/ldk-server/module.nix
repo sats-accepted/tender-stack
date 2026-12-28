@@ -1,4 +1,4 @@
-# Spec 05: the LSP's Lightning node, LDK Server serving LSPS2 when lsps2.enable is on, one per network over services.lsp.bitcoind's RPC.
+# Spec: specs/ldk-server-fork.md: the LSP's Lightning node, LDK Server serving LSPS2 when lsps2.enable is on, one per network over services.lsp.bitcoind's RPC.
 {
   config,
   lib,
@@ -443,7 +443,7 @@ in
         );
         default = null;
         example = "/run/secrets/ldk-server-${name}-rpc-password";
-        description = "File holding the password of the node's bitcoind RPC user (`${user name}` locally, or `bitcoind.remote.user` when `bitcoind.remote` is set), readable by root; the unit loads it as a credential. When `bitcoind.remote` is set, this option must be non-null and no generator unit is created. Otherwise, when null, `${passwordUnit name}.service` generates a 32-byte random hex password once at `/var/lib/${passwordUnit name}/password` (mode 0600 inside a 0700 state directory), and local bitcoind derives the user's HMAC from it (spec 02).";
+        description = "File holding the password of the node's bitcoind RPC user (`${user name}` locally, or `bitcoind.remote.user` when `bitcoind.remote` is set), readable by root; the unit loads it as a credential. When `bitcoind.remote` is set, this option must be non-null and no generator unit is created. Otherwise, when null, `${passwordUnit name}.service` generates a 32-byte random hex password once at `/var/lib/${passwordUnit name}/password` (mode 0600 inside a 0700 state directory), and local bitcoind derives the user's HMAC from it (specs/architecture.md).";
       };
     };
 
@@ -622,7 +622,7 @@ in
         }
         {
           assertion = c.lsps2.enable || !has name "lsps2Service";
-          message = "services.lsp.ldk-server.${name}.lsps2.enable is off, but package serves LSPS2 (passthru.lsp.lsps2Service), and such a build refuses a config without [liquidity.lsps2_service]: set services.lsp.ldk-server.${name}.lsps2.enable = true for an existing LSPS2 node; switching an existing fork state directory to packages.ldk-server-upstream is untested and unsafe (specs/05-ldk-server.md).";
+          message = "services.lsp.ldk-server.${name}.lsps2.enable is off, but package serves LSPS2 (passthru.lsp.lsps2Service), and such a build refuses a config without [liquidity.lsps2_service]: set services.lsp.ldk-server.${name}.lsps2.enable = true for an existing LSPS2 node; switching an existing fork state directory to packages.ldk-server-upstream is untested and unsafe (specs/ldk-server-fork.md).";
         }
         {
           assertion = !c.lsps2.enable || c.lsps2.minPaymentSizeMsat <= c.lsps2.maxPaymentSizeMsat;
@@ -643,7 +643,7 @@ in
           c.lsps2.enable
           ||
             options.services.lsp.ldk-server.${name}.lsps2.${opt}.highestPrio >= (mkOptionDefault null).priority;
-        message = "services.lsp.ldk-server.${name}.lsps2.${opt} is set while lsps2.enable is off: set services.lsp.ldk-server.${name}.lsps2.enable = true for an existing LSPS2 node, or remove it if this node has never run the fork; switching an existing fork state directory to packages.ldk-server-upstream is untested and unsafe (specs/05-ldk-server.md).";
+        message = "services.lsp.ldk-server.${name}.lsps2.${opt} is set while lsps2.enable is off: set services.lsp.ldk-server.${name}.lsps2.enable = true for an existing LSPS2 node, or remove it if this node has never run the fork; switching an existing fork state directory to packages.ldk-server-upstream is untested and unsafe (specs/ldk-server-fork.md).";
       }) (filter (k: k != "enable") (attrNames options.services.lsp.ldk-server.${name}.lsps2))
       ++ map (k: {
         assertion = !c.lsps2.enable || c.lsps2.${k.option} == null || splices name;

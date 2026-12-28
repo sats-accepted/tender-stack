@@ -2,7 +2,7 @@
 name = "lsp-bootstrap"
 version = "0.1.0"
 edition = "2024"
-description = "Takes a freshly booted deployment to local readiness (spec 12)"
+description = "Takes a freshly booted deployment to local readiness (specs/deployment-and-bootstrap.md)"
 license = "MIT OR Apache-2.0"
 publish = false
 

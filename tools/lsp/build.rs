@@ -1,4 +1,4 @@
-//! Spec 11: where `lsp skill`'s text is read from at build time.
+//! Spec: specs/deployment-and-bootstrap.md: where `lsp skill`'s text is read from at build time.
 
 use std::env;
 

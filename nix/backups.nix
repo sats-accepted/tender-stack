@@ -1,4 +1,4 @@
-# Specs 01, 04: one host's backup repositories, kept apart from each other, from every service's state or blocks directory, and from per-unit paths.
+# Spec: specs/architecture.md: one host's backup repositories, kept apart from each other, from every service's state or blocks directory, and from per-unit paths.
 { config, lib, ... }:
 let
   inherit (lib)

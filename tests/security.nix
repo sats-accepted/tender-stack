@@ -1,4 +1,4 @@
-# Spec 09: who may list processes over D-Bus, with the option off and on.
+# Spec: specs/architecture.md: who may list processes over D-Bus, with the option off and on.
 { module }:
 let
   node =

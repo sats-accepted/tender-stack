@@ -1,4 +1,4 @@
-# Spec 09: the D-Bus process listing option, evaluated without a VM.
+# Spec: specs/architecture.md: the D-Bus process listing option, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;

@@ -1,4 +1,4 @@
-# Spec 01: a service's own PostgreSQL unit, reached only through its socket directory with peer auth, and its optional pgBackRest backups.
+# Spec: specs/architecture.md: a service's own PostgreSQL unit, reached only through its socket directory with peer auth, and its optional pgBackRest backups.
 {
   lib,
   pkgs,
@@ -232,7 +232,7 @@ in
         [ -e ${dataDir}/PG_VERSION ] && exit 0
         for old in ${legacyStateDir}/*/PG_VERSION; do
           if [ -e "$old" ]; then
-            echo "${name}: $old holds a legacy singleton cluster from ${legacyStateDir}; migrate it per specs/01-vss.md before starting ${name}" >&2
+            echo "${name}: $old holds a legacy singleton cluster from ${legacyStateDir}; migrate it per specs/architecture.md before starting ${name}" >&2
             exit 1
           fi
         done
@@ -262,7 +262,7 @@ in
         SQL
       '';
 
-      # Until its first checkpoint after a start, PostgreSQL forces no archive_timeout switch (spec 01).
+      # Until its first checkpoint after a start, PostgreSQL forces no archive_timeout switch (specs/upstream-evidence.md).
       wakeCheckpointer = pkgs.writeShellScript "${name}-checkpoint" ''
         psql --host=${socketDir} --dbname=postgres --no-psqlrc --set=ON_ERROR_STOP=1 --command=CHECKPOINT
       '';

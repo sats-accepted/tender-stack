@@ -1,4 +1,4 @@
-# Spec 08: proxy module assertions, ACME modes, secret-path checks, and nginx unit wiring, evaluated without a VM.
+# Spec: specs/architecture.md: proxy module assertions, ACME modes, secret-path checks, and nginx unit wiring, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;

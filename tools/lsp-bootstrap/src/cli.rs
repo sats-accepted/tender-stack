@@ -1,4 +1,4 @@
-//! Spec 12: what a command line asks of a run.
+//! Spec: specs/deployment-and-bootstrap.md: what a command line asks of a run.
 
 use std::path::PathBuf;
 

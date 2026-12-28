@@ -1,4 +1,4 @@
-//! Spec 12: the stages, and what each observation does to the saved state.
+//! Spec: specs/deployment-and-bootstrap.md: the stages, and what each observation does to the saved state.
 //! Every effect goes through [`Effects`], so the rules here run without a host.
 
 use std::collections::BTreeSet;

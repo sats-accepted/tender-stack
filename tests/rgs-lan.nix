@@ -1,4 +1,4 @@
-# Spec 04: RGS's snapshots served on a LAN, from either side of the firewall.
+# Spec: specs/architecture.md: RGS's snapshots served on a LAN, from either side of the firewall.
 { module }:
 {
   name = "rgs-lan";

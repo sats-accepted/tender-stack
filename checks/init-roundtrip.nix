@@ -1,4 +1,4 @@
-# Spec 11: the built lsp init writes the fixtures, refuses what tests/init-scenarios.nix says and scaffolds a repository.
+# Spec: specs/deployment-and-bootstrap.md: the built lsp init writes the fixtures, refuses what tests/init-scenarios.nix says and scaffolds a repository.
 { pkgs, lsp }:
 let
   inherit (pkgs) lib;

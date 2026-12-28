@@ -1,4 +1,4 @@
-# Spec 05: the node, LDK Server built from a pinned source, with or without LSPS2 service.
+# Spec: specs/ldk-server-fork.md: the node, LDK Server built from a pinned source, with or without LSPS2 service.
 {
   lib,
   rustPlatform,

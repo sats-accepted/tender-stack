@@ -1,4 +1,4 @@
-# Spec 12: lsp bootstrap takes a full-lsp on regtest through two channel opens to ready, and a wallet-backend to ready at once.
+# Spec: specs/deployment-and-bootstrap.md: lsp bootstrap takes a full-lsp on regtest through two channel opens to ready, and a wallet-backend to ready at once.
 { module, ldkServer }:
 let
   # An LDK peer on its own bitcoind, which follows the node's chain.

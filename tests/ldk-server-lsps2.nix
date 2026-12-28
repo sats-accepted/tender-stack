@@ -1,4 +1,4 @@
-# Spec 05: the LSP serves LSPS2 on regtest to an LDK Node client: LSPS0 discovery, JIT invoices, a zero-conf open, splices, a force-close.
+# Spec: specs/ldk-server-fork.md: the LSP serves LSPS2 on regtest to an LDK Node client: LSPS0 discovery, JIT invoices, a zero-conf open, splices, a force-close.
 { module, package }:
 let
   password = "test-only-password";
@@ -31,7 +31,7 @@ in
         enable = true;
         alias = "lsp-regtest";
         rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
-        # Spec 05's schedule.
+        # LSPS2 schedule (specs/ldk-server-fork.md).
         lsps2 = {
           enable = true;
           openingFeePpm = 10000;
@@ -309,14 +309,14 @@ in
             r"INFO .*LSPS2 buy [0-9]+ served \(splice\): needed=2000sats, confirmed_unlocked=0sats \(count=0, largest=0sats\)$",
         )
         wait_log("ldk-server-regtest", "to our peer upon exchanging tx_signatures")
-        # ldk-node locks a trusted peer's splices on a zero-conf channel at once (spec 05, External evidence).
+        # ldk-node locks a trusted peer's splices on a zero-conf channel at once (specs/upstream-evidence.md).
         wait_log("ldk-client", "to our peer upon exchanging tx_signatures")
         splice = broadcast_splice(1)
         fee, change = splice_tx(splice)
         assert outcome(payment) == "SUCCEEDED"
         assert int(server.succeed("bitcoin-cli-regtest getblockcount")) == height
         mine_with(splice, 6)
-        # The channel grows 2 sat beyond the LSP's amount (spec 05, External evidence).
+        # The channel grows 2 sat beyond the LSP's amount (specs/upstream-evidence.md).
         assert splice_amounts(1, 2000) == (2000, 2002)
         assert fee == 251, fee
         channel = the_channel()

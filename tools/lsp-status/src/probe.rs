@@ -1,4 +1,4 @@
-//! Spec 10: the thin shell that asks systemd and the services.
+//! Spec: specs/deployment-and-bootstrap.md: the thin shell that asks systemd and the services.
 
 use std::fs::File;
 use std::io::{self, Read, Write as _};

@@ -1,4 +1,4 @@
-# Spec 10: what lsp status's manifest lists, evaluated without a VM, and that the built command reads it.
+# Spec: specs/deployment-and-bootstrap.md: what lsp status's manifest lists, evaluated without a VM, and that the built command reads it.
 { pkgs, module }:
 let
   inherit (pkgs) lib;

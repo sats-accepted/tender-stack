@@ -1,4 +1,4 @@
-# Spec 04: RGS on regtest, taking a public channel's gossip from a CLN node and writing a v2 snapshot of it.
+# Spec: specs/architecture.md: RGS on regtest, taking a public channel's gossip from a CLN node and writing a v2 snapshot of it.
 { module }:
 let
   # Test-only node secrets; ids from `lightning-hsmtool getnodeid`.

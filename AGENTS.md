@@ -23,14 +23,21 @@ is permanent: files, commit messages and their history.
 - Code from elsewhere enters only under a license compatible with this
   repository's, and its commit names the source.
 
-`specs/` holds one spec per service, following `specs/template.md` (UK
-spelling, sentence-case headings): what its module guarantees, its
-failure modes, its boundaries and constraints, and the `External
-evidence` it rests on. Read the owning spec before changing a service;
-its module, package and test each name the spec in their first line. A
-spec's rules are what the module must do: a change that alters one on
-purpose changes the spec in the same commit, and code that breaks one by
-accident is a bug. A spec describes behaviour, never progress.
+`specs/` holds four contract documents (UK spelling, sentence-case headings):
+`specs/architecture.md` (cross-service boundaries, networking, security,
+backups, regtest, profiles and metrics), `specs/ldk-server-fork.md` (the
+LDK Server fork, LSPS2 contract and upgrade/downgrade safety),
+`specs/deployment-and-bootstrap.md` (`lsp.toml`, `lsp init`, `lsp status`
+and `lsp bootstrap`), and `specs/upstream-evidence.md` (pinned external and
+third-party facts). NixOS `mkOption` descriptions, `assertions`, and
+`tests/*.nix` own per-service options and wiring; `specs/` owns
+cross-service boundaries, safety and protocol invariants, CLI contracts, and
+pinned upstream evidence. Read the owning spec before changing a service;
+its module, package and test each name the spec in their first line
+(`# Spec: specs/<name>.md: ...`). A spec's rules are what the module must
+do: a change that alters one on purpose changes the spec in the same commit,
+and code that breaks one by accident is a bug. A spec describes behaviour,
+never progress.
 
 `PLAN.md` (what ships next) sits at the root, untracked, because it decays
 on purpose. Ticking a step or rewriting the plan is an edit, never a
@@ -83,7 +90,7 @@ The host, production and every `deployed` ref stay the maintainer's:
   `0600`) when the module also keeps an explicit file option for external
   secret managers.
 - **Split evidence by who owns the truth.**
-  - *Spec `External evidence`:* external and third-party facts that code
+  - *`specs/upstream-evidence.md`:* external and third-party facts that code
     cannot show (pinned upstream or fork internals, config keys,
     defaults, feature flags, nixpkgs quirks, protocol quotes, systemd or
     kernel behaviour). Group by dependency
@@ -103,8 +110,8 @@ The host, production and every `deployed` ref stay the maintainer's:
     untested gaps to `Open questions` or `Failure modes`.
 - **Verify protocol facts with the `bkb` MCP tool.** BIPs, BOLTs, bLIPs, and
   LSPS specs in full text. Check any Lightning or Bitcoin claim there before
-  relying on it and quote the spec text with its section in `External
-  evidence`.
+  relying on it and quote the spec text with its section in
+  `specs/upstream-evidence.md`.
 
 ## Style
 - Nix formatted by `nixfmt`, linted by `statix` and `deadnix`, all enforced by

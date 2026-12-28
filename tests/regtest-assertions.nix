@@ -1,4 +1,4 @@
-# Spec 07: the regtest profile's assertions and the settings it fixes, evaluated without a VM.
+# Spec: specs/architecture.md: the regtest profile's assertions and the settings it fixes, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;
@@ -191,7 +191,7 @@ let
         bind = [ ];
       };
     };
-    # Spec 05's schedule, with its splice defaults.
+    # LSPS2 schedule (specs/ldk-server-fork.md), with its splice defaults.
     testStagingTerms = {
       expr = {
         inherit (lsps2)

@@ -1,4 +1,4 @@
-# Spec 03: Fulcrum, the module's assertions and its package's place in the unit, evaluated without a VM.
+# Spec: specs/architecture.md: Fulcrum, the module's assertions and its package's place in the unit, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;
@@ -24,7 +24,7 @@ let
       ) (configWith settings).assertions
     );
 
-  # A build without meta.mainProgram, matching spec 03's bin/Fulcrum contract.
+  # A build without meta.mainProgram, matching the bin/Fulcrum contract (specs/upstream-evidence.md).
   stand-in = pkgs.runCommand "fulcrum" { } "mkdir -p $out/bin && touch $out/bin/Fulcrum";
 
   wrong = lib.runTests {

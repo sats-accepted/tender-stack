@@ -1,4 +1,4 @@
-# Specs 01, 04: create-only mount points and nscd runtime preservation for local resolver masking.
+# Spec: specs/architecture.md: create-only mount points and nscd runtime preservation for local resolver masking.
 {
   key = "lsp#resolver-mask";
   _file = ./resolver-mask.nix;

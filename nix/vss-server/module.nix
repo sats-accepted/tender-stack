@@ -1,4 +1,4 @@
-# Spec 01: VSS, one vss-server instance per network with its own PostgreSQL.
+# Spec: specs/architecture.md: VSS, one vss-server instance per network with its own PostgreSQL.
 {
   config,
   lib,
@@ -41,7 +41,7 @@ let
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
 
-  # With the jwt feature, this key switches vss-server from signatures to JWT (spec 01).
+  # With the jwt feature, this key switches vss-server from signatures to JWT (specs/architecture.md).
   jwtKey = "VSS_JWT_RSA_PEM";
   mentions = values: lib.any (v: lib.hasInfix jwtKey (toString v)) (lib.toList values);
   # NixOS drops a null value from the unit (nixos/lib/systemd-lib.nix:792-797, nixpkgs 3457b69a).
@@ -101,7 +101,7 @@ in
     ../backups.nix
     ../resolver-mask.nix
     (mkRemovedOptionModule [ "services" "vss-server" ]
-      "Use services.lsp.vss-server.<network> (mainnet, regtest, mutinynet, testnet4, or signet) instead; see specs/01-vss.md for migrating an existing cluster."
+      "Use services.lsp.vss-server.<network> (mainnet, regtest, mutinynet, testnet4, or signet) instead; see specs/architecture.md for migrating an existing cluster."
     )
     {
       options.services.lsp.vss-server = mapAttrs (

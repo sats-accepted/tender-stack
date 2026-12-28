@@ -1,4 +1,4 @@
-# Spec 01: VSS per-network coexistence, request-body limit, hardening, and live-switch migration.
+# Spec: specs/architecture.md: VSS per-network coexistence, request-body limit, hardening, and live-switch migration.
 { module }:
 let
   # Upstream's ping test bodies (.github/workflows/ping-tests.yml:60,64 at 406370659b56):
@@ -283,10 +283,10 @@ in
         migrate.succeed("touch /var/backups/vss-legacy/marker")
         orig_owner = migrate.succeed("stat -c '%u:%g' /var/backups/vss-legacy").strip()
 
-        # Spec 01 migration, step 1
+        # VSS migration (specs/architecture.md), step 1
         migrate.succeed("systemctl stop vss-server.service")
 
-        # Spec 01 migration, step 2
+        # VSS migration (specs/architecture.md), step 2
         migrate.succeed(
             "PG_BIN=$(dirname \"$(readlink -f \"/proc/$(systemctl show -P MainPID vss-postgresql)/exe\")\") && "
             "(umask 077; runuser -u vss-postgresql -- \"$PG_BIN/pg_dump\" --host=/run/vss-postgresql "
@@ -294,21 +294,21 @@ in
         )
         assert migrate.succeed("stat -c %a /root/vss-migration.sql").strip() == "600"
 
-        # Spec 01 migration, step 3
+        # VSS migration (specs/architecture.md), step 3
         migrate.succeed("systemctl stop vss-postgresql.service")
 
-        # Spec 01 migration, step 4
+        # VSS migration (specs/architecture.md), step 4
         rc, out = migrate.execute("/run/current-system/specialisation/migrated/bin/switch-to-configuration test")
         assert rc != 0, f"switch succeeded despite legacy cluster: {out}"
         migrate.succeed("journalctl -u vss-regtest-postgresql | grep -q '/var/lib/vss-postgresql'")
-        migrate.succeed("journalctl -u vss-regtest-postgresql | grep -q 'specs/01-vss.md'")
+        migrate.succeed("journalctl -u vss-regtest-postgresql | grep -q 'specs/architecture.md'")
         migrate.fail("test -e /var/lib/vss-regtest-postgresql/18/PG_VERSION")
         migrate.fail("test -e /var/backups/vss-regtest")
         assert migrate.succeed("stat -c '%u:%g' /var/backups/vss-legacy").strip() == orig_owner
         migrate.succeed("test -e /var/backups/vss-legacy/marker")
         assert migrate.succeed("ss -Hltn 'sport = :8080'").strip() == ""
 
-        # Spec 01 migration, step 5
+        # VSS migration (specs/architecture.md), step 5
         migrate.succeed(
             "systemctl stop vss-server-regtest.service vss-regtest-postgresql.service && "
             "mv /var/lib/vss-postgresql /root/vss-postgresql.pre-network.bak && "
@@ -316,14 +316,14 @@ in
             "systemctl start vss-regtest-postgresql.service"
         )
 
-        # Spec 01 migration, step 6
+        # VSS migration (specs/architecture.md), step 6
         migrate.succeed(
             "PG_BIN=$(dirname \"$(readlink -f \"/proc/$(systemctl show -P MainPID vss-regtest-postgresql)/exe\")\") && "
             "runuser -u vss-regtest -- \"$PG_BIN/psql\" --host=/run/vss-regtest-postgresql "
             "--dbname=vss_regtest --single-transaction --set=ON_ERROR_STOP=1 < /root/vss-migration.sql"
         )
 
-        # Spec 01 migration, step 7
+        # VSS migration (specs/architecture.md), step 7
         import json
         migrate.succeed("systemctl start vss-server-regtest.service")
         migrate.wait_for_open_port(8080)

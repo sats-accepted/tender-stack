@@ -1,4 +1,4 @@
-# Spec 05: the node on upstream LDK Server without LSPS2, on regtest: it starts with no LSPS2 section and follows bitcoind.
+# Spec: specs/ldk-server-fork.md: the node on upstream LDK Server without LSPS2, on regtest: it starts with no LSPS2 section and follows bitcoind.
 { module, package }:
 {
   name = "ldk-server-upstream";

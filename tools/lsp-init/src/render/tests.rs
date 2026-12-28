@@ -4,7 +4,7 @@ fn s(v: &str) -> String {
     v.to_owned()
 }
 
-const HEADER: &str = "# Written by lsp init (spec 11). Secrets are named by file path, never written here.\n\
+const HEADER: &str = "# Written by lsp init (specs/deployment-and-bootstrap.md). Secrets are named by file path, never written here.\n\
                       schema_version = 1\n";
 
 fn deployment(network: Network, profile: ProfileConfig) -> Deployment {

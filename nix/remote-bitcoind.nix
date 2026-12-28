@@ -1,4 +1,4 @@
-# Specs 03, 04, 05, 06: remote bitcoind option schema for RPC and REST consumers.
+# Spec: specs/architecture.md: remote bitcoind option schema for RPC and REST consumers.
 lib:
 let
   inherit (lib)

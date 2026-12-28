@@ -1,4 +1,4 @@
-# Spec 06: Esplora on regtest answers, from across its firewall, every path an ldk-node client calls.
+# Spec: specs/architecture.md: Esplora on regtest answers, from across its firewall, every path an ldk-node client calls.
 { module }:
 {
   name = "esplora-regtest";

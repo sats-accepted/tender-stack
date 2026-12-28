@@ -1,4 +1,4 @@
-//! Specs 11 and 12: command line errors that never repeat what was typed.
+//! Spec: specs/deployment-and-bootstrap.md: command line errors that never repeat what was typed.
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -101,7 +101,7 @@ pub fn failure(kind: &'static str, message: &str) -> Json {
 pub fn refuse(error: &clap::Error, args: &[OsString]) -> ExitCode {
     let refusal = describe(error, args);
     let wants_json = lsp_init::cli::wants_json(args);
-    // `lsp bootstrap` keeps the error object of spec 12.
+    // `lsp bootstrap` keeps the error object of specs/deployment-and-bootstrap.md.
     let bootstrap = args.first().is_some_and(|a| a == "bootstrap");
     let report = || {
         if bootstrap {

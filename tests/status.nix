@@ -1,4 +1,4 @@
-# Spec 10: lsp status on the full LSP profile on regtest, healthy and with each failure it must report.
+# Spec: specs/deployment-and-bootstrap.md: lsp status on the full LSP profile on regtest, healthy and with each failure it must report.
 { module }:
 let
   disk = "/mnt/backup";

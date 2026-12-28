@@ -1,4 +1,4 @@
-//! Spec 12: every way a run ends other than ready or paused.
+//! Spec: specs/deployment-and-bootstrap.md: every way a run ends other than ready or paused.
 
 use std::fmt;
 use std::path::PathBuf;

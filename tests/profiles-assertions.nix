@@ -1,4 +1,4 @@
-# Spec 09: what the profiles set, what yields to the host and what they refuse, evaluated without a VM.
+# Spec: specs/architecture.md: what the profiles set, what yields to the host and what they refuse, evaluated without a VM.
 {
   pkgs,
   module,

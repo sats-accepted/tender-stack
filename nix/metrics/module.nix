@@ -1,4 +1,4 @@
-# Spec 13: metrics, node_exporter over lsp status's textfile and an optional vmagent that pushes them.
+# Spec: specs/architecture.md: metrics, node_exporter over lsp status's textfile and an optional vmagent that pushes them.
 {
   config,
   lib,

@@ -1,4 +1,4 @@
-//! Spec 11: a directory for one unit test, removed when dropped.
+//! Spec: specs/deployment-and-bootstrap.md: a directory for one unit test, removed when dropped.
 
 use std::fs;
 use std::path::{Path, PathBuf};

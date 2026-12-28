@@ -1,4 +1,4 @@
-//! Spec 11: what `lsp init` leaves on disk and how it exits.
+//! Spec: specs/deployment-and-bootstrap.md: what `lsp init` leaves on disk and how it exits.
 
 use std::fs;
 use std::path::PathBuf;
@@ -378,7 +378,7 @@ fn json_errors_keep_the_exit_status() {
         &scaffold("private-node", &["--json", "--force"]),
         1,
         "downgrade",
-        r#"{"code":"fork_downgrade","field":null,"message":"refusing to replace repo/lsp.toml: the existing file is full-lsp: private-node may run upstream's ldk-server over the state of our fork, which is untested and unsafe (spec 05). Pass --allow-fork-downgrade to write it anyway"}"#,
+        r#"{"code":"fork_downgrade","field":null,"message":"refusing to replace repo/lsp.toml: the existing file is full-lsp: private-node may run upstream's ldk-server over the state of our fork, which is untested and unsafe (specs/ldk-server-fork.md). Pass --allow-fork-downgrade to write it anyway"}"#,
     );
     failed(
         &scaffold("full-lsp", &["--json"]),

@@ -1,4 +1,4 @@
-# Spec 03: Fulcrum, one Electrum server per network over services.lsp.bitcoind.
+# Spec: specs/architecture.md: Fulcrum, one Electrum server per network over services.lsp.bitcoind.
 {
   config,
   lib,

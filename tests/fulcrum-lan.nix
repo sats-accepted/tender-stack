@@ -1,4 +1,4 @@
-# Spec 03: Fulcrum on a LAN over an offline mutinynet bitcoind, queried from either side of its firewall.
+# Spec: specs/architecture.md: Fulcrum on a LAN over an offline mutinynet bitcoind, queried from either side of its firewall.
 { module }:
 {
   name = "fulcrum-lan";

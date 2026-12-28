@@ -1,4 +1,4 @@
-//! Spec 10: the pure core: what the host's answers mean and how the report is written.
+//! Spec: specs/deployment-and-bootstrap.md: the pure core: what the host's answers mean and how the report is written.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};

@@ -7,25 +7,25 @@ desktop and a dedicated host run the same configuration.
 
 | Service | Upstream | Module | Spec | Caller |
 | ------- | -------- | ------ | ---- | ------ |
-| VSS | [lightningdevkit/vss-server](https://github.com/lightningdevkit/vss-server) | `nixosModules.vss-server` | [01](specs/01-vss.md) | ldk-node clients |
-| bitcoind | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin), with [a signet block-time patch](https://github.com/amackillop/bitcoin/commit/98946bed9e20b860f89aef39133563d1d863bfc4) for mutinynet | `nixosModules.bitcoind` | [02](specs/02-bitcoind.md) | local and remote chain clients |
-| Fulcrum | [cculianu/Fulcrum](https://github.com/cculianu/Fulcrum) | `nixosModules.fulcrum` | [03](specs/03-fulcrum.md) | Electrum clients on the LAN |
-| RGS | [lightningdevkit/rapid-gossip-sync-server](https://github.com/lightningdevkit/rapid-gossip-sync-server), from [our fork's branch `lsp`](https://github.com/amackillop/rapid-gossip-sync-server/tree/lsp) with [a v2 reference-timestamp fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e) and [a cached-graph restart fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/79588567ef50b50bbe69a6e6480f857fd47685e5) | `nixosModules.rgs` | [04](specs/04-rgs.md) | ldk-node clients whose chain source cannot verify gossip |
-| LSP node | [lightningdevkit/ldk-server](https://github.com/lightningdevkit/ldk-server) (default); with `lsps2.enable = true`, [our fork's tag `tender-lsp-5`](https://github.com/amackillop/ldk-server/tree/tender-lsp-5) with LSPS2 splice-in | `nixosModules.ldk-server` | [05](specs/05-ldk-server.md) | ldk-node clients using LSPS2 |
-| Esplora | [Blockstream/electrs](https://github.com/Blockstream/electrs), new-index | `nixosModules.esplora` | [06](specs/06-esplora.md) | Esplora clients on the LAN (ldk-node) |
-| Regtest network | the modules above, on regtest | `nixosModules.regtest` | [07](specs/07-regtest.md) | a client's end-to-end tests |
-| Proxy | `nginx` + `security.acme` (nixpkgs) | `nixosModules.proxy` | [08](specs/08-proxy.md) | TLS clients reaching VSS, Esplora, or RGS |
-| Host hardening | `dbus-broker` policy (nixpkgs) | `nixosModules.security` | [09](specs/09-profiles.md) | hosts running the services |
-| Profiles | the modules above | `nixosModules.profiles` | [09](specs/09-profiles.md) | hosts running the services |
-| Status | `lsp status`, which reads systemd and the services | `nixosModules.status` | [10](specs/10-status.md) | operators and monitors |
-| Metrics | `node_exporter` and `vmagent` (nixpkgs) | `nixosModules.metrics` | [13](specs/13-metrics.md) | a Prometheus server or remote write endpoint |
-| Deployment | one typed `lsp.toml` that configures the profiles and services | `nixosModules.deployment` | [11](specs/11-deployment.md) | operators describing a host without Nix options |
-| Bootstrap | `lsp bootstrap`, which uses `lsp status`, bitcoind and LDK Server | `nixosModules.deployment` | [12](specs/12-bootstrap.md) | operators bringing a booted host to ready |
+| VSS | [lightningdevkit/vss-server](https://github.com/lightningdevkit/vss-server) | `nixosModules.vss-server` | [architecture](specs/architecture.md) | ldk-node clients |
+| bitcoind | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin), with [a signet block-time patch](https://github.com/amackillop/bitcoin/commit/98946bed9e20b860f89aef39133563d1d863bfc4) for mutinynet | `nixosModules.bitcoind` | [architecture](specs/architecture.md) | local and remote chain clients |
+| Fulcrum | [cculianu/Fulcrum](https://github.com/cculianu/Fulcrum) | `nixosModules.fulcrum` | [architecture](specs/architecture.md) | Electrum clients on the LAN |
+| RGS | [lightningdevkit/rapid-gossip-sync-server](https://github.com/lightningdevkit/rapid-gossip-sync-server), from [our fork's branch `lsp`](https://github.com/amackillop/rapid-gossip-sync-server/tree/lsp) with [a v2 reference-timestamp fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e) and [a cached-graph restart fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/79588567ef50b50bbe69a6e6480f857fd47685e5) | `nixosModules.rgs` | [architecture](specs/architecture.md) | ldk-node clients whose chain source cannot verify gossip |
+| LSP node | [lightningdevkit/ldk-server](https://github.com/lightningdevkit/ldk-server) (default); with `lsps2.enable = true`, [our fork's tag `tender-lsp-5`](https://github.com/amackillop/ldk-server/tree/tender-lsp-5) with LSPS2 splice-in | `nixosModules.ldk-server` | [ldk-server-fork](specs/ldk-server-fork.md) | ldk-node clients using LSPS2 |
+| Esplora | [Blockstream/electrs](https://github.com/Blockstream/electrs), new-index | `nixosModules.esplora` | [architecture](specs/architecture.md) | Esplora clients on the LAN (ldk-node) |
+| Regtest network | the modules above, on regtest | `nixosModules.regtest` | [architecture](specs/architecture.md) | a client's end-to-end tests |
+| Proxy | `nginx` + `security.acme` (nixpkgs) | `nixosModules.proxy` | [architecture](specs/architecture.md) | TLS clients reaching VSS, Esplora, or RGS |
+| Host hardening | `dbus-broker` policy (nixpkgs) | `nixosModules.security` | [architecture](specs/architecture.md) | hosts running the services |
+| Profiles | the modules above | `nixosModules.profiles` | [architecture](specs/architecture.md) | hosts running the services |
+| Status | `lsp status`, which reads systemd and the services | `nixosModules.status` | [deployment-and-bootstrap](specs/deployment-and-bootstrap.md) | operators and monitors |
+| Metrics | `node_exporter` and `vmagent` (nixpkgs) | `nixosModules.metrics` | [architecture](specs/architecture.md) | a Prometheus server or remote write endpoint |
+| Deployment | one typed `lsp.toml` that configures the profiles and services | `nixosModules.deployment` | [deployment-and-bootstrap](specs/deployment-and-bootstrap.md) | operators describing a host without Nix options |
+| Bootstrap | `lsp bootstrap`, which uses `lsp status`, bitcoind and LDK Server | `nixosModules.deployment` | [deployment-and-bootstrap](specs/deployment-and-bootstrap.md) | operators bringing a booted host to ready |
 
 ## Profiles
 
 A profile enables the services for one kind of host, all on loopback
-([spec 09](specs/09-profiles.md)):
+([specs/architecture.md](specs/architecture.md)):
 
 | Profile | Services |
 | ------- | -------- |
@@ -96,7 +96,7 @@ These are hard or unsafe to change after the first start on a real host:
 - `network`: each network has its own state, and funds stay on the old
   network.
 - Moving `full-lsp` to `private-node` or `routing-node` on the same network
-  is untested and unsafe ([spec 05](specs/05-ldk-server.md)).
+  is untested and unsafe ([specs/ldk-server-fork.md](specs/ldk-server-fork.md)).
 - A blank `full-lsp` alias: channels opened without an alias stay
   unannounced permanently.
 - Backup encryption and path prefix: changing either starts a new backup
@@ -107,7 +107,7 @@ These are hard or unsafe to change after the first start on a real host:
 ## Deployment template
 
 `nixosModules.deployment` reads a host's profile, network and a few other
-choices from `lsp.toml` ([spec 11](specs/11-deployment.md)). The template is
+choices from `lsp.toml` ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)). The template is
 a deployment repository built around that file, with a local VM. `lsp init`
 asks for the choices and writes the repository:
 
@@ -130,7 +130,7 @@ Then follow the [template README](templates/default/README.md).
 ## Status
 
 The four service profiles install `lsp`. Its `status` subcommand reports
-on the host ([spec 10](specs/10-status.md)):
+on the host ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)):
 
 ```sh
 lsp status           # a table of units, checks and a few facts from each service
@@ -151,7 +151,7 @@ until the service next completes. After you fix the cause, run
 
 With a `[metrics]` table in `lsp.toml`, node_exporter serves the host's
 metrics and the `lsp status --prometheus` output on `127.0.0.1:9100`. If you
-set `remote_write_url`, vmagent also pushes them ([spec 13](specs/13-metrics.md)):
+set `remote_write_url`, vmagent also pushes them ([specs/architecture.md](specs/architecture.md)):
 
 ```toml
 [metrics]
@@ -168,7 +168,7 @@ keys.
 ## Bootstrap
 
 A host deployed from `lsp.toml` has `lsp bootstrap`
-([spec 12](specs/12-bootstrap.md)). Run it as root. It takes the host through
+([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)). Run it as root. It takes the host through
 chain sync, the seed backup, funding and opening channels to the declared
 peers, and pauses when you need to act. Declare peers in `lsp.toml`:
 
@@ -216,7 +216,7 @@ channel. On `wallet-backend`, it only waits for the chain to sync.
   the already-patched `pkgs.bitcoind`.
 - `packages.<system>.lsp`, also the default package, is the `lsp` command:
   `init`, `bootstrap`, `status` and `skill`
-  ([spec 11](specs/11-deployment.md)).
+  ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)).
 - `services.lsp.useVersionLockedPkgs` defaults to `true`, which makes this
   flake's pinned `packages.<system>` each module's default `package`. Set it
   to `false` to build the default service packages from the host's `pkgs`.
@@ -260,8 +260,9 @@ The recipe exits 2 when an advisory is not whitelisted. vulnix also exits
 ## A regtest network for end-to-end tests
 
 `nixosModules.regtest` runs these modules as one regtest network: bitcoind
-with a wallet, Esplora, the LSP with spec 05's LSPS2 schedule, a payer node,
-RGS and VSS ([spec 07](specs/07-regtest.md)). On a Linux host with Nix, you
+with a wallet, Esplora, the LSP with the LSPS2 schedule from
+[specs/ldk-server-fork.md](specs/ldk-server-fork.md), a payer node,
+RGS and VSS ([specs/architecture.md](specs/architecture.md)). On a Linux host with Nix, you
 can run the network in a local VM without root. The VM uses KVM if you can
 open `/dev/kvm`:
 

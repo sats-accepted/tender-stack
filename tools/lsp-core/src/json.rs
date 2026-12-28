@@ -1,4 +1,4 @@
-//! Specs 11 and 12: the JSON writer behind `--json`, and the parser for what other tools print.
+//! Spec: specs/deployment-and-bootstrap.md: the JSON writer behind `--json`, and the parser for what other tools print.
 
 use std::fmt::{self, Write as _};
 

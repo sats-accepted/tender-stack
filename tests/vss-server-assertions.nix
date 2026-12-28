@@ -1,4 +1,4 @@
-# Spec 01: VSS, the module's assertions and its package's place in the unit, evaluated without a VM.
+# Spec: specs/architecture.md: VSS, the module's assertions and its package's place in the unit, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;

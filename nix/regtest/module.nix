@@ -1,4 +1,4 @@
-# Spec 07: a regtest network from the modules, with staging's LSP, a payer node, and the credentials a harness reads written out.
+# Spec: specs/architecture.md: a regtest network from the modules, with staging's LSP, a payer node, and the credentials a harness reads written out.
 {
   config,
   lib,
@@ -107,7 +107,7 @@ let
       listening_addresses = ["${listener.bindAddress}:${toString ports.payerP2p}"]
       grpc_service_address = "127.0.0.1:${toString ports.payerGrpc}"
       alias = "regtest-payer"
-      # With an alias and no announcement addresses, ldk-node would announce the listening one (spec 05).
+      # With an alias and no announcement addresses, ldk-node would announce the listening one (specs/upstream-evidence.md).
       announcement_addresses = []
       enable_zero_fee_commitments = true
       [storage.disk]
@@ -142,7 +142,7 @@ let
         ''
   );
 
-  # The admin API listens on loopback alone (spec 05); this carries it to `listener`.
+  # The admin API listens on loopback alone (specs/ldk-server-fork.md); this carries it to `listener`.
   forward = name: listen: target: {
     "regtest-${name}-grpc" = {
       description = "Forwarder to the ${name}'s admin API";
@@ -167,7 +167,7 @@ in
   imports = [ ../backups.nix ];
 
   options.services.lsp.regtest = {
-    enable = mkEnableOption "a regtest network from the modules: bitcoind with its wallet, Esplora, the LSP's LDK Server on spec 05's LSPS2 schedule, a payer LDK Server, RGS and VSS, with fixed public seeds and a fixed public RPC password";
+    enable = mkEnableOption "a regtest network from the modules: bitcoind with its wallet, Esplora, the LSP's LDK Server on the LSPS2 schedule from specs/ldk-server-fork.md, a payer LDK Server, RGS and VSS, with fixed public seeds and a fixed public RPC password";
 
     firewall.interfaces = mkOption {
       type = types.listOf types.str;
@@ -252,7 +252,7 @@ in
         rpc = { inherit passwordFile; };
         # Staging's terms; the splice options keep the module's defaults, as staging's do.
         lsps2 = {
-          # On, so a package without LSPS2 service fails spec 05's assertion instead of dropping the terms.
+          # On, so a package without LSPS2 service fails the assertion (specs/ldk-server-fork.md) instead of dropping the terms.
           enable = true;
           openingFeePpm = 10000;
           minOpeningFeeMsat = 0;

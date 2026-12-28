@@ -1,4 +1,4 @@
-//! Spec 12: what the host's commands print, read into the engine's types.
+//! Spec: specs/deployment-and-bootstrap.md: what the host's commands print, read into the engine's types.
 
 use lsp_core::json::JsonValue;
 

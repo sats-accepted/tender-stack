@@ -1,4 +1,4 @@
-# Spec 04: RGS, lightningdevkit/rapid-gossip-sync-server with the v2 reference-timestamp and cached-graph restart fixes.
+# Spec: specs/architecture.md: RGS, lightningdevkit/rapid-gossip-sync-server with the v2 reference-timestamp and cached-graph restart fixes.
 {
   lib,
   rustPlatform,

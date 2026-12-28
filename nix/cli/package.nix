@@ -1,4 +1,4 @@
-# Spec 11: lsp, one command over the tools of specs 10 to 12.
+# Spec: specs/deployment-and-bootstrap.md: lsp, one command over status, init and bootstrap.
 {
   lib,
   rustPlatform,

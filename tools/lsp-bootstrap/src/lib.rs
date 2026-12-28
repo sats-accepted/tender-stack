@@ -1,4 +1,4 @@
-//! Spec 12: the steps between a booted deployment and a ready one.
+//! Spec: specs/deployment-and-bootstrap.md: the steps between a booted deployment and a ready one.
 
 pub mod app;
 pub mod cli;

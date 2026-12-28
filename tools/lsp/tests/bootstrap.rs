@@ -1,4 +1,4 @@
-//! Spec 12: the built `lsp bootstrap` against stand-ins for the host's commands.
+//! Spec: specs/deployment-and-bootstrap.md: the built `lsp bootstrap` against stand-ins for the host's commands.
 
 use std::fs::{self, File};
 use std::io::{BufRead as _, BufReader, Read as _};

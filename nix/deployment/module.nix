@@ -1,4 +1,4 @@
-# Spec 11: one typed lsp.toml, interpreted into the profiles and service options.
+# Spec: specs/deployment-and-bootstrap.md: one typed lsp.toml, interpreted into the profiles and service options.
 {
   config,
   lib,
@@ -82,7 +82,7 @@ let
     );
   };
 
-  # Spec 12's manifest, read only once `active` holds: `d` is null or unchecked before that.
+  # Bootstrap manifest (specs/deployment-and-bootstrap.md), read only once `active` holds: `d` is null or unchecked before that.
   isNode = !isWallet;
   node = config.services.lsp.ldk-server.${d.network};
   alias = if isNode then node.alias else null;
@@ -134,7 +134,7 @@ in
       type = types.nullOr types.path;
       default = null;
       example = lib.literalExpression "./lsp.toml";
-      description = "The deployment's `lsp.toml` (spec 11). Its contents are copied to the Nix store, so it names secret files and holds no secret.";
+      description = "The deployment's `lsp.toml` (specs/deployment-and-bootstrap.md). Its contents are copied to the Nix store, so it names secret files and holds no secret.";
     };
 
     _settings = mkOption {

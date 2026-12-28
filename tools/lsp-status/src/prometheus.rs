@@ -1,4 +1,4 @@
-//! Spec 10: the report as Prometheus text exposition 0.0.4.
+//! Spec: specs/deployment-and-bootstrap.md: the report as Prometheus text exposition 0.0.4.
 
 use std::fmt::Write as _;
 

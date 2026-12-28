@@ -1,4 +1,4 @@
-# Spec 07: the regtest network driven from a second machine: its export, wallet funding, the payer's channel, a JIT buy from a node of the client's, RGS.
+# Spec: specs/architecture.md: the regtest network driven from a second machine: its export, wallet funding, the payer's channel, a JIT buy from a node of the client's, RGS.
 { module }:
 let
   lspId = "032713c3f0458d32aa5eeacb5b86e52e9ff64fc96bad34842598f2f909cd337071";

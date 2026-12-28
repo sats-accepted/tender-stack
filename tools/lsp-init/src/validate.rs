@@ -1,4 +1,4 @@
-//! Spec 11: every rule the modules hold `lsp.toml` to, checked before it is written.
+//! Spec: specs/deployment-and-bootstrap.md: every rule the modules hold `lsp.toml` to, checked before it is written.
 
 use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -575,7 +575,7 @@ pub enum Warning {
         field: &'static str,
     },
     AnnouncedOnLoopback,
-    /// Spec 05: the opening fee stays under 2% of every payment it quotes.
+    /// specs/ldk-server-fork.md: the opening fee stays under 2% of every payment it quotes.
     Lsps2FeeReachesTwoPercent {
         opening_fee_ppm: u32,
         min_opening_fee_msat: i64,

@@ -1,4 +1,4 @@
-//! Spec 10: the manifest the module writes, read back, and each way one is unusable.
+//! Spec: specs/deployment-and-bootstrap.md: the manifest the module writes, read back, and each way one is unusable.
 
 use super::*;
 

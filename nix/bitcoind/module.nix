@@ -1,4 +1,4 @@
-# Spec 02: bitcoind, one instance per network on nixpkgs' services.bitcoind.
+# Spec: specs/architecture.md: bitcoind, one instance per network on nixpkgs' services.bitcoind.
 {
   config,
   lib,

@@ -1,4 +1,4 @@
-//! Spec 10: the services' unit health and a few facts from each, read-only.
+//! Spec: specs/deployment-and-bootstrap.md: the services' unit health and a few facts from each, read-only.
 
 pub mod manifest;
 pub mod probe;

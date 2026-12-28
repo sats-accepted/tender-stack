@@ -1,4 +1,4 @@
-# Spec 01: IPv6 listeners, for specs 02-06 too: loopback, wildcard socket modes, and bitcoind DAD wait.
+# Spec: specs/architecture.md: IPv6 listeners across services: loopback, wildcard socket modes, and bitcoind DAD wait.
 { module }:
 let
   dummyPeer = "02${builtins.concatStringsSep "" (builtins.genList (_: "0") 64)}@127.0.0.1:19735";

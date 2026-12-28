@@ -1,4 +1,4 @@
-//! Spec 12: what a run prints.
+//! Spec: specs/deployment-and-bootstrap.md: what a run prints.
 
 use std::fmt::Write as _;
 

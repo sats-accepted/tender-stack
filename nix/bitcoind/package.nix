@@ -1,4 +1,4 @@
-# Spec 02: bitcoind, the build that follows mutinynet.
+# Spec: specs/architecture.md: bitcoind, the build that follows mutinynet.
 {
   bitcoind,
   fetchpatch,

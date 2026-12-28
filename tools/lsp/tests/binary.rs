@@ -1,4 +1,4 @@
-//! Specs 10, 11 and 12: the built `lsp` against stand-ins for the host's commands.
+//! Spec: specs/deployment-and-bootstrap.md: the built `lsp` against stand-ins for the host's commands.
 
 use std::fs;
 use std::os::unix::fs::symlink;
