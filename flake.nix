@@ -413,6 +413,9 @@
                 grep -qx 'ssh 22 127.0.0.1 19022' lan-ports
                 [ "$(wc -l < lan-ports)" -eq 9 ]
 
+                regtest-vm ports --offset 1000 --client-bind 127.0.0.1 > loopback-ports
+                cmp -s ports loopback-ports
+
                 if regtest-vm ports --offset 15000 2> err; then exit 1; fi
                 grep -qx 'regtest-vm: --offset 15000 puts bitcoind_rpc on port 33443, outside 1024-32767' err
                 if regtest-vm up --offset x 2> err; then exit 1; fi
@@ -421,16 +424,24 @@
                 grep -qx 'regtest-vm: --offset takes an integer, not 010' err
                 if regtest-vm up --timeout x 2> err; then exit 1; fi
                 grep -qx 'regtest-vm: --timeout takes a positive number of seconds, not x' err
-                if regtest-vm up --client-bind 0.0.0.0 2> err; then exit 1; fi
-                grep -qx 'regtest-vm: --client-bind refuses 0.0.0.0: name a specific interface address' err
-                for bad in localhost 192.0.2.256 010.0.0.1 192.0.2.10/24 192.0.2.10,x; do
-                  if regtest-vm up --client-bind "$bad" 2> err; then exit 1; fi
-                  grep -qx "regtest-vm: --client-bind takes an IPv4 address, not $bad" err
+                for cmd in up ports; do
+                  if regtest-vm "$cmd" --client-bind 0.0.0.0 2> err; then exit 1; fi
+                  grep -qx 'regtest-vm: --client-bind refuses 0.0.0.0: name a specific interface address' err
+                  for bad in localhost not-an-ip ::1 192.0.2.256 010.0.0.1 192.0.2.10/24 192.0.2.10,x; do
+                    if regtest-vm "$cmd" --client-bind "$bad" 2> err; then exit 1; fi
+                    grep -qx "regtest-vm: --client-bind takes an IPv4 address, not $bad" err
+                  done
                 done
 
                 cat > stub-vm <<'EOF'
                 #!${pkgs.runtimeShell}
                 set -euo pipefail
+                if [ -e "$NIX_DISK_IMAGE" ]; then
+                  echo "kept" > "$REGTEST_EXPORT/disk-state"
+                else
+                  echo "fresh" > "$REGTEST_EXPORT/disk-state"
+                  echo "sentinel-disk" > "$NIX_DISK_IMAGE"
+                fi
                 printf '%s\n' "$QEMU_NET_OPTS" > "$REGTEST_EXPORT/net"
                 mkdir -p "$REGTEST_EXPORT/lsp" "$REGTEST_EXPORT/payer"
                 echo "03lsp" > "$REGTEST_EXPORT/lsp/node-id"
@@ -470,6 +481,40 @@
                 grep -qx 'export REGTEST_LSP_GRPC=127.0.0.1:14537' "$env_file"
                 grep -qx 'export REGTEST_PAYER_P2P=127.0.0.1:30735' "$env_file"
                 grep -qx 'export REGTEST_PAYER_GRPC=127.0.0.1:24537' "$env_file"
+
+                ./stub-launcher up --dir "$PWD/state-keep" --offset 1000 > /dev/null
+                grep -qx 'fresh' "$PWD/state-keep/export/disk-state"
+                grep -qx 'sentinel-disk' "$PWD/state-keep/disk.qcow2"
+                first_pub=$(< "$PWD/state-keep/id.pub")
+                kill "$(cat "$PWD/state-keep/pid")" 2>/dev/null || true
+                ./stub-launcher down --dir "$PWD/state-keep"
+                [ ! -e "$PWD/state-keep/pid" ]
+                grep -qx 'sentinel-disk' "$PWD/state-keep/disk.qcow2"
+
+                ./stub-launcher up --dir "$PWD/state-keep" --offset 1000 --keep > /dev/null
+                grep -qx 'kept' "$PWD/state-keep/export/disk-state"
+                grep -qx 'sentinel-disk' "$PWD/state-keep/disk.qcow2"
+                [ "$(< "$PWD/state-keep/id.pub")" != "$first_pub" ]
+                cmp -s "$PWD/state-keep/id.pub" "$PWD/state-keep/control/authorized_keys"
+                kill "$(cat "$PWD/state-keep/pid")" 2>/dev/null || true
+                ./stub-launcher down --dir "$PWD/state-keep"
+                [ ! -e "$PWD/state-keep/pid" ]
+                grep -qx 'sentinel-disk' "$PWD/state-keep/disk.qcow2"
+
+                ./stub-launcher up --dir "$PWD/state-keep" --offset 1000 > /dev/null
+                grep -qx 'fresh' "$PWD/state-keep/export/disk-state"
+                kill "$(cat "$PWD/state-keep/pid")" 2>/dev/null || true
+                ./stub-launcher down --dir "$PWD/state-keep"
+
+                cat > fail-launcher <<EOF
+                #!${pkgs.runtimeShell}
+                set -euo pipefail
+                vm="${pkgs.coreutils}/bin/false"
+                EOF
+                cat ${./nix/regtest/launcher.sh} >> fail-launcher
+                chmod +x fail-launcher
+                if ./fail-launcher up --dir "$PWD/state-fail" --offset 1000 --client-bind 192.0.2.99 2> err; then exit 1; fi
+                grep -qx "regtest-vm: the guest exited before it was ready; see $PWD/state-fail/console.log" err
                 touch $out
               '';
 
