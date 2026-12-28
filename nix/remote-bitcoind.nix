@@ -16,6 +16,15 @@ let
   remoteAddressType = types.addCheck address.ipType (a: !address.isWildcard a) // {
     description = "non-wildcard IPv4 or non-link-local IPv6 address";
   };
+
+  secretFileType =
+    types.addCheck (types.pathWith {
+      inStore = false;
+      absolute = true;
+    }) (p: !lib.hasInfix "%" (toString p))
+    // {
+      description = "absolute path outside /nix/store without '%'";
+    };
 in
 {
   option =
@@ -45,11 +54,8 @@ in
           }
           // optionalAttrs withPasswordFile {
             passwordFile = mkOption {
-              type = types.pathWith {
-                inStore = false;
-                absolute = true;
-              };
-              description = "Path outside the Nix store holding the RPC password, loaded via systemd `LoadCredential`.";
+              type = secretFileType;
+              description = "Path outside the Nix store without `%` holding the RPC password, loaded via systemd `LoadCredential`.";
             };
           };
         }

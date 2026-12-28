@@ -201,6 +201,7 @@ let
           { user = "a:b"; }
           { user = "__cookie__"; }
           { passwordFile = pkgs.writeText "secret" "nope"; }
+          { passwordFile = "/run/secrets/%n-rpc-password"; }
           { port = 0; }
           { address = "fe80::1"; }
           { address = "::ffff:127.0.0.1"; }
@@ -209,6 +210,7 @@ let
         ];
       expected = [
         true
+        false
         false
         false
         false

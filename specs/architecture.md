@@ -128,10 +128,10 @@ and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
   (typically under `/run/secrets` via `sops-nix`) and never enter `/nix/store`,
   unit files, CLI arguments, scrape configs, or logs. Modules enforcing
   `LoadCredential=` specifier safety (`nix/postgresql.nix`,
-  `nix/proxy/module.nix`, `nix/metrics/module.nix`) also reject `%` characters
-  in secret paths. `nix/remote-bitcoind.nix`, `nix/bitcoind/module.nix`, and
-  `nix/ldk-server/module.nix` enforce paths outside `/nix/store` without a `%`
-  check. Units load secrets via `LoadCredential=` (backup passphrases and S3
+  `nix/proxy/module.nix`, `nix/metrics/module.nix`,
+  `nix/remote-bitcoind.nix`) also reject `%` characters in secret paths.
+  `nix/bitcoind/module.nix` and `nix/ldk-server/module.nix` enforce paths
+  outside `/nix/store` without a `%` check. Units load secrets via `LoadCredential=` (backup passphrases and S3
   keys, remote bitcoind passwords, proxy custom TLS keys, `vmagent` auth files)
   or privileged `ExecStartPre` writing `0600` runtime files in `/run`
   (`bitcoind` `passwordFile` to `rpcauth.conf`). By contrast, `bitcoind`
