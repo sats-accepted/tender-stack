@@ -38,15 +38,13 @@ unhealthy. A collection that stopped shows as an old
 `lsp_status_scrape_timestamp_seconds`.
 
 The command prints a table by default, metrics with `--prometheus` (below),
-or one JSON object with `--json`. The object has `healthy`, `units`,
-`checks`, and `services`. Each unit and check has `healthy`, `reason`
-(null when healthy), and systemd's `LoadState`, `ActiveState`, `SubState`,
-and `Result`. The command changes nothing. Without `--check`, it exits 0
-whatever it finds in a manifest it can use. A manifest that it cannot read,
-parse, or use makes it exit 1 and name the path and, for a bad member, the
-member. With `--json`, that error is an object with `ok: false` and
-`error_kind: "manifest"`. A command line that it cannot read exits 2. One
-with both `--json` and `--prometheus` is such a command line.
+or one JSON object with `--json` (`tools/lsp-status/src/verdict.rs`). The
+command changes nothing. Without `--check`, it exits 0 whatever it finds in
+a manifest it can use. A manifest that it cannot read, parse, or use makes
+it exit 1 and name the path and, for a bad member, the member. With
+`--json`, that error is an object with `ok: false` and
+`error_kind: "manifest"`. A command line that it cannot read (including
+`--json` with `--prometheus`) exits 2.
 
 ### `--check`
 
@@ -79,12 +77,12 @@ before a reboot does not count against the new boot.
 
 ### `--prometheus`
 
-`lsp status --prometheus` must print Prometheus text exposition 0.0.4.
-It prints gauges only, with each family's `# HELP` and `# TYPE` once ahead
-of its series, and it escapes `\`, `"`, and newline in label values.
-`--check` sets the exit code the same way as without `--prometheus`. The
-command reports a manifest it cannot use on standard error, exits 1, and
-prints no metrics.
+`lsp status --prometheus` must print Prometheus text exposition 0.0.4
+(`tools/lsp-status/src/prometheus.rs`). It prints gauges only, with each
+family's `# HELP` and `# TYPE` once ahead of its series, and it escapes `\`,
+`"`, and newline in label values. `--check` sets the exit code the same way
+as without `--prometheus`. The command reports a manifest it cannot use on
+standard error, exits 1, and prints no metrics.
 
 The labels must be `unit`, `kind`, `network`, and `timer` only. The
 manifest bounds their values. No node id, peer key, error text, backup
@@ -138,17 +136,6 @@ the answer share a second 5 s deadline. The command accepts only status
 200. A body cut short of its `Content-Length` within the bytes read is an
 error.
 
-## Boundaries
-
-The module owns the command and its manifest. It reads through the
-wrappers of specs 01, 02, and 05, which drop root to each service's user,
-and adds no privilege, unit, or listener. Running the command on a schedule
-and acting on its exit code are the host's job.
-
-The activated system owns `/etc/lsp/status.json`, and the manifest names
-the wrappers under `/run/current-system/sw/bin`, so the command reports on
-the running system.
-
 ## Failure modes
 
 - A service that is up and useless passes `--check`. Examples are a
@@ -157,48 +144,43 @@ the running system.
 - A missed trigger before the current boot is not seen, because the trigger
   time is per boot.
 - A queued job hides the last trigger's failure until the job ends.
+- Untested gap: no VM test runs `nginx` under `lsp status`.
 
-## Constraints
+## Boundaries & constraints
 
-- The `lsp-status` crate has no dependency outside `tools/`, runs no
-  shell, and uses no proxy from the environment.
+- The module owns the command and its manifest. It reads through the
+  wrappers of specs 01, 02, and 05, which drop root to each service's user,
+  and adds no privilege, unit, or listener. Running the command on a
+  schedule and acting on its exit code are the host's job.
+- The activated system owns `/etc/lsp/status.json`, and the manifest names
+  the wrappers under `/run/current-system/sw/bin`, so the command reports
+  on the running system.
+- The `lsp-status` crate has no dependency outside `tools/`, runs no shell,
+  and uses no proxy from the environment.
 
-## Evidence
+## External evidence
 
-Checked 2026-12-27.
+### systemd
 
 - `LastTriggerUSecMonotonic` is a property of
   `org.freedesktop.systemd1.Timer`, in microseconds
-  (`org.freedesktop.systemd1(5)`, Timer Unit Objects). `systemctl show`
-  prints it as a time span, so the command reads it with `busctl`.
-- The text format 0.0.4 allows one `HELP` and one `TYPE` line per metric
-  name, wants a metric's lines in one group and the last line ended with a
-  line feed, and escapes backslash, double quote, and line feed in label
-  values
-  (<https://prometheus.io/docs/instrumenting/exposition_formats/>).
-  `promtool check metrics` 3.16.0 accepted the command's output over
-  stand-ins for the host's commands, with unit, check, and bitcoind
-  series.
-- `tests/status.nix`, on `fullLsp` on regtest with `backupDir` on its own
-  disk, verifies:
-  - `--check` exits 0 after the backup check's timer fires, with each
-    detail but `rgs`'s.
-  - A stopped `vss-regtest-postgresql` under a running
-    `vss-server-regtest` exits 1.
-  - A failed backup check exits 1.
-  - A timer that fires while the backup disk cannot mount leaves
-    PostgreSQL and the timer active and the service `inactive` with
-    `Result=success`. The command exits 1 with
-    `dependency_failed_trigger`, stays so after the mount returns, and
-    clears when the service runs.
-  - `nobody` gets a report with errors in place of facts and no cookie, RPC
-    password, or mnemonic.
-- The unit tests of `tools/lsp-status` cover each verdict against canned
-  `systemctl` and `busctl` answers, a `busctl` failure and a queued job
-  among them, and the HTTP probe against a local listener.
-- `tests/status-assertions.nix` pins the manifest Nix writes and has the
-  built command read it. No VM test runs `rgs` or `nginx` under the
-  command.
+  (`org.freedesktop.systemd1(5)`, Timer Unit Objects; checked 2026-12-27).
+  `systemctl show` prints it as a time span, so the command reads it with
+  `busctl`.
+- When a timer triggers a service whose start job fails because a
+  `RequiresMountsFor=` mount cannot mount, systemd leaves the service
+  `inactive` with `Result=success` and `InactiveEnterTimestampMonotonic`
+  older than `LastTriggerUSecMonotonic` (observed in VM, `systemd 262.2`;
+  checked 2026-12-27; `Requisite=`, used by the RGS freshness check in
+  spec 04, behaving the same way is inferred).
+
+### Prometheus
+
+- Text exposition format 0.0.4 allows one `HELP` and one `TYPE` line per
+  metric name, groups a metric's lines together, ends the last line with a
+  line feed, and escapes `\`, `"`, and line feed in label values
+  (<https://prometheus.io/docs/instrumenting/exposition_formats/>; checked
+  2026-12-27).
 
 ## Open questions
 
