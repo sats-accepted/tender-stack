@@ -21,75 +21,104 @@ in
 {
   name = "vss-server-backup";
 
-  nodes.server =
-    { config, pkgs, ... }:
-    {
-      imports = [ module ];
-      services.lsp.vss-server.regtest = {
-        enable = true;
-        backup = {
+  nodes = {
+    server =
+      { config, pkgs, ... }:
+      {
+        imports = [ module ];
+        services.lsp.vss-server.regtest = {
           enable = true;
-          directory = repo;
-          archiveTimeout = 10;
-        };
-      };
-      virtualisation = {
-        emptyDiskImages = [ 512 ];
-        fileSystems.${disk} = {
-          device = "/dev/vdb";
-          fsType = "ext4";
-          autoFormat = true;
-          # As a host must, or a missing disk stops the boot at local-fs.target.
-          options = [ "nofail" ];
-        };
-      };
-      environment.systemPackages = [
-        (pkgs.writers.writePython3Bin "vss-call" {
-          libraries = [ pkgs.python3Packages.coincurve ];
-        } (builtins.readFile ./vss-call.py))
-      ]
-      ++ config.systemd.services.vss-regtest-postgresql.path
-      ++ [ pkgs.zstd ];
-    };
-
-  nodes.encrypted =
-    { config, pkgs, ... }:
-    {
-      imports = [ module ];
-      services.lsp.vss-server.regtest = {
-        enable = true;
-        backup = {
-          enable = true;
-          directory = encRepo;
-          archiveTimeout = 10;
-          encryption = {
+          backup = {
             enable = true;
-            passphraseFile = passFile;
+            directory = repo;
+            archiveTimeout = 10;
           };
         };
-      };
-      systemd.services.seed-backup-secret = {
-        wantedBy = [ "multi-user.target" ];
-        before = [ "vss-regtest-postgresql.service" ];
-        requiredBy = [ "vss-regtest-postgresql.service" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
+        virtualisation = {
+          emptyDiskImages = [ 512 ];
+          fileSystems.${disk} = {
+            device = "/dev/vdb";
+            fsType = "ext4";
+            autoFormat = true;
+            # As a host must, or a missing disk stops the boot at local-fs.target.
+            options = [ "nofail" ];
+          };
         };
-        script = ''
-          install -d -m 0700 /run/secrets
-          printf '%s\n' '${passSentinel}' > ${passFile}
-          chmod 0600 ${passFile}
-        '';
+        environment.systemPackages = [
+          (pkgs.writers.writePython3Bin "vss-call" {
+            libraries = [ pkgs.python3Packages.coincurve ];
+          } (builtins.readFile ./vss-call.py))
+        ]
+        ++ config.systemd.services.vss-regtest-postgresql.path
+        ++ [ pkgs.zstd ];
       };
-      environment.systemPackages = [
-        (pkgs.writers.writePython3Bin "vss-call" {
-          libraries = [ pkgs.python3Packages.coincurve ];
-        } (builtins.readFile ./vss-call.py))
-      ]
-      ++ config.systemd.services.vss-regtest-postgresql.path
-      ++ [ pkgs.strace ];
-    };
+
+    encrypted =
+      { config, pkgs, ... }:
+      {
+        imports = [ module ];
+        services.lsp.vss-server.regtest = {
+          enable = true;
+          backup = {
+            enable = true;
+            directory = encRepo;
+            archiveTimeout = 10;
+            encryption = {
+              enable = true;
+              passphraseFile = passFile;
+            };
+          };
+        };
+        systemd.services.seed-backup-secret = {
+          wantedBy = [ "multi-user.target" ];
+          before = [ "vss-regtest-postgresql.service" ];
+          requiredBy = [ "vss-regtest-postgresql.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+          };
+          script = ''
+            install -d -m 0700 /run/secrets
+            printf '%s\n' '${passSentinel}' > ${passFile}
+            chmod 0600 ${passFile}
+          '';
+        };
+        environment.systemPackages = [
+          (pkgs.writers.writePython3Bin "vss-call" {
+            libraries = [ pkgs.python3Packages.coincurve ];
+          } (builtins.readFile ./vss-call.py))
+        ]
+        ++ config.systemd.services.vss-regtest-postgresql.path
+        ++ [ pkgs.strace ];
+      };
+
+    missingDisk =
+      { pkgs, ... }:
+      {
+        imports = [ module ];
+        services.lsp.vss-server.regtest = {
+          enable = true;
+          backup = {
+            enable = true;
+            directory = repo;
+            archiveTimeout = 10;
+          };
+        };
+        virtualisation.fileSystems.${disk} = {
+          device = "/dev/disk/by-label/missing-backup-disk";
+          fsType = "ext4";
+          options = [
+            "nofail"
+            "x-systemd.device-timeout=2s"
+          ];
+        };
+        environment.systemPackages = [
+          (pkgs.writers.writePython3Bin "vss-call" {
+            libraries = [ pkgs.python3Packages.coincurve ];
+          } (builtins.readFile ./vss-call.py))
+        ];
+      };
+  };
 
   testScript = ''
     import os
@@ -122,6 +151,16 @@ in
     server.wait_for_unit("vss-server-regtest.service")
     server.wait_for_open_port(18080)
     assert server.succeed("findmnt -n -o SOURCE --target ${repo}").strip() == "/dev/vdb"
+
+    wants_mounts = server.succeed("systemctl show -P WantsMountsFor vss-regtest-postgresql.service").strip().split()
+    assert "${repo}" in wants_mounts, wants_mounts
+    after_units = server.succeed("systemctl show -P After vss-regtest-postgresql.service").strip().split()
+    assert "mnt-backup.mount" in after_units, after_units
+    mnt_active = int(server.succeed("systemctl show -P ActiveEnterTimestampMonotonic mnt-backup.mount").strip())
+    pg_inactive_exit = int(server.succeed("systemctl show -P InactiveExitTimestampMonotonic vss-regtest-postgresql.service").strip())
+    pg_main_start = int(server.succeed("systemctl show -P ExecMainStartTimestampMonotonic vss-regtest-postgresql.service").strip())
+    assert 0 < mnt_active <= pg_inactive_exit <= pg_main_start, (mnt_active, pg_inactive_exit, pg_main_start)
+
     assert call("putObjects", "${put1}")[0] == 200
 
     # The check timer's first run, a minute after boot, takes the first backup itself.
@@ -372,5 +411,35 @@ in
     encrypted.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql.service")
     encrypted.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql-backup.service")
     encrypted.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql-backup-check.service")
+
+    def missing_call(path, body):
+        status, _, response = missingDisk.succeed(f"vss-call http://127.0.0.1:18080/vss/{path} ${alice} {body}").strip().partition(" ")
+        return int(status), response
+
+    missingDisk.wait_for_unit("multi-user.target")
+    missingDisk.wait_for_unit("vss-server-regtest.service")
+    missingDisk.wait_for_open_port(18080)
+    missingDisk.fail("findmnt ${disk}")
+
+    missing_wants = missingDisk.succeed("systemctl show -P WantsMountsFor vss-regtest-postgresql.service").strip().split()
+    assert "${repo}" in missing_wants, missing_wants
+    missing_after = missingDisk.succeed("systemctl show -P After vss-regtest-postgresql.service").strip().split()
+    assert "mnt-backup.mount" in missing_after, missing_after
+    assert missingDisk.succeed("systemctl is-active vss-regtest-postgresql.service").strip() == "active"
+
+    assert missing_call("putObjects", "${put1}")[0] == 200
+    assert missing_call("getObject", "${get1}") == (200, "${stored1}"), missing_call("getObject", "${get1}")
+    assert missingDisk.succeed("find ${disk} -type f").strip() == ""
+
+    for job, expected_msg in [
+        ("vss-regtest-postgresql-backup.service", "Dependency failed for Full pgBackRest backup"),
+        ("vss-regtest-postgresql-backup-check.service", "Dependency failed for Check"),
+    ]:
+        req_mounts = missingDisk.succeed(f"systemctl show -P RequiresMountsFor {job}").strip().split()
+        assert "${repo}" in req_mounts, (job, req_mounts)
+        mc = missingDisk.succeed("journalctl --show-cursor -n 0 | sed -n 's/^-- cursor: //p'").strip()
+        missingDisk.fail(f"systemctl start {job}")
+        journal_out = missingDisk.succeed(f"journalctl -u {job} --after-cursor='{mc}' --no-pager")
+        assert expected_msg in journal_out, (job, journal_out)
   '';
 }
