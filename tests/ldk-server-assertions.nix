@@ -609,10 +609,12 @@ let
         "/run/secrets/ldk-server-regtest-rpc-password"
         "/nix/store/00000000000000000000000000000000-password"
         "run/secrets/password"
+        "/run/secrets/%n-rpc-password"
       ];
       expected = [
         true
         true
+        false
         false
         false
       ];

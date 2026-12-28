@@ -436,14 +436,17 @@ in
     rpc = {
       passwordFile = mkOption {
         type = types.nullOr (
-          types.pathWith {
+          types.addCheck (types.pathWith {
             inStore = false;
             absolute = true;
+          }) (p: !lib.hasInfix "%" (toString p))
+          // {
+            description = "absolute path outside /nix/store without '%'";
           }
         );
         default = null;
         example = "/run/secrets/ldk-server-${name}-rpc-password";
-        description = "File holding the password of the node's bitcoind RPC user (`${user name}` locally, or `bitcoind.remote.user` when `bitcoind.remote` is set), readable by root; the unit loads it as a credential. When `bitcoind.remote` is set, this option must be non-null and no generator unit is created. Otherwise, when null, `${passwordUnit name}.service` generates a 32-byte random hex password once at `/var/lib/${passwordUnit name}/password` (mode 0600 inside a 0700 state directory), and local bitcoind derives the user's HMAC from it (specs/architecture.md).";
+        description = "File outside `/nix/store` without `%` holding the password of the node's bitcoind RPC user (`${user name}` locally, or `bitcoind.remote.user` when `bitcoind.remote` is set), readable by root; the unit loads it via `LoadCredential`. When `bitcoind.remote` is set, this option must be non-null and no generator unit is created. Otherwise, when null, `${passwordUnit name}.service` generates a 32-byte random hex password once at `/var/lib/${passwordUnit name}/password` (mode 0600 inside a 0700 state directory), and local bitcoind derives the user's HMAC from it.";
       };
     };
 

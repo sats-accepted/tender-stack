@@ -126,17 +126,18 @@ and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
 
 - **Secret paths and delivery.** Operator secrets live outside `/nix/store`
   (typically under `/run/secrets` via `sops-nix`) and never enter `/nix/store`,
-  unit files, CLI arguments, scrape configs, or logs. Modules enforcing
-  `LoadCredential=` specifier safety (`nix/postgresql.nix`,
-  `nix/proxy/module.nix`, `nix/metrics/module.nix`,
-  `nix/remote-bitcoind.nix`) also reject `%` characters in secret paths.
-  `nix/bitcoind/module.nix` and `nix/ldk-server/module.nix` enforce paths
-  outside `/nix/store` without a `%` check. Units load secrets via `LoadCredential=` (backup passphrases and S3
-  keys, remote bitcoind passwords, proxy custom TLS keys, `vmagent` auth files)
-  or privileged `ExecStartPre` writing `0600` runtime files in `/run`
-  (`bitcoind` `passwordFile` to `rpcauth.conf`). By contrast, `bitcoind`
-  `passwordHMAC` and `vmagent` URLs, usernames, and external labels enter
-  `/nix/store`, so `passwordHMAC` needs a long random password.
+  unit files, CLI arguments, scrape configs, or logs. Every secret path loaded
+  via `LoadCredential=` (types in `nix/postgresql.nix`, `nix/proxy/module.nix`,
+  `nix/metrics/module.nix`, `nix/remote-bitcoind.nix`, and
+  `nix/ldk-server/module.nix`) also rejects `%` characters to prevent systemd
+  specifier expansion; `nix/bitcoind/module.nix` (which reads `passwordFile`
+  in `ExecStartPre` rather than `LoadCredential=`) enforces paths outside
+  `/nix/store` without a `%` check. Units load secrets via `LoadCredential=` (backup passphrases and S3 keys, bitcoind RPC passwords,
+  proxy custom TLS keys, `vmagent` auth files) or privileged `ExecStartPre`
+  writing `0600` runtime files in `/run` (`bitcoind` `passwordFile` to
+  `rpcauth.conf`). By contrast, `bitcoind` `passwordHMAC` and `vmagent` URLs,
+  usernames, and external labels enter `/nix/store`, so `passwordHMAC` needs a
+  long random password.
 - **VSS signature-auth boundary (`nix/vss-server/module.nix`).** VSS stores
   payloads verbatim and assumes clients (such as `ldk-node`) encrypt values and
   obfuscate keys. The module enforces signature auth alone:
