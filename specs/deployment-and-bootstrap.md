@@ -363,11 +363,10 @@ first pass. Deadlines are 30 s for queries and 90 s for opens.
   a duplicate channel. Killing `ldk-server-cli-<net>` on timeout may leave its
   child running until its wait ends (inferred). Restoring from seed on a fresh
   host requires re-confirming seed backup.
-- **Untested gaps.** No VM test covers `nginx` under `lsp status`, the
-  interactive TTY-present branch of `lsp init`, or `lsp bootstrap` peer
-  rejection, open timeout, `outcome_unknown`, and
-  `awaiting_announcement_confirmations` (needs a peer asking for under six
-  confirmations).
+- **Untested gaps.** No VM test covers the interactive TTY-present branch of
+  `lsp init`, or `lsp bootstrap` peer rejection, open timeout,
+  `outcome_unknown`, and `awaiting_announcement_confirmations` (needs a peer
+  asking for under six confirmations).
 
 ## Open questions
 

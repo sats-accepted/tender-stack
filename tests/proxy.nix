@@ -1,96 +1,158 @@
-# Spec: specs/architecture.md: nginx TLS proxy VM test covering late bindAddresses, LoadCredential keys, VSS unbuffered streaming, IPv6 /64 rate limits, Esplora privacy, and direct RGS static serving.
-{ module }:
-{
-  name = "proxy";
-
-  nodes.server =
+# Spec: specs/architecture.md: nginx TLS proxy VM test covering late bindAddresses, LoadCredential keys and failure, VSS unbuffered streaming, IPv6 /64 rate limits, Esplora privacy, direct RGS symlink serving, and lsp status integration.
+{ module, statusModule }:
+let
+  mkCertService =
     {
       lib,
       pkgs,
-      ...
+      names,
     }:
     {
-      imports = [ module ];
-
-      virtualisation = {
-        memorySize = 2048;
-        diskSize = 4096;
+      wantedBy = [ "multi-user.target" ];
+      before = [ "nginx.service" ];
+      requiredBy = [ "nginx.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
       };
+      script = ''
+        install -d -m 0755 /etc/proxy-certs
+        install -d -m 0700 /run/secrets
+        for name in ${lib.escapeShellArgs names}; do
+          ${lib.getExe pkgs.openssl} req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+            -nodes -keyout "/run/secrets/$name.key" -out "/etc/proxy-certs/$name.crt" \
+            -days 1 -subj "/CN=$name.example.test" \
+            -addext "subjectAltName=DNS:$name.example.test"
+          chmod 0600 "/run/secrets/$name.key"
+          chmod 0644 "/etc/proxy-certs/$name.crt"
+        done
+      '';
+    };
+in
+{
+  name = "proxy";
 
-      systemd.services.proxy-test-certs = {
-        wantedBy = [ "multi-user.target" ];
-        before = [ "nginx.service" ];
-        requiredBy = [ "nginx.service" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-        };
-        script = ''
-          install -d -m 0755 /etc/proxy-certs
-          install -d -m 0700 /run/secrets
-          for name in vss esplora rgs; do
-            ${lib.getExe pkgs.openssl} req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
-              -nodes -keyout "/run/secrets/$name.key" -out "/etc/proxy-certs/$name.crt" \
-              -days 1 -subj "/CN=$name.example.test" \
-              -addext "subjectAltName=DNS:$name.example.test"
-            chmod 0600 "/run/secrets/$name.key"
-            chmod 0644 "/etc/proxy-certs/$name.crt"
-          done
-        '';
-      };
+  nodes = {
+    server =
+      {
+        lib,
+        pkgs,
+        ...
+      }:
+      {
+        imports = [ module ];
 
-      services.nginx.logError = "stderr warn";
+        virtualisation = {
+          memorySize = 2048;
+          diskSize = 4096;
+        };
 
-      services.lsp = {
-        vss-server.regtest = {
-          enable = true;
-          maxRequestBodySize = 4 * 1024 * 1024;
-        };
-        esplora.regtest.enable = true;
-        rgs.regtest = {
-          enable = true;
-          http.enable = false;
-          peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
-        };
-        proxy = {
-          enable = true;
-          bindAddresses = [
-            "127.0.0.1"
-            "::1"
-            "192.0.2.10"
+        systemd.services.proxy-test-certs = mkCertService {
+          inherit lib pkgs;
+          names = [
+            "vss"
+            "esplora"
+            "rgs"
           ];
-          httpRedirect = true;
-          firewall.managed = false;
-          acme.enable = false;
-          vss.regtest = {
+        };
+
+        services.nginx.logError = "stderr warn";
+
+        services.lsp = {
+          vss-server.regtest = {
             enable = true;
-            domain = "vss.example.test";
-            sslCertificate = "/etc/proxy-certs/vss.crt";
-            sslCertificateKey = "/run/secrets/vss.key";
+            maxRequestBodySize = 4 * 1024 * 1024;
           };
-          esplora.regtest = {
-            enable = true;
-            domain = "esplora.example.test";
-            rateLimit = "1r/m";
-            burst = 1;
-            sslCertificate = "/etc/proxy-certs/esplora.crt";
-            sslCertificateKey = "/run/secrets/esplora.key";
-          };
+          esplora.regtest.enable = true;
           rgs.regtest = {
             enable = true;
-            domain = "rgs.example.test";
-            sslCertificate = "/etc/proxy-certs/rgs.crt";
-            sslCertificateKey = "/run/secrets/rgs.key";
+            http.enable = false;
+            peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
+          };
+          proxy = {
+            enable = true;
+            bindAddresses = [
+              "127.0.0.1"
+              "::1"
+              "192.0.2.10"
+            ];
+            httpRedirect = true;
+            firewall.managed = false;
+            acme.enable = false;
+            vss.regtest = {
+              enable = true;
+              domain = "vss.example.test";
+              sslCertificate = "/etc/proxy-certs/vss.crt";
+              sslCertificateKey = "/run/secrets/vss.key";
+            };
+            esplora.regtest = {
+              enable = true;
+              domain = "esplora.example.test";
+              rateLimit = "1r/m";
+              burst = 1;
+              sslCertificate = "/etc/proxy-certs/esplora.crt";
+              sslCertificateKey = "/run/secrets/esplora.key";
+            };
+            rgs.regtest = {
+              enable = true;
+              domain = "rgs.example.test";
+              sslCertificate = "/etc/proxy-certs/rgs.crt";
+              sslCertificateKey = "/run/secrets/rgs.key";
+            };
+          };
+        };
+
+        environment.systemPackages = [
+          pkgs.curl
+          pkgs.iproute2
+          pkgs.openssl
+        ];
+      };
+
+    status =
+      {
+        lib,
+        pkgs,
+        ...
+      }:
+      {
+        imports = [
+          module
+          statusModule
+        ];
+
+        virtualisation = {
+          memorySize = 1024;
+          diskSize = 2048;
+        };
+
+        systemd.services.proxy-test-certs = mkCertService {
+          inherit lib pkgs;
+          names = [ "vss" ];
+        };
+
+        services.lsp = {
+          status.enable = true;
+          vss-server.regtest = {
+            enable = true;
+            maxRequestBodySize = 4 * 1024 * 1024;
+          };
+          proxy = {
+            enable = true;
+            bindAddresses = [ "127.0.0.1" ];
+            httpRedirect = false;
+            firewall.managed = false;
+            acme.enable = false;
+            vss.regtest = {
+              enable = true;
+              domain = "vss.example.test";
+              sslCertificate = "/etc/proxy-certs/vss.crt";
+              sslCertificateKey = "/run/secrets/vss.key";
+            };
           };
         };
       };
-
-      environment.systemPackages = [
-        pkgs.curl
-        pkgs.iproute2
-        pkgs.openssl
-      ];
-    };
+  };
 
   testScript = ''
     # Late-assigned bindAddress: nginx waits in proxy-await-binds (start-pre) until 192.0.2.10 appears.
@@ -210,15 +272,71 @@
     for sentinel in ["sentinel-429", "sentinel-502", "sentinel-301", "sentinel-wrong80", "sentinel-wronghost", "sentinel-wronghost-h2"]:
         assert sentinel not in logs, f"leaked {sentinel}"
 
-    # Direct static RGS serving (http.enable = false) over both IPv4 and IPv6.
     server.succeed("systemctl stop rgs-regtest.service")
-    server.succeed("install -d -m 0750 -o rgs-regtest -g rgs-regtest /var/lib/rgs-regtest/symlinks /var/lib/rgs-regtest/symlinks/v2")
-    server.succeed("printf 'LDK-SNAPSHOT-TEST' > /var/lib/rgs-regtest/symlinks/v2/0.bin && chown rgs-regtest:rgs-regtest /var/lib/rgs-regtest/symlinks/v2/0.bin && chmod 0640 /var/lib/rgs-regtest/symlinks/v2/0.bin")
+    snap_name = "snapshot__calculated-at:1700000000__range:full-scope__previous-sync:0.lngossip"
+    server.succeed(
+        "install -d -m 0750 -o rgs-regtest -g rgs-regtest "
+        "/var/lib/rgs-regtest/snapshots /var/lib/rgs-regtest/snapshots/v2 "
+        "/var/lib/rgs-regtest/symlinks /var/lib/rgs-regtest/symlinks/v2"
+    )
+    server.succeed(
+        f"printf 'LDK-SNAPSHOT-TEST' > /var/lib/rgs-regtest/snapshots/v2/{snap_name} "
+        f"&& chown rgs-regtest:rgs-regtest /var/lib/rgs-regtest/snapshots/v2/{snap_name} "
+        f"&& chmod 0640 /var/lib/rgs-regtest/snapshots/v2/{snap_name} "
+        f"&& ln -sfn ../../snapshots/v2/{snap_name} /var/lib/rgs-regtest/symlinks/v2/0.bin "
+        f"&& chown -h rgs-regtest:rgs-regtest /var/lib/rgs-regtest/symlinks/v2/0.bin"
+    )
 
     for target in ["127.0.0.1", "[::1]"]:
         body = server.succeed(f"curl -skf --resolve rgs.example.test:443:{target} https://rgs.example.test/snapshot/v2/0")
         assert body == "LDK-SNAPSHOT-TEST", (target, body)
         c404 = server.succeed(f"curl -sk -o /dev/null -w '%{{http_code}}' --resolve rgs.example.test:443:{target} https://rgs.example.test/other").strip()
         assert c404 == "404", (target, c404)
+
+    server.succeed("systemctl stop nginx.service")
+    cursor = server.succeed("journalctl -n0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    server.succeed("mv /run/secrets/vss.key /run/secrets/vss.key.missing")
+    rc_start, out_start = server.execute("systemctl start nginx.service")
+    assert rc_start != 0, (rc_start, out_start)
+    active_state = server.succeed("systemctl show -P ActiveState nginx.service").strip()
+    assert active_state in ("failed", "activating"), active_state
+    assert server.succeed("systemctl show -P Result nginx.service").strip() == "exit-code"
+    server.succeed("journalctl --sync")
+    fail_journal = server.succeed(f"journalctl -u nginx.service --after-cursor='{cursor}' --no-pager")
+    assert "Failed to set up credentials: No such file or directory" in fail_journal, fail_journal
+    assert "status=243/CREDENTIALS" in fail_journal, fail_journal
+    server.succeed("systemctl stop nginx.service")
+    server.succeed("mv /run/secrets/vss.key.missing /run/secrets/vss.key")
+    server.succeed("systemctl start nginx.service")
+    server.wait_for_unit("nginx.service")
+    code = server.succeed("curl -sk -o /dev/null -w '%{http_code}' --resolve vss.example.test:443:127.0.0.1 -X POST https://vss.example.test/vss/getObject").strip()
+    assert code == "401", code
+
+    import json
+
+    def status_report(expected_rc):
+        rc, out = status.execute("lsp status --json --check")
+        assert rc == expected_rc, (rc, out)
+        return json.loads(out)
+
+    status.wait_for_unit("vss-server-regtest.service")
+    status.wait_for_unit("nginx.service")
+    healthy = status_report(0)
+    assert healthy["healthy"] is True, healthy
+    nginx_entry = next(u for u in healthy["units"] if u["unit"] == "nginx.service")
+    assert nginx_entry["healthy"] is True and nginx_entry["active_state"] == "active", nginx_entry
+
+    status.succeed("systemctl stop nginx.service")
+    unhealthy = status_report(1)
+    assert unhealthy["healthy"] is False, unhealthy
+    nginx_down = next(u for u in unhealthy["units"] if u["unit"] == "nginx.service")
+    assert nginx_down["healthy"] is False and nginx_down["reason"] == "not_active", nginx_down
+
+    status.succeed("systemctl start nginx.service")
+    status.wait_for_unit("nginx.service")
+    recovered = status_report(0)
+    assert recovered["healthy"] is True, recovered
+    nginx_up = next(u for u in recovered["units"] if u["unit"] == "nginx.service")
+    assert nginx_up["healthy"] is True and nginx_up["active_state"] == "active", nginx_up
   '';
 }

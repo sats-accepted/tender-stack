@@ -478,7 +478,12 @@
             module = self.nixosModules.proxy;
           };
 
-          proxy = pkgs.testers.runNixOSTest (import ./tests/proxy.nix { module = self.nixosModules.proxy; });
+          proxy = pkgs.testers.runNixOSTest (
+            import ./tests/proxy.nix {
+              module = self.nixosModules.proxy;
+              statusModule = self.nixosModules.status;
+            }
+          );
 
           security-assertions = import ./tests/security-assertions.nix {
             inherit pkgs;
