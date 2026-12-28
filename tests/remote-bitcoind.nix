@@ -282,17 +282,38 @@ in
 
     btc = "runuser -u bitcoind-regtest -- bitcoin-cli -regtest -rpccookiefile=/run/bitcoind-regtest/cookie"
 
+    def btc_cli(*args):
+        return chain.succeed(btc + " " + " ".join(shlex.quote(a) for a in args)).strip()
+
+    # Anyone-can-spend P2WSH(OP_TRUE): bitcoind is built without a wallet.
+    spend_address = json.loads(btc_cli("decodescript", "51"))["segwit"]["address"]
+
+    def spend(outpoints, outputs, version=2):
+        unsigned = btc_cli("createrawtransaction", json.dumps(outpoints), json.dumps(outputs))
+        if version != 2:
+            unsigned = version.to_bytes(4, "little").hex() + unsigned[8:]
+        return unsigned[:8] + "0001" + unsigned[8:-8] + "010151" * len(outpoints) + unsigned[-8:]
+
+    def txid(raw):
+        return json.loads(btc_cli("decoderawtransaction", raw))["txid"]
+
     def cli(node, command):
         return json.loads(chain.succeed(f"lightning-cli --network=regtest --lightning-dir=/var/lib/cln-{node} {command}"))
 
     alice_address = cli("alice", "newaddr bech32")["bech32"]
-    chain.succeed(f"{btc} generatetoaddress 101 {alice_address}")
+    btc_cli("generatetoaddress", "1", alice_address)
+    spend_blocks = json.loads(btc_cli("generatetoaddress", "3", spend_address))
+    btc_cli("generatetoaddress", "97", alice_address)
     chain.wait_until_succeeds(
         "lightning-cli --network=regtest --lightning-dir=/var/lib/cln-alice getinfo | grep -q '\"blockheight\": 101'"
     )
     cli("alice", "connect ${clnNodes.bob.id}@127.0.0.1:${toString clnNodes.bob.port}")
     cli("alice", "-k fundchannel id=${clnNodes.bob.id} amount=1000000 announce=true")
-    chain.succeed(f"{btc} generatetoaddress 6 {alice_address}")
+    btc_cli("generatetoaddress", "6", alice_address)
+
+    cb_esplora, cb_fulcrum, cb_pkg = [
+        json.loads(btc_cli("getblock", h))["tx"][0] for h in spend_blocks
+    ]
 
     best_hash = chain.succeed(f"{btc} getbestblockhash").strip()
     block1_hash = chain.succeed(f"{btc} getblockhash 1").strip()
@@ -316,33 +337,69 @@ in
         )
         body, code = probe_out.rsplit("\n", 1)
         assert code == "200" and json.loads(body)["package_msg"] == "transaction failed", probe_out
+        esplora_tx = spend([{"txid": cb_esplora, "vout": 0}], {spend_address: 49.9999})
+        esplora_txid = txid(esplora_tx)
+        tx_out = services.succeed(
+            "curl -sS -w '\\n%{http_code}' "
+            f"--data-binary {shlex.quote(esplora_tx)} http://127.0.0.1:3002/tx"
+        )
+        tx_body, tx_code = tx_out.rsplit("\n", 1)
+        assert tx_code == "200" and tx_body == esplora_txid, tx_out
+        assert json.loads(btc_cli("getmempoolentry", esplora_txid))["vsize"] > 0
         assert services.succeed("stat -c %a /run/esplora-regtest").strip() == "700"
         assert services.succeed("stat -c %a /run/esplora-regtest/regtest/.cookie").strip() == "600"
 
+    def electrum(method, params=None, protocol=None):
+        reqs = []
+        if protocol is not None:
+            reqs.append(json.dumps({"id": 0, "method": "server.version", "params": ["test", protocol]}) + "\n")
+        reqs.append(json.dumps({"id": 1, "method": method, "params": params or []}) + "\n")
+        py = (
+            "import json, socket\n"
+            "s = socket.create_connection(('127.0.0.1', 60401), timeout=5)\n"
+            "f = s.makefile('r')\n"
+            "replies = []\n"
+            f"for r in {reqs!r}:\n"
+            "    s.sendall(r.encode())\n"
+            "    replies.append(json.loads(f.readline()))\n"
+            "s.close()\n"
+            "print(json.dumps(replies))\n"
+        )
+        replies = json.loads(services.succeed(f"python3 -c {shlex.quote(py)}"))
+        if protocol is not None:
+            ver = replies[0]
+            assert ver.get("error") is None and ver["result"][1] == protocol, ver
+        res = replies[-1]
+        assert res.get("error") is None, res
+        return res["result"]
+
     with subtest("fulcrum over IPv6 remote RPC"):
         services.wait_for_open_port(60401)
-
-        def electrum(method, params=None):
-            req = json.dumps({"id": 1, "method": method, "params": params or []}) + "\n"
-            py = (
-                "import socket\n"
-                "s = socket.create_connection(('127.0.0.1', 60401), timeout=5)\n"
-                f"s.sendall({req.encode()!r})\n"
-                "buf = bytes()\n"
-                "while b'\\n' not in buf:\n"
-                "    buf += s.recv(65536)\n"
-                "s.close()\n"
-                "print(buf.decode().split('\\n', 1)[0])\n"
-            )
-            res = json.loads(services.succeed(f"python3 -c {shlex.quote(py)}"))
-            assert res.get("error") is None, res
-            return res["result"]
 
         tip = electrum("blockchain.headers.subscribe")
         assert tip["height"] == 107, tip
         assert electrum("blockchain.transaction.get", [coinbase]) == coinbase_hex
         assert electrum("blockchain.estimatefee", [6]) is not None
         assert isinstance(electrum("mempool.get_fee_histogram"), list)
+
+        fulcrum_tx = spend([{"txid": cb_fulcrum, "vout": 0}], {spend_address: 49.9999})
+        fulcrum_txid = txid(fulcrum_tx)
+        assert electrum("blockchain.transaction.broadcast", [fulcrum_tx], protocol="1.6") == fulcrum_txid
+        assert json.loads(btc_cli("getmempoolentry", fulcrum_txid))["vsize"] > 0
+
+        # Zero-fee v3 parent requires submitpackage; sendrawtransaction would reject it.
+        pkg_parent = spend([{"txid": cb_pkg, "vout": 0}], {spend_address: 50}, version=3)
+        pkg_parent_txid = txid(pkg_parent)
+        pkg_child = spend([{"txid": pkg_parent_txid, "vout": 0}], {spend_address: 49.9999}, version=3)
+        pkg_child_txid = txid(pkg_child)
+        pkg_res = electrum(
+            "blockchain.transaction.broadcast_package",
+            [[pkg_parent, pkg_child], True],
+            protocol="1.6",
+        )
+        assert pkg_res["package_msg"] == "success", pkg_res
+        assert json.loads(btc_cli("getmempoolentry", pkg_parent_txid))["vsize"] > 0
+        assert json.loads(btc_cli("getmempoolentry", pkg_child_txid))["vsize"] > 0
 
     with subtest("ldk-server over IPv4 remote RPC"):
         services.wait_for_unit("ldk-server-regtest.service")
@@ -455,5 +512,72 @@ in
             )
             assert rc != 0 and "rpc-password credential is empty" in out, (suffix, rc, out)
         services.succeed("rm -rf /tmp/empty-cred")
+
+    with subtest("remote RPC auth and whitelist refusals"):
+        def rpc_status(user, password, method):
+            payload = json.dumps({"jsonrpc": "1.0", "id": "t", "method": method, "params": []})
+            cfg = f'user = "{user}:{password}"\n'
+            return services.succeed(
+                f"printf %s {shlex.quote(cfg)} | "
+                "curl -sS -o /dev/null -w '%{http_code}' --config - "
+                f"-H 'Content-Type: text/plain' --data-binary {shlex.quote(payload)} "
+                "http://[fd00:1::1]:18443/"
+            ).strip()
+
+        assert rpc_status("esplora-remote", secret_map["esplora"], "stop") == "403"
+        assert rpc_status("fulcrum-remote", secret_map["fulcrum"], "stop") == "403"
+        assert rpc_status("esplora-remote", "wrong-password", "getblockchaininfo") == "401"
+        assert chain.succeed("systemctl is-active bitcoind-regtest.service").strip() == "active"
+
+    with subtest("remote bitcoind outage and live recovery"):
+        stay_up = ["esplora-regtest", "fulcrum-regtest", "rgs-regtest"]
+        pids = {
+            u: services.succeed(f"systemctl show -P MainPID {u}.service").strip()
+            for u in stay_up + ["ldk-server-regtest"]
+        }
+
+        chain.succeed("systemctl stop bitcoind-regtest.service")
+        # Past Esplora's 5 s poll / 3 s retry and Fulcrum's 5 s reconnect.
+        services.sleep(10)
+
+        for u in stay_up + ["ldk-server-regtest"]:
+            assert services.succeed(f"systemctl is-active {u}.service").strip() == "active", u
+            assert services.succeed(f"systemctl show -P MainPID {u}.service").strip() == pids[u], u
+            assert services.succeed(f"systemctl show -P NRestarts {u}.service").strip() == "0", u
+        assert services.succeed("systemctl --failed --no-legend").strip() == ""
+
+        services.succeed("systemctl stop ldk-server-regtest.service")
+        rc, _ = services.execute("systemctl start ldk-server-regtest.service")
+        assert rc != 0
+        assert services.succeed("systemctl show -P ExecMainStatus ldk-server-regtest.service").strip() == "255"
+        assert services.succeed("systemctl show -P SubState ldk-server-regtest.service").strip() == "auto-restart"
+
+        chain.succeed("systemctl start bitcoind-regtest.service")
+        chain.wait_for_unit("bitcoind-regtest.service")
+        new_block = json.loads(btc_cli("generatetoaddress", "1", alice_address))[0]
+
+        retry(lambda _: services.execute("curl -sSf http://127.0.0.1:3002/blocks/tip/height")[1].strip() == "108")
+        assert services.succeed("curl -sSf http://127.0.0.1:3002/blocks/tip/hash").strip() == new_block
+
+        def fulcrum_recovered(_):
+            try:
+                return electrum("blockchain.headers.subscribe")["height"] == 108
+            except Exception:
+                return False
+
+        retry(fulcrum_recovered)
+
+        for u in stay_up:
+            assert services.succeed(f"systemctl is-active {u}.service").strip() == "active", u
+            assert services.succeed(f"systemctl show -P MainPID {u}.service").strip() == pids[u], u
+            assert services.succeed(f"systemctl show -P NRestarts {u}.service").strip() == "0", u
+
+        def ldk_recovered(_):
+            rc, out = services.execute("ldk-server-cli-regtest get-node-info")
+            if rc != 0:
+                return False
+            return json.loads(out)["current_best_block"]["height"] == 108
+
+        retry(ldk_recovered, timeout_seconds=90)
   '';
 }

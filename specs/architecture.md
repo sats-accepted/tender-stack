@@ -367,8 +367,10 @@ network before starting any `vss-server-<net>`.
   request times out after 10 s (a host that drops packets). Otherwise, if
   calls fail fast (refused, 401, 403), it starts on fallback fee rates
   (1 sat/vB on regtest and signet networks, `ldk-node`'s per-target defaults
-  on testnet4) and retries sync in the background (remote failure behaviour
-  for all four services is inferred from source and untested). On mutinynet,
+  on testnet4) and retries sync in the background (cold-start port-closed and
+  401/403 retries, RGS channel verification and fresh-start snapshot silence,
+  and the fork's and the fallback-fee `ldk-server` paths remain inferred from
+  source). On mutinynet,
   if the seed peer is down on first start (DNS seeds off, empty address
   book), `bitcoind` stays at height 0 until the seed returns. A missing `blocksDir`
   fails mount setup with `226/NAMESPACE`. Non-loopback `rpc.bind` or
@@ -460,9 +462,7 @@ network before starting any `vss-server-<net>`.
   completeness, and Fulcrum `dbMem` impact on initial sync time.
 - **Off-LAN TLS and test gaps.** Whether off-LAN Fulcrum, Esplora, or
   `node_exporter` deployments need built-in TLS and auth. Untested VM paths
-  include live ACME HTTP-01/DNS-01 issuance and broadcast calls over remote RPC
-  whitelists (`sendrawtransaction` for Esplora and Fulcrum, and
-  `submitpackage` for Fulcrum rest on source audit alone).
+  include live ACME HTTP-01/DNS-01 issuance.
 - **Health checks on service facts.** Whether `lsp status --check` should fail
   on service facts (such as an Esplora tip lagging `bitcoind`) once a monitor
   exists that can act on them.
