@@ -17,6 +17,7 @@ let
   keyFile = "/run/secrets/vss-s3-key";
   secretKeyFile = "/run/secrets/vss-s3-secret";
   caCertFile = "/etc/vss-s3-ca.crt";
+  s3Host = "s3.example.test";
   bucket = "vss-backups";
   prefix = "/lsp-vss";
   gwRoot = "/var/lib/versitygw";
@@ -33,6 +34,47 @@ in
     }:
     {
       imports = [ module ];
+
+      services = {
+        dnsmasq = {
+          enable = true;
+          resolveLocalQueries = false;
+          settings = {
+            listen-address = "127.0.0.1";
+            bind-interfaces = true;
+            no-resolv = true;
+            no-hosts = true;
+            address = [ "/${s3Host}/127.0.0.1" ];
+          };
+        };
+
+        resolved = {
+          enable = true;
+          settings.Resolve.DNSSEC = "false";
+        };
+
+        lsp.vss-server.regtest = {
+          enable = true;
+          backup = {
+            enable = true;
+            type = "s3";
+            archiveTimeout = 10;
+            encryption = {
+              enable = true;
+              passphraseFile = passFile;
+            };
+            s3 = {
+              inherit bucket;
+              endpoint = "${s3Host}:7070";
+              region = "us-east-1";
+              path = prefix;
+              inherit keyFile secretKeyFile caCertFile;
+            };
+          };
+        };
+      };
+
+      networking.nameservers = [ "127.0.0.1" ];
 
       systemd.services.s3-test-setup = {
         wantedBy = [ "multi-user.target" ];
@@ -53,8 +95,8 @@ in
           install -d -m 0755 ${gwRoot}/${bucket}
           ${lib.getExe pkgs.openssl} req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
             -nodes -keyout /run/versitygw/server.key -out /run/versitygw/server.crt \
-            -days 1 -subj "/CN=localhost" \
-            -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" \
+            -days 1 -subj "/CN=${s3Host}" \
+            -addext "subjectAltName=DNS:${s3Host},DNS:${bucket}.${s3Host},IP:127.0.0.1" \
             -addext "basicConstraints=CA:TRUE"
           install -m 0644 /run/versitygw/server.crt ${caCertFile}
           printf '%s\n' '${passSentinel}' > ${passFile}
@@ -73,29 +115,8 @@ in
         before = [ "vss-regtest-postgresql.service" ];
         serviceConfig = {
           EnvironmentFile = "/run/versitygw/env";
-          ExecStart = "${lib.getExe pkgs.versitygw} --port 127.0.0.1:7070 --cert /run/versitygw/server.crt --key /run/versitygw/server.key --region us-east-1 posix ${gwRoot}";
+          ExecStart = "${lib.getExe pkgs.versitygw} --port 127.0.0.1:7070 --cert /run/versitygw/server.crt --key /run/versitygw/server.key --region us-east-1 --virtual-domain ${s3Host} posix ${gwRoot}";
           Restart = "on-failure";
-        };
-      };
-
-      services.lsp.vss-server.regtest = {
-        enable = true;
-        backup = {
-          enable = true;
-          type = "s3";
-          archiveTimeout = 10;
-          encryption = {
-            enable = true;
-            passphraseFile = passFile;
-          };
-          s3 = {
-            inherit bucket;
-            endpoint = "127.0.0.1:7070";
-            region = "us-east-1";
-            path = prefix;
-            uriStyle = "path";
-            inherit keyFile secretKeyFile caCertFile;
-          };
         };
       };
 
@@ -123,7 +144,7 @@ in
         status, _, response = s3.succeed(f"vss-call http://127.0.0.1:18080/vss/{path} ${alice} {body}").strip().partition(" ")
         return int(status), response
 
-    def scan_for_secrets(check_sentinels, expected_marker, extra_files=()):
+    def scan_for_secrets(check_sentinels, expected_markers, extra_files=()):
         units = [
             "vss-regtest-postgresql.service",
             "vss-regtest-postgresql-backup.service",
@@ -161,14 +182,26 @@ in
         for exp in ["pgbackrest-vss-regtest-postgresql-cmd", "vss-regtest-postgresql-pgbackrest.conf"]:
             assert any(exp in b for b in basenames), f"expected {exp} in {sorted(basenames)}"
         haystack = "\n".join(texts + [journal])
-        assert expected_marker in haystack, f"missing marker {expected_marker!r} in scanned files"
+        for expected_marker in expected_markers:
+            assert expected_marker in haystack, f"missing marker {expected_marker!r} in scanned files"
         for sec in check_sentinels:
             assert sec not in haystack, "secret leaked in scanned files or journal"
 
+    s3.wait_for_unit("dnsmasq.service")
+    s3.wait_for_unit("systemd-resolved.service")
     s3.wait_for_unit("versitygw.service")
     s3.wait_for_open_port(7070)
     s3.wait_for_unit("vss-server-regtest.service")
     s3.wait_for_open_port(18080)
+
+    # S3 endpoint and virtual-host bucket resolve via DNS (systemd-resolved -> dnsmasq), not /etc/hosts.
+    hosts = s3.succeed("cat /etc/hosts")
+    assert "${s3Host}" not in hosts, hosts
+    for fqdn in ["${s3Host}", "${bucket}.${s3Host}"]:
+        resolved = s3.succeed(f"resolvectl query {fqdn}")
+        assert "127.0.0.1" in resolved, resolved
+        ahosts = s3.succeed(f"getent ahostsv4 {fqdn}")
+        assert "127.0.0.1" in ahosts, ahosts
 
     # PostgreSQL keeps listen_addresses empty even when S3 drops PrivateNetwork.
     sockets = s3.succeed("ss -tlnp")
@@ -186,15 +219,17 @@ in
     s3.wait_until_succeeds(f"ls ${gwRoot}/${bucket}${prefix}/archive/vss-regtest-postgresql/18-1/{seg[:16]}/{seg}-*", timeout=60)
     s3.succeed("systemctl start vss-regtest-postgresql-backup-check.service")
 
+    markers = ["repo1-type=s3", "repo1-s3-uri-style=host"]
     s3.succeed("printf '%s\\n' 'zz-leak-canary-777' > /tmp/leak-canary")
     caught = False
     try:
-        scan_for_secrets(["zz-leak-canary-777"], "repo1-type=s3", extra_files=["/tmp/leak-canary"])
-    except AssertionError:
+        scan_for_secrets(["zz-leak-canary-777"], markers, extra_files=["/tmp/leak-canary"])
+    except AssertionError as exc:
+        assert "secret leaked" in str(exc), exc
         caught = True
     assert caught, "scan_for_secrets failed to detect planted canary"
     s3.succeed("rm -f /tmp/leak-canary")
-    scan_for_secrets(sentinels, "repo1-type=s3")
+    scan_for_secrets(sentinels, markers)
 
     s3.succeed("systemctl stop vss-server-regtest vss-regtest-postgresql")
     cluster = s3.succeed("ls /var/lib/vss-regtest-postgresql | grep -vx pgbackrest").strip()
@@ -234,7 +269,12 @@ in
     rc, conn_err = s3.execute(
         f"runuser -u vss-regtest-postgresql -- env CREDENTIALS_DIRECTORY=/tmp/s3-creds {s3_cmd} --config={s3_conf} --stanza=vss-regtest-postgresql --io-timeout=1 archive-get 00000002.history /tmp/wal-out 2>&1"
     )
-    assert rc == 255 and "HostConnectError" in conn_err and "archive-get failed with exit 103; aborting recovery (255)" in conn_err, (rc, conn_err)
+    assert (
+        rc == 255
+        and "HostConnectError" in conn_err
+        and "Connection refused" in conn_err
+        and "archive-get failed with exit 103; aborting recovery (255)" in conn_err
+    ), (rc, conn_err)
     s3.succeed("rm -rf /tmp/s3-creds")
 
     s3.succeed("systemctl reset-failed vss-regtest-postgresql.service")
