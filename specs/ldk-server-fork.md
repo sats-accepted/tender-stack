@@ -227,7 +227,9 @@ holds `<ldk-network>/ldk_node_data.sqlite`, `tls.crt`, `tls.key`,
   (`sqlite-thin` on the fork, inferred to cover `journal_mode=wal`;
   `rusqlite 0.31.0` on upstream), fails with `database is locked`, and
   exits `255`, with systemd retrying every 30 s (`Restart=always`,
-  `RestartSec=30`; entire failure path inferred and untested).
+  `RestartSec=30`; the 5 s timeout and 30 s cadence durations,
+  `DELETE`-to-`WAL` lock contention, and upstream `rusqlite` remain
+  inferred).
 - **Monitor updates and fork-only lazy removal:** Both builds run
   `MonitorUpdatingPersisterAsync` (writing a full channel monitor every 100
   updates, `PERSISTER_MAX_PENDING_UPDATES = 100`). Only the fork batches

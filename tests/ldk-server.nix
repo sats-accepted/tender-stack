@@ -52,6 +52,37 @@ in
             sys.stdout.buffer.write(buf)
             sys.exit(proc.wait(timeout=5))
           '')
+          (pkgs.writers.writePython3Bin "hold-sqlite-lock" { } ''
+            import os
+            import signal
+            import sqlite3
+            import sys
+            import time
+
+            db_path, ready_path = sys.argv[1], sys.argv[2]
+            conn = sqlite3.connect(db_path, isolation_level=None)
+            conn.execute("BEGIN EXCLUSIVE")
+            tmp_path = f"{ready_path}.tmp"
+            with open(tmp_path, "w") as f:
+                f.write(f"{os.getpid()}\n")
+            os.replace(tmp_path, ready_path)
+
+            stop = False
+
+
+            def handle(_sig, _frame):
+                global stop
+                stop = True
+
+
+            signal.signal(signal.SIGTERM, handle)
+            signal.signal(signal.SIGINT, handle)
+            while not stop:
+                time.sleep(0.1)
+
+            conn.execute("ROLLBACK")
+            conn.close()
+          '')
         ];
       };
 
@@ -273,6 +304,39 @@ in
           server.succeed(f"systemctl start {unit}")
           server.wait_for_unit(f"{unit}.service")
           mine(1)
+
+      with subtest("refuses start under SQLite lock contention and recovers automatically"):
+          node_id = json.loads(server.succeed(f"{cli} get-node-info"))["node_id"]
+          db = f"{state}/regtest/ldk_node_data.sqlite"
+          ready = "/tmp/sqlite-lock.ready"
+          server.succeed(f"test -f {db}")
+          server.succeed(f"systemctl stop {unit}")
+          server.succeed(f"rm -f {ready} {ready}.tmp /tmp/sqlite-lock.log")
+          server.succeed(
+              f"runuser -u {unit} -- hold-sqlite-lock {db} {ready} </dev/null >/tmp/sqlite-lock.log 2>&1 &"
+          )
+          server.wait_until_succeeds(f"test -s {ready}", timeout=10)
+          holder_pid = server.succeed(f"cat {ready}").strip()
+          try:
+              cursor = server.succeed(
+                  f"journalctl -u {unit} -n 0 --show-cursor | sed -n 's/^-- cursor: //p'"
+              ).strip()
+              assert cursor, "empty journal cursor"
+              server.fail(f"systemctl start {unit}")
+              assert server.succeed(f"systemctl show -P ExecMainStatus {unit}").strip() == "255"
+              assert server.succeed(f"systemctl show -P SubState {unit}").strip() == "auto-restart"
+              lock_journal = server.succeed(
+                  f"journalctl -u {unit} --after-cursor='{cursor}' -o cat"
+              )
+              assert "database is locked (code 5)" in lock_journal, lock_journal
+              assert "Failed to start up LDK Node: Failed to persist data." in lock_journal, lock_journal
+          finally:
+              server.execute(f"kill -TERM {holder_pid}")
+              server.wait_until_succeeds(f"! kill -0 {holder_pid} 2>/dev/null", timeout=10)
+              server.succeed(f"rm -f {ready} /tmp/sqlite-lock.log")
+          server.wait_until_succeeds(f"systemctl is-active {unit}", timeout=60)
+          recovered = json.loads(server.succeed(f"{cli} get-node-info"))
+          assert recovered["node_id"] == node_id, (recovered, node_id)
 
       with subtest("explicit passwordFile: no password, no start"):
           explicit.wait_for_unit(f"{unit}.service")
