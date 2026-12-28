@@ -309,14 +309,14 @@ in
             r"INFO .*LSPS2 buy [0-9]+ served \(splice\): needed=2000sats, confirmed_unlocked=0sats \(count=0, largest=0sats\)$",
         )
         wait_log("ldk-server-regtest", "to our peer upon exchanging tx_signatures")
-        # ldk-node locks a trusted peer's splices on a zero-conf channel at once (spec 05, Evidence).
+        # ldk-node locks a trusted peer's splices on a zero-conf channel at once (spec 05, External evidence).
         wait_log("ldk-client", "to our peer upon exchanging tx_signatures")
         splice = broadcast_splice(1)
         fee, change = splice_tx(splice)
         assert outcome(payment) == "SUCCEEDED"
         assert int(server.succeed("bitcoin-cli-regtest getblockcount")) == height
         mine_with(splice, 6)
-        # The channel grows 2 sat beyond the LSP's amount (spec 05, Evidence).
+        # The channel grows 2 sat beyond the LSP's amount (spec 05, External evidence).
         assert splice_amounts(1, 2000) == (2000, 2002)
         assert fee == 251, fee
         channel = the_channel()
