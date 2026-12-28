@@ -2,467 +2,492 @@
 
 ## Motivation
 
-The first caller is an ldk-node client using LSPS2 on the LAN: a wallet
-with one channel to its LSP, whose first receive opens that channel and
-whose later receives grow it. `nixosModules.ldk-server` runs an LDK
+The first caller is an ldk-node client that uses LSPS2 on the LAN. It is a
+wallet with one channel to its LSP. Its first receive opens that channel,
+and its later receives grow it. `nixosModules.ldk-server` runs an LDK
 Server Lightning node per network (mutinynet, signet, testnet4 and
-regtest): by default `packages.ldk-server-upstream` (a plain or routing
-node with `lsps2.enable = false`), and with `lsps2.enable = true` our
-fork (`packages.ldk-server`), which serves LSPS2 (bLIP-52) JIT channels
-and, once a client has a channel, splices the LSP's funds into it
-instead of opening a second one.
+regtest). By default the node is `packages.ldk-server-upstream`, a plain or
+routing node with `lsps2.enable = false`. With `lsps2.enable = true` the
+node is our fork, `packages.ldk-server`. The fork serves LSPS2 (bLIP-52)
+JIT channels. Once a client has a channel, it splices the LSP's funds into
+that channel instead of opening a second one.
 
-The LSPS2 package (`packages.ldk-server`) is the fork's tag
-`tender-lsp-5` (7da514d, branch `wallet-0.3`, LDK 0.3), built with
-`experimental-lsps2-support`. Of the fork, only tagged revs are
-packaged.
+The LSPS2 package (`packages.ldk-server`) is the fork's tag `tender-lsp-5`
+(7da514d, branch `wallet-0.3`, LDK 0.3), built with
+`experimental-lsps2-support`. The flake packages only tagged revisions of
+the fork.
 
 `packages.ldk-server-upstream` is upstream LDK Server built without
-`experimental-lsps2-support`, for a node that serves no LSPS2: a
-private or routing node. Upstream has no tags, so it is pinned at a
-commit of its main, fa329db (2026-12-09), whose `ldk-server` and
-`ldk-server-cli` crates and `Cargo.lock` are those of the fork's base,
-d7e7a2e. Both builds come from one recipe, and each declares in
-`passthru.lsp` whether it serves LSPS2 (`lsps2Service`) and takes the
-fork's splice keys (`lsps2Splice`).
+`experimental-lsps2-support`. It is for a node that serves no LSPS2, such
+as a private or routing node. Upstream has no tags, so the package is
+pinned at a commit on upstream's main branch, fa329db (2026-12-09). The
+`ldk-server` and `ldk-server-cli` crates and `Cargo.lock` at that commit
+are the same as those at the fork's base, d7e7a2e. Both builds come from
+one recipe. Each declares in `passthru.lsp` whether it serves LSPS2
+(`lsps2Service`) and whether it takes the fork's splice keys
+(`lsps2Splice`).
 
-The module runs either. The LSPS2 rules below hold while `lsps2.enable`
-is on; the rest hold for both.
+The module runs either build. The LSPS2 rules below apply while
+`lsps2.enable` is on. The other rules apply to both builds.
 
-Rejected:
-- An option where the deployment names its build's flavour (fork or
-  upstream): the claim would sit apart from the build, and nothing would
-  check that they agree. `passthru.lsp` travels with the derivation
+We rejected these alternatives:
+- An option in which the deployment names the flavour of its build, fork or
+  upstream. The claim would be separate from the build, and nothing would
+  check that the two agree. `passthru.lsp` travels with the derivation
   through `override` and `overrideAttrs`.
-- Upstream LDK Server for the LSP: its ldk-node opens a channel per JIT
-  buy and has no LSPS2 splice-in (Evidence).
-- PostgreSQL storage: ldk-node's PostgreSQL store holds an exclusive
-  lease and panics when renewing it fails, so every PostgreSQL restart
-  would abort the node; and a restored backup older than the last
-  channel update is spec 01's hazard for the LSP's own channels.
-- The bitcoind cookie: it is shared through a Unix group on one machine,
-  and rotated at each bitcoind start. An `rpc.users` entry with a
-  password crosses a container or VM boundary unchanged and keeps the
-  node to its calls.
-- Esplora as chain source: it puts another server between the node and
-  the bitcoind beside it, and that server must itself submit packages
-  for zero-fee commitments (Evidence). The build's LDK Node has no
-  Electrum source (LN a030ec3, "Drop support for Electrum chain
-  syncing").
+- Upstream LDK Server for the LSP. Its ldk-node opens a channel for each
+  JIT buy and has no LSPS2 splice-in (Evidence).
+- PostgreSQL storage. ldk-node's PostgreSQL store holds an exclusive lease
+  and panics when it fails to renew the lease, so every PostgreSQL restart
+  would abort the node. Also, a restored backup that is older than the last
+  channel update creates spec 01's hazard for the LSP's own channels.
+- The bitcoind cookie. It is shared through a Unix group on one machine,
+  and bitcoind rotates it at each start. An `rpc.users` entry with a
+  password works unchanged across a container or VM boundary, and it limits
+  the node to its own calls.
+- Esplora as the chain source. It puts another server between the node and
+  the bitcoind beside it, and that server must itself submit packages for
+  zero-fee commitments (Evidence). The build's LDK Node has no Electrum
+  source (LN a030ec3, "Drop support for Electrum chain syncing").
 
 ## Behaviour
 
 - `services.lsp.ldk-server.<network>.enable` runs
-  `ldk-server-<network>.service` as user `ldk-server-<network>`. By
-  default (`bitcoind.remote = null`), it enables
-  `services.lsp.bitcoind.<network>`, and evaluation fails if
-  `services.lsp.bitcoind.<network>.prune` is set while `rgsServerUrl`
-  is unset.
-- With `bitcoind.remote` set (`address`, `port`, `user`), the module
-  does not enable local `services.lsp.bitcoind.<network>`, omits the
-  local auto-password generator unit and `bitcoind-<network>` unit
-  ordering, skips the local `prune` assertion, sets
-  `[bitcoind].rpc_user = user`, and sets
-  `[bitcoind].rpc_address = "<addr>:<port>"`. Evaluation fails if
-  `address` is IPv6 (vendored `bitreq 0.3.7` breaks on IPv6 literals) or
-  a wildcard (`0.0.0.0`, `::`), or if `rpc.passwordFile` is unset (an
-  auto-generated password cannot reach a remote bitcoind). The password
-  arrives via `LoadCredential=` as before. The remote bitcoind must
-  whitelist the calls listed below, and must be unpruned when
-  `rgsServerUrl` is unset (HTTP Basic Auth is cleartext; use only over
-  a trusted private link).
-- `package` defaults to `packages.ldk-server` when `lsps2.enable` is on
-  and to `packages.ldk-server-upstream` when it is off (or built from
-  the host's `pkgs` when `services.lsp.useVersionLockedPkgs` is `false`).
-  It is the build the unit runs, as its `bin/ldk-server`, and the CLI
-  wrapper as its `bin/ldk-server-cli`. The CLI wrapper's `util-linux`
+  `ldk-server-<network>.service` as user `ldk-server-<network>`. By default
+  (`bitcoind.remote = null`), it enables
+  `services.lsp.bitcoind.<network>`. In that case evaluation fails if
+  `services.lsp.bitcoind.<network>.prune` is set while `rgsServerUrl` is
+  unset.
+- With `bitcoind.remote` set (`address`, `port`, `user`), the module:
+  - does not enable the local `services.lsp.bitcoind.<network>`,
+  - omits the local auto-password generator unit and the ordering after the
+    `bitcoind-<network>` unit,
+  - skips the local `prune` assertion,
+  - sets `[bitcoind].rpc_user = user`, and
+  - sets `[bitcoind].rpc_address = "<addr>:<port>"`.
+- With `bitcoind.remote` set, evaluation fails if `address` is IPv6
+  (vendored `bitreq 0.3.7` breaks on IPv6 literals) or a wildcard
+  (`0.0.0.0`, `::`). It also fails if `rpc.passwordFile` is unset, because
+  an auto-generated password cannot reach a remote bitcoind. The password
+  arrives through `LoadCredential=`, as in local mode. The remote bitcoind
+  must whitelist the calls listed below. It must be unpruned when
+  `rgsServerUrl` is unset. HTTP Basic Auth is cleartext, so use a remote
+  bitcoind only over a trusted private link.
+- `package` defaults to `packages.ldk-server` when `lsps2.enable` is on and
+  to `packages.ldk-server-upstream` when it is off. When
+  `services.lsp.useVersionLockedPkgs` is `false`, the default is built from
+  the host's `pkgs`. The unit runs the package's `bin/ldk-server`, and the
+  CLI wrapper runs its `bin/ldk-server-cli`. The CLI wrapper's `util-linux`
   (`runuser`) always follows the host's `pkgs`. A package without
-  `passthru.lsp` counts as upstream's: neither LSPS2 service nor the
-  fork's splice keys.
-- `lsps2.enable` defaults to `false`, and evaluation fails if it
-  disagrees with `package`'s `lsps2Service`: a build with LSPS2 service
-  refuses a config without `[liquidity.lsps2_service]`, and one without
-  it parses the section and ignores it. Off, the file has no
-  `[liquidity]` table; a package declaring `lsps2Service` fails
-  evaluation (instructing `lsps2.enable = true` for an existing LSPS2
-  node and warning that switching an existing fork state directory to
-  `packages.ldk-server-upstream` is untested and unsafe), and setting
-  any other `lsps2.*` option (even explicitly to its default value,
-  detected via `highestPrio < mkOptionDefault.priority`) fails
-  evaluation (instructing `lsps2.enable = true` for an existing LSPS2
-  node, or removing the option if the node has never run the fork, with
-  the same state-directory warning).
+  `passthru.lsp` counts as upstream's, with neither the LSPS2 service nor
+  the fork's splice keys.
+- `lsps2.enable` defaults to `false`. Evaluation fails if it disagrees with
+  the `lsps2Service` of `package`, because a build with the LSPS2 service
+  refuses a config without `[liquidity.lsps2_service]`, and a build without
+  it parses the section and ignores it.
+- When `lsps2.enable` is off:
+  - The file has no `[liquidity]` table.
+  - A package that declares `lsps2Service` fails evaluation. The message
+    says to set `lsps2.enable = true` for an existing LSPS2 node. It warns
+    that switching an existing fork state directory to
+    `packages.ldk-server-upstream` is untested and unsafe.
+  - Setting any other `lsps2.*` option fails evaluation, even if the value
+    is explicitly the default (detected through
+    `highestPrio < mkOptionDefault.priority`). The message says to set
+    `lsps2.enable = true` for an existing LSPS2 node, or to remove the
+    option if the node has never run the fork. It gives the same warning
+    about the state directory.
 - `lsps2.inboundSpliceMinDepth` and `existingClientBuys` are the fork's
-  keys. With a package that declares `lsps2Service` and `lsps2Splice`
-  they default to the values below; otherwise to null, and evaluation
-  fails, naming the option, if one is set while `lsps2.enable` is on.
+  keys. With a package that declares `lsps2Service` and `lsps2Splice`, they
+  default to the values below. With any other package they default to null.
   Null leaves the key out of the file. While `lsps2.enable` is on,
-  evaluation fails too, naming `existingClientBuys`, if it is null with
-  a package that declares both, a build that requires the key, or if it
-  is `"splice_or_fail"` with `clientTrustsLsp` on, which the build
-  refuses: no buy can be spliced then, so every buy from a client with a
-  channel would fail.
-- When `bitcoind.remote` is unset (the default), the node reads the
-  chain over bitcoind's RPC on loopback as RPC user
-  `ldk-server-<network>`; with `bitcoind.remote` set, it connects to
-  that IPv4 endpoint as `bitcoind.remote.user`. The user may call
-  `estimatesmartfee`, `getblock`, `getblockchaininfo`,
-  `getblockheader`, `getmempoolentry`, `getmempoolinfo`,
-  `getnetworkinfo`, `getrawmempool`, `getrawtransaction`,
-  `sendrawtransaction` and `submitpackage`; without `rgsServerUrl`, also
-  `getblockhash` and `gettxout`, which verify gossip taken from peers.
-- The password is `rpc.passwordFile` (default `null`), a path outside
-  the Nix store. When `bitcoind.remote` is `null` and `rpc.passwordFile`
-  is `null`, the module creates
-  `ldk-server-<network>-rpc-password.service`, a `DynamicUser` oneshot
-  (`RemainAfterExit=true`, `restartIfChanged=false`, `PrivateUsers`,
-  `PrivateNetwork`, `IPAddressDeny=any`, `RestrictAddressFamilies=none`,
-  `~@resources`) that generates a 32-byte random hex password (64 chars,
-  stored 0600 in a 0700 `StateDirectory`, as `keys_mnemonic` is) at
-  `/var/lib/ldk-server-<network>-rpc-password/password` if missing or
-  empty, leaves an existing non-empty regular file untouched, and fails
-  on a non-regular file or unexpected length. The RPC password is a
-  same-host, call-whitelisted, regenerable credential that never leaves
-  the machine. The generator is ordered `Before=` both
-  `bitcoind-<network>` and `ldk-server-<network>`, with `WantedBy=`
-  `bitcoind-<network>` (soft dependency so generator failure leaves
-  cookie clients running) and `RequiredBy=` `ldk-server-<network>` (hard
-  dependency: stopping or restarting the generator also stops or
-  restarts a running `ldk-server-<network>`, not `bitcoind-<network>`,
-  inferred from `systemd.unit(5)`).
-  When `rpc.passwordFile` is set explicitly (for example, to a sops
-  file), or when `bitcoind.remote` is set (which requires a non-null
-  `rpc.passwordFile`), no generator unit is created. In both local and
-  remote modes, `ldk-server` loads the file as a systemd credential,
-  refuses to start if the credential is empty, and passes it in its
-  environment (never in the configuration file or journal). When
-  `bitcoind.remote` is `null`, local `bitcoind` derives the user's HMAC
+  evaluation fails, and the message names the option, in these cases:
+  - Either key is set with a package that does not declare both.
+  - `existingClientBuys` is null with a package that declares both, because
+    that build requires the key.
+  - `existingClientBuys` is `"splice_or_fail"` with `clientTrustsLsp` on.
+    The build refuses that pair, because no buy could be spliced, so every
+    buy from a client with a channel would fail.
+- When `bitcoind.remote` is unset (the default), the node reads the chain
+  over bitcoind's RPC on loopback as RPC user `ldk-server-<network>`. With
+  `bitcoind.remote` set, it connects to that IPv4 endpoint as
+  `bitcoind.remote.user`. The user may call `estimatesmartfee`, `getblock`,
+  `getblockchaininfo`, `getblockheader`, `getmempoolentry`,
+  `getmempoolinfo`, `getnetworkinfo`, `getrawmempool`, `getrawtransaction`,
+  `sendrawtransaction` and `submitpackage`. Without `rgsServerUrl`, the
+  user may also call `getblockhash` and `gettxout`, which verify gossip
+  taken from peers.
+- The password is `rpc.passwordFile` (default `null`), a path outside the
+  Nix store. When `bitcoind.remote` is `null` and `rpc.passwordFile` is
+  `null`, the module creates `ldk-server-<network>-rpc-password.service`.
+  It is a `DynamicUser` oneshot with `RemainAfterExit=true`,
+  `restartIfChanged=false`, `PrivateUsers`, `PrivateNetwork`,
+  `IPAddressDeny=any`, `RestrictAddressFamilies=none` and `~@resources`.
+  - If `/var/lib/ldk-server-<network>-rpc-password/password` is missing or
+    empty, it generates a 32-byte random hex password there (64 chars,
+    stored 0600 in a 0700 `StateDirectory`, as `keys_mnemonic` is).
+  - It leaves an existing non-empty regular file untouched.
+  - It fails on a non-regular file or an unexpected length.
+  - The RPC password is a same-host, call-whitelisted, regenerable
+    credential that never leaves the machine.
+  - The generator is ordered `Before=` both `bitcoind-<network>` and
+    `ldk-server-<network>`.
+  - It has `WantedBy=` `bitcoind-<network>`. That is a soft dependency, so
+    a generator failure leaves cookie clients running.
+  - It has `RequiredBy=` `ldk-server-<network>`. That is a hard dependency,
+    so stopping or restarting the generator also stops or restarts a
+    running `ldk-server-<network>`, but not `bitcoind-<network>` (inferred
+    from `systemd.unit(5)`).
+- The module creates no generator unit when `rpc.passwordFile` is set
+  explicitly (for example, to a sops file), or when `bitcoind.remote` is
+  set, which requires a non-null `rpc.passwordFile`. In both local and
+  remote modes, `ldk-server` loads the file as a systemd credential. It
+  refuses to start if the credential is empty. It passes the password in
+  its environment, never in the configuration file or the journal. When
+  `bitcoind.remote` is `null`, the local `bitcoind` derives the user's HMAC
   from the same file at each of its starts (spec 02).
-- The unit is `Type=notify`: it is active once the node has started and
-  bound its admin API. It restarts 30 s after any exit. It does not
-  restart with bitcoind: the node rides out a bitcoind restart and
-  follows the chain again.
+- The unit is `Type=notify`. It is active once the node has started and
+  bound its admin API. It restarts 30 s after any exit. It does not restart
+  with bitcoind, because the node survives a bitcoind restart and follows
+  the chain again.
 - The configuration file is generated from the options:
-  - `[liquidity.lsps2_service]` from `lsps2.*`, while `lsps2.enable` is
-    on. The fee and size terms
-    have no default: a schedule is the host's decision. The rest default
-    to `min_channel_lifetime = 4320`, `max_client_to_self_delay = 1440`,
-    `client_trusts_lsp = false`, `disable_client_reserve = true`,
-    and, with the fork's keys, `inbound_splice_min_depth = 1` (splices
-    the client adds inputs or outputs to) and `existing_client_buys =
-    "splice_or_fail"`: a buy from a client with a channel that is not
-    shutting down is spliced into it or failed back, never opened beside
-    it. `contribute_only_to_own_splices` is left out, so the build's
-    default holds: true, a buy waits for the client's own pending splice
-    to lock. The build locks the LSP's own splices on its client
-    channels at 0 confirmations; no key sets that depth. So the LSP
-    sends `splice_locked` at once after a splice only it adds to
-    (Evidence), and one confirmation after any splice the client adds
-    inputs or outputs to (inferred from the code in Evidence). The 1
-    keeps the LSP from locking a splice on the client's unconfirmed
-    inputs: with a client that locks at once too, a double-spend of them
-    would void the splice the channel then runs on (inferred, untested;
-    Evidence). `lsps2.advertiseService` (default `false`) writes
-    `advertise_service`, and no token is required.
-    Evaluation fails if `minPaymentSizeMsat` is above
-    `maxPaymentSizeMsat`.
-  - `enable_zero_fee_commitments` from `zeroFeeCommitments` (default
-    `true`): a channel with a peer that supports zero-fee commitments
-    uses them, others fall back to anchors.
-  - `alias` (default unset) names the node in gossip, with
-    `announcement_addresses` from `announcementAddresses` (default `[]`,
-    so the announcement carries no address and the listening address
-    never reaches gossip; stricter than `SocketAddress::from_str`,
-    rejecting `_`, port 0, and numeric-TLD hostnames such as
-    `999.0.0.1:9735` across `ipv4:port`, `[ipv6]:port`, 56-char base32
-    v3 `.onion:port` and `hostname:port`). Evaluation fails if
-    `announcementAddresses` is non-empty without `alias`, or if it names
-    more than one DNS hostname (BOLT #7 forbids announcing more than one
-    `type 5` DNS hostname; IPv4, IPv6, and `.onion` v3 entries do not
-    count toward this cap). Without an alias the node announces neither
-    itself nor a channel.
-  - `rgs_server_url` from `rgsServerUrl` (default unset).
-  - Logs go to the journal at `logLevel` (`"Off"`, `"Error"`, `"Warn"`,
-    `"Info"`, `"Debug"` or `"Trace"`, default `"Info"`), not to a file.
-  - `tls.hosts` from `grpc.tlsHosts` (default `[]`, omitted when empty):
-    IPv4, non-link-local IPv6 (excluding `::ffff:0:0/96` and
-    `fe80::/10`), or RFC 1123/3696 DNS hostnames rejecting all-numeric
-    final labels. When non-empty and
+  - `[liquidity.lsps2_service]` comes from `lsps2.*`, while `lsps2.enable`
+    is on. The fee and size terms have no default, because a schedule is the
+    host's decision. The other keys have these defaults:
+    - `min_channel_lifetime = 4320`
+    - `max_client_to_self_delay = 1440`
+    - `client_trusts_lsp = false`
+    - `disable_client_reserve = true`
+    - with the fork's keys, `inbound_splice_min_depth = 1`, which applies
+      to splices the client adds inputs or outputs to
+    - with the fork's keys, `existing_client_buys = "splice_or_fail"`. A
+      buy from a client with a channel that is not shutting down is spliced
+      into that channel or failed back. The LSP never opens a channel beside
+      it.
+  - `contribute_only_to_own_splices` is left out, so the build's default of
+    true applies. A buy then waits for the client's own pending splice to
+    lock.
+  - The build locks the LSP's own splices on its client channels at 0
+    confirmations, and no key sets that depth. So the LSP sends
+    `splice_locked` at once after a splice that only it adds to (Evidence).
+    It sends it after one confirmation for any splice the client adds inputs
+    or outputs to (inferred from the code in Evidence). The depth of 1 keeps
+    the LSP from locking a splice on the client's unconfirmed inputs. If the
+    client also locks at once, a double-spend of those inputs would void the
+    splice that the channel then runs on (inferred, untested; Evidence).
+  - `lsps2.advertiseService` (default `false`) writes `advertise_service`,
+    and no token is required.
+  - Evaluation fails if `minPaymentSizeMsat` is above `maxPaymentSizeMsat`.
+  - `enable_zero_fee_commitments` comes from `zeroFeeCommitments` (default
+    `true`). A channel with a peer that supports zero-fee commitments uses
+    them. Other channels fall back to anchors.
+  - `alias` (default unset) names the node in gossip.
+    `announcement_addresses` comes from `announcementAddresses` (default
+    `[]`, so the announcement carries no address and the listening address
+    never reaches gossip). The option type is stricter than
+    `SocketAddress::from_str`: it rejects `_`, port 0, and numeric-TLD
+    hostnames such as `999.0.0.1:9735`, across `ipv4:port`, `[ipv6]:port`,
+    56-char base32 v3 `.onion:port` and `hostname:port`.
+  - Evaluation fails if `announcementAddresses` is non-empty without
+    `alias`, or if it names more than one DNS hostname. BOLT #7 forbids
+    announcing more than one `type 5` DNS hostname. IPv4, IPv6, and `.onion`
+    v3 entries do not count toward this cap. Without an alias the node
+    announces neither itself nor a channel.
+  - `rgs_server_url` comes from `rgsServerUrl` (default unset).
+  - Logs go to the journal, not to a file, at `logLevel` (`"Off"`,
+    `"Error"`, `"Warn"`, `"Info"`, `"Debug"` or `"Trace"`, default
+    `"Info"`).
+  - `tls.hosts` comes from `grpc.tlsHosts` (default `[]`, omitted when
+    empty). It accepts IPv4, non-link-local IPv6 (excluding
+    `::ffff:0:0/96` and `fe80::/10`), or RFC 1123/3696 DNS hostnames, and
+    rejects all-numeric final labels. When the list is non-empty and
     `/var/lib/ldk-server-<network>/tls.crt` already exists, an
-    `ExecStartPre` guard (`ldk-server-<network>-tls-check`) checks every
-    configured host as a whole SAN token (case-insensitive DNS,
-    uncompressed 8-group IPv6 matching OpenSSL) before starting.
+    `ExecStartPre` guard (`ldk-server-<network>-tls-check`) runs before the
+    start. It checks every configured host as a whole SAN token
+    (case-insensitive DNS, uncompressed 8-group IPv6 matching OpenSSL).
 - An LDK Node client that names the LSP finds LSPS2 over LSPS0 (bLIP-50
   `lsps0.list_protocols`, answered `[2]`). For a payment P within
-  `minPaymentSizeMsat` and `maxPaymentSizeMsat` it gets a JIT invoice
-  whose one route hint is the LSP, at a fee of
-  max(`minOpeningFeeMsat`, ⌈P × `openingFeePpm` / 10⁶⌉) msat; outside
-  that range it gets none.
-- Paid with no channel to the client, the LSP opens one at 0
-  confirmations, of ⌊A × (1 + `overProvisioningPpm` / 10⁶) / 1000⌋ sat
-  for A = P less the fee, with zero-fee commitments if the client
-  supports them, and forwards A. With a channel whose client advertises
-  a `max_htlc_value_in_flight_msat` with room for A beside the HTLCs
-  already in flight to it, it splices that much of its own coins in,
-  sends `splice_locked` at once, and forwards A once the client has sent
-  its own, at the client's `inbound_splice_min_depth`. The channel grows
-  by more than the LSP's amount: the excess, on the LSP's side, is a few
-  sat of its own coins (Evidence), more as the feerate rises or if the
-  splice leaves no change (inferred). An LDK Node client built on the
-  fork's rust-lightning (`tender-lsp-2`'s or later) advertises no limit
-  beyond the channel's value, so each splice raises what its channel
-  carries.
-- Each LSPS2 buy emits an `Info` log line when its on-chain coins are
-  committed (`served`, reporting needed sats and remaining confirmed
-  unlocked coins: total, count, and largest; `open` logging before the
-  funding transaction's facts are recorded and the transaction is handed
-  to LDK, and `splice` logging at `funding_contributed` before
-  negotiation completes, both inferred from source) or when it fails for
-  lack of on-chain coins (adding unconfirmed internal change and the
-  anchor reserve: current reserve plus the new channel's reserve on
-  `open` pre-checks, current reserve on `open` funding-generation
-  failure and on `splice`; `open` coin-shortage path inferred from
-  source, untested; Evidence).
+  `minPaymentSizeMsat` and `maxPaymentSizeMsat`, the client gets a JIT
+  invoice. The invoice's one route hint is the LSP, and the fee is
+  max(`minOpeningFeeMsat`, ⌈P × `openingFeePpm` / 10⁶⌉) msat. For a payment
+  outside that range, the client gets no invoice.
+- Let A be P less the fee. When the payment arrives and the LSP has no
+  channel to the client, the LSP opens one at 0 confirmations. Its size is
+  ⌊A × (1 + `overProvisioningPpm` / 10⁶) / 1000⌋ sat, with zero-fee
+  commitments if the client supports them. The LSP then forwards A.
+- When the LSP has a channel to the client, and the client advertises a
+  `max_htlc_value_in_flight_msat` with room for A beside the HTLCs already
+  in flight to it, the LSP splices that much of its own coins into the
+  channel. It sends `splice_locked` at once. It forwards A once the client
+  has sent its own `splice_locked`, at the client's
+  `inbound_splice_min_depth`.
+- A splice grows the channel by more than the LSP's amount. The excess, on
+  the LSP's side, is a few sat of its own coins (Evidence). It is more if
+  the feerate rises or if the splice leaves no change (inferred).
+- An LDK Node client built on the fork's rust-lightning (that of
+  `tender-lsp-2` or later) advertises no limit beyond the channel's value,
+  so each splice raises what its channel carries.
+- Each LSPS2 buy emits an `Info` log line in two cases:
+  - When its on-chain coins are committed (`served`). The line reports the
+    needed sats and the remaining confirmed unlocked coins: total, count,
+    and largest. The `open` path logs before the funding transaction's facts
+    are recorded and the transaction is handed to LDK. The `splice` path
+    logs at `funding_contributed`, before negotiation completes. Both points
+    are inferred from source.
+  - When it fails for lack of on-chain coins. The line adds unconfirmed
+    internal change and the anchor reserve. The reserve is the current
+    reserve plus the new channel's reserve on `open` pre-checks, and the
+    current reserve on an `open` funding-generation failure and on `splice`.
+    The `open` coin-shortage path is inferred from source and untested
+    (Evidence).
 - A force-close by the LSP broadcasts its zero-fee commitment (version 3,
-  no fee, a 0-sat P2A output) with a child that pays for both, from the
-  wallet's confirmed coins, through bitcoind's `submitpackage`. Once the
-  client's `to_self_delay` on the LSP's output has passed (144 blocks
-  from an LDK Node client by default, at most `maxClientToSelfDelay`),
-  the node sweeps that output to its wallet.
-- The node keeps its state in `/var/lib/ldk-server-<network>`, mode 0700:
-  ldk-node's SQLite store, the admin API's TLS key and macaroons, and
-  `keys_mnemonic`, the seed, written 0600 on first start. The seed's
-  words are never logged; its path is, once.
-- ldk-node's SQLite store (`<network>/ldk_node_data.sqlite`) runs in
-  `WAL` mode with `synchronous=FULL` (durable across abrupt power-off,
-  Evidence), creating `-wal` and `-shm` sidecar files beside it. On
-  first start against an existing `DELETE`-mode database, SQLite
-  switches it to `WAL` in place. The node refuses to start if SQLite
-  reports a different effective `journal_mode` or `synchronous` level
-  (inferred from source, untested; Evidence). Superseded channel-monitor
-  updates are pruned lazily past 100 updates (Evidence), running in one
-  background SQLite transaction per batch with removals queued
-  mid-batch going into the next batch (transaction batching and
-  next-batch queueing inferred from source, untested; Evidence).
+  no fee, a 0-sat P2A output) through bitcoind's `submitpackage`, with a
+  child that pays for both from the wallet's confirmed coins. Once the
+  client's `to_self_delay` on the LSP's output has passed, the node sweeps
+  that output to its wallet. The delay is 144 blocks from an LDK Node client
+  by default, and at most `maxClientToSelfDelay`.
+- The node keeps its state in `/var/lib/ldk-server-<network>`, mode 0700.
+  The directory holds ldk-node's SQLite store, the admin API's TLS key and
+  macaroons, and `keys_mnemonic`, the seed, written 0600 on first start. The
+  seed's words are never logged. Its path is logged once.
+- ldk-node's SQLite store (`<network>/ldk_node_data.sqlite`) runs in `WAL`
+  mode with `synchronous=FULL`, which is durable across abrupt power-off
+  (Evidence). It creates `-wal` and `-shm` sidecar files beside the store.
+  On the first start against an existing `DELETE`-mode database, SQLite
+  switches the database to `WAL` in place. The node refuses to start if
+  SQLite reports a different effective `journal_mode` or `synchronous` level
+  (inferred from source, untested; Evidence).
+- Superseded channel-monitor updates are pruned lazily past 100 updates
+  (Evidence). Pruning runs in one background SQLite transaction per batch,
+  and removals queued during a batch go into the next batch (transaction
+  batching and next-batch queueing inferred from source, untested;
+  Evidence).
 - Neither `/run` nor `/dev` (including `/dev/shm`, `/dev/mqueue` and
-  `/dev/hugepages`) is writable inside the unit, and core dumps are off
-  (`LimitCORE=0`, inherited from `nix/hardening.nix`): one would hold
-  the seed. Local resolver socket directories are not masked because the
-  node resolves peer addresses.
-- P2P listens on `bindAddress` (default 127.0.0.1, IPv4 or
-  non-link-local IPv6 excluding IPv4-mapped IPv6 `::ffff:0:0/96` and
-  unscoped link-local `fe80::/10`, spec 02 Evidence) and `port`
-  (mutinynet 39735, testnet4 49735, signet 59735, regtest 19735). The
-  module opens `port` on
-  `firewall.interfaces` alone (default none). Evaluation fails if
-  interfaces are named while `bindAddress` is on loopback, if
-  `bindAddress` is beyond loopback with `firewall.managed` on (default
-  `true`) and `networking.firewall.enable` off, or if
-  `firewall.interfaces` is set with `firewall.managed = false`.
-- The admin API (gRPC, TLS, macaroons) listens on 127.0.0.1 alone at
+  `/dev/hugepages`) is writable inside the unit. Core dumps are off
+  (`LimitCORE=0`, inherited from `nix/hardening.nix`), because a core dump
+  would hold the seed. Local resolver socket directories are not masked,
+  because the node resolves peer addresses.
+- P2P listens on `bindAddress` and `port`. `bindAddress` defaults to
+  127.0.0.1. It accepts IPv4 or non-link-local IPv6, excluding IPv4-mapped
+  IPv6 `::ffff:0:0/96` and unscoped link-local `fe80::/10` (spec 02
+  Evidence). `port` defaults to 39735 on mutinynet, 49735 on testnet4,
+  59735 on signet and 19735 on regtest.
+- The module opens `port` only on `firewall.interfaces` (default none).
+  Evaluation fails in these cases:
+  - Interfaces are named while `bindAddress` is on loopback.
+  - `bindAddress` is beyond loopback with `firewall.managed` on (default
+    `true`) and `networking.firewall.enable` off.
+  - `firewall.interfaces` is set with `firewall.managed = false`.
+- The admin API (gRPC, TLS, macaroons) listens only on 127.0.0.1 at
   `grpc.port` (defaults: mutinynet 33536, testnet4 43536, signet 53536,
-  regtest 13536). `ldk-server-cli-<network>` runs the CLI with the
-  node's configuration, so it finds the certificate and the admin
-  macaroon. Run as root, it clears the environment but `HOME=/var/empty`
-  and runs as `ldk-server-<network>`; run as that user, it runs
-  directly; any other user gets exit `1` and a message naming both.
-- `ldk-server-export-seed-<network>` takes no arguments (exit `2`
-  otherwise), requires root (exit `1`), refuses a terminal stdout
-  (exit `1`), scrubs the environment with `env -i HOME=/var/empty`, and
-  drops privileges with `runuser -u ldk-server-<network>` to stream
-  `/var/lib/ldk-server-<network>/keys_mnemonic`. Pipe it to `age`/`gpg`
-  with `set -o pipefail` (or redirect under `umask 077`) and verify the
-  backup decrypts to 24 words. No channel-state copy helper is shipped.
+  regtest 13536).
+- `ldk-server-cli-<network>` runs the CLI with the node's configuration, so
+  it finds the certificate and the admin macaroon. Run as root, it clears
+  the environment except `HOME=/var/empty` and runs as
+  `ldk-server-<network>`. Run as that user, it runs directly. Any other user
+  gets exit `1` and a message that names both.
+- `ldk-server-export-seed-<network>`:
+  - takes no arguments (exit `2` otherwise),
+  - requires root (exit `1`),
+  - refuses a terminal stdout (exit `1`),
+  - scrubs the environment with `env -i HOME=/var/empty`, and
+  - drops privileges with `runuser -u ldk-server-<network>` to stream
+    `/var/lib/ldk-server-<network>/keys_mnemonic`.
+- Pipe the export to `age`/`gpg` with `set -o pipefail` (or redirect it
+  under `umask 077`), and verify that the backup decrypts to 24 words. No
+  helper to copy channel state is shipped.
 
 ## Boundaries
 
-The module owns the node, its configuration and its state directory. It
-does not own:
-- bitcoind beyond enabling it and declaring the node's RPC user;
-- the RPC password when `rpc.passwordFile` is set explicitly: the
+The module owns the node, its configuration and its state directory. It does
+not own:
+- bitcoind, beyond enabling it and declaring the node's RPC user.
+- The RPC password when `rpc.passwordFile` is set explicitly. The
   deployment supplies the file from its secrets or another tool. In both
-  explicit and auto-generated modes, `bitcoind` and the node each read
-  the file only at their own start, and the module restarts neither when
-  its contents change, so rotating or regenerating it requires restarting
-  both `bitcoind-<network>` and `ldk-server-<network>` so neither keeps
-  a stale password or HMAC;
-- the seed's backup: the host copies `keys_mnemonic` once, off the
-  machine, using `ldk-server-export-seed-<network>` piped to encryption
-  with `set -o pipefail` (or redirected under `umask 077`), and verifies
-  the backup decrypts to 24 words. Nothing else in the state directory
-  is backed up. Any copy of
-  `ldk_node_data.sqlite` (for example, before an upgrade) stops
-  `ldk-server` cleanly first so SQLite checkpoints and unlinks `-wal`
-  once the last store reference drops (Evidence), and verifies
-  `ldk_node_data.sqlite-wal` is absent; if `-wal` remains (or while the
-  node is running), copy `ldk_node_data.sqlite` and
-  `ldk_node_data.sqlite-wal` together as a consistent snapshot, or use
-  SQLite's online backup API;
-- the RGS server, if one is named;
-- the on-chain funds: the node opens and splices only with what its
-  wallet holds, and keeps a per-channel reserve for fee bumping;
-- the LSPS2 schedule, which the host sets.
+  explicit and auto-generated modes, `bitcoind` and the node each read the
+  file only at their own start, and the module restarts neither when its
+  contents change. So after you rotate or regenerate the password, restart
+  both `bitcoind-<network>` and `ldk-server-<network>`, so that neither
+  keeps a stale password or HMAC.
+- The seed's backup. The host copies `keys_mnemonic` once, off the machine,
+  with `ldk-server-export-seed-<network>` piped to encryption with
+  `set -o pipefail` (or redirected under `umask 077`), and verifies that the
+  backup decrypts to 24 words. Nothing else in the state directory is backed
+  up. To copy `ldk_node_data.sqlite` (for example, before an upgrade), first
+  stop `ldk-server` cleanly, so that SQLite checkpoints and unlinks `-wal`
+  once the last store reference drops (Evidence). Then verify that
+  `ldk_node_data.sqlite-wal` is absent. If `-wal` remains, or while the node
+  is running, copy `ldk_node_data.sqlite` and `ldk_node_data.sqlite-wal`
+  together as a consistent snapshot, or use SQLite's online backup API.
+- The RGS server, if one is named.
+- The on-chain funds. The node opens and splices only with what its wallet
+  holds, and it keeps a per-channel reserve for fee bumping.
+- The LSPS2 schedule, which the host sets.
 
 ## Failure modes
 
-- bitcoind stops or restarts: the node's chain calls fail and it keeps
-  running; it follows the chain again once bitcoind answers.
-- An explicit password file is missing at start: systemd fails the
-  start before the node runs (status 243, `CREDENTIALS`), and retries
-  every 30 s. A bitcoind start while it is missing skips the node's RPC
-  user and serves its other clients (spec 02); bitcoind then refuses the
-  node until bitcoind itself starts again after the file appears.
-  Restarting the node alone does not help.
-- Auto-generated mode: the generator fails (for example, the password
-  path is a directory or non-regular file). `bitcoind-<network>` still
-  starts and serves cookie clients because its dependency is `WantedBy=`.
-  `ldk-server-<network>` fails its start job as a `Requires=`
-  dependency failure; `Restart=always` does not retry a dependency
-  failure (inferred from `systemd.service(5)` and `systemd.unit(5)`), so
-  the operator fixes the path, runs `systemctl reset-failed
-  ldk-server-<network>-rpc-password` if needed, starts the generator,
-  restarts `bitcoind-<network>`, and starts `ldk-server-<network>`.
-  Because the generator sets `RemainAfterExit=true`, deleting the
-  password file while the generator is already active does not re-run it
-  and leaves `ldk-server-<network>` failing with status 243
-  (`CREDENTIALS`) on restart until the generator and
-  `bitcoind-<network>` are restarted (inferred from
-  `systemd.service(5)`).
-- The password changes or is regenerated and only one of
-  `bitcoind-<network>` and `ldk-server-<network>` restarts: the
-  unrestarted service keeps the old password or HMAC, so every chain
-  call fails until the other restarts too. While only `bitcoind` has
-  restarted, the running node stays up blind to the chain (inferred
-  from the first failure mode: a failed call does not stop it).
-- `package` moves between builds on an existing state directory, the
-  fork's LDK Node and upstream's (179b4b26) being different revisions:
-  whether each reads the other's store is unknown (untested). From
-  `tender-lsp-2` to `tender-lsp-3`, from `tender-lsp-3` to
-  `tender-lsp-4`, and from `tender-lsp-3` to `tender-lsp-5`, a node with
-  a spliced JIT channel and an ordinary one, and nothing pending, keeps
-  both, its balances, and its forwarding (Evidence). Moving directly
-  from `tender-lsp-4` to `tender-lsp-5` and the move back are untested.
-  A copy of the state directory taken with the unit stopped before the
-  new build starts is a way back only while no channel has updated
-  since: after that it is the stale restore below. Restoring
-  `ldk_node_data.sqlite` without its `-wal` drops uncheckpointed commits
-  and is the same stale restore.
-- The state directory is lost: the node comes back with the same identity
-  and on-chain funds only from `keys_mnemonic`; channel state is gone,
-  so its channels can only be closed by their peers (inferred).
-- A restore of the state directory older than the last channel update
-  broadcasts revoked state on a force-close, and the peer takes the
-  channel's funds (spec 01's finding for VSS holds here).
-- Another process holds `ldk_node_data.sqlite` locked at start
-  (including on the first-start switch from `DELETE` to `WAL`): SQLite
-  waits `sqlite-thin`'s 5 s busy timeout (inferred to cover the
-  `journal_mode=wal` switch), fails with `database is locked`, and the
-  node exits 255 while systemd retries every 30 s (inferred, untested;
-  Evidence).
-- The state directory sits on a filesystem without shared-memory `mmap`
-  support for `-shm`: SQLite cannot run `WAL`, the node fails to build
-  (`BuildError::KVStoreSetupFailed` on a unix-VFS `xShmMap` I/O error,
-  or `BuildError::KVStoreDurabilityModeUnsupported` if a VFS falls back
-  to another `journal_mode`), and it exits 255 rather than running
-  below `WAL` with `synchronous=FULL` (inferred, untested; Evidence).
-- A zero-fee commitment confirms only with a fee-paying child: with no
-  confirmed wallet coins the node broadcasts nothing for it.
-- Inferred from the code in Evidence, untested: a splice only the LSP
-  adds inputs or outputs to on an LSPS2 client channel cannot be
-  fee-bumped by RBF. The build locks those at 0 confirmations, and
-  rust-lightning refuses RBF of a pending splice that locks at 0, both
-  to start one and when the peer asks. A splice the client adds to,
-  alone or with the LSP, locks on the LSP's side at
-  `inbound_splice_min_depth`; above 0, the LSP accepts the client's RBF
-  of it, and the client may start one if its own depth for the splice
-  is above 0 too, until either side sends `splice_locked` or a
-  candidate confirms. A JIT splice-in that arrives while a splice only
-  one side adds to is pending waits for that splice to lock, so a
-  client's splice that pays too little holds the buy back until it
-  locks. Behind a splice both sides add to, the splice-in may become an
-  RBF of it instead (untraced).
-- The LSP opens and splices only with confirmed coins. A buy that
-  arrives before its last open or splice confirms fails back, unless the
-  wallet holds another confirmed coin: the LSP's coins in several
-  outputs carry several buys per block.
-- A client whose advertised `max_htlc_value_in_flight_msat` does not
-  follow splices caps its channel there: an LDK client set below 100%
-  of an unannounced channel, which advertises a share of the opening
-  value, or a client on an LDK without the fork's change (RL d94367cb),
-  which advertises the opening value at 100%. So
-  does every channel the LSP opened on `tender-lsp-1`, which keeps the
-  limit it stored then. A buy whose A exceeds the limit fails back
-  (`existing_client_buys = "splice_or_fail"`) before anything is
-  spliced.
-- A client that waits more blocks before `splice_locked` than its JIT
-  invoice's CLTV leaves room for fails the buy after the LSP has spliced
-  its coins in: the LSP forwards the HTLC only once the client has
-  locked, and the client then refuses it (`IncorrectPaymentDetails`,
-  inferred to be its CLTV check). An LDK Node client checks the HTLC
-  against its invoice's own `min_final_cltv_expiry_delta`, bLIP-52's +2
-  included, and adds nothing for its splice depth, so only the payer's
-  padding absorbs the blocks mined while the HTLC is held (inferred from
-  the code in Evidence). An LDK Server client on `tender-lsp-2` waited
-  LDK's default `inbound_splice_min_depth` of 6, which it could not
-  change: paid by an LND node on mutinynet it refused the HTLC; paid by
-  an LDK node, on mutinynet and in the VM test, it took it after the
-  same six blocks. The spliced coins stay in the client's channel, on
-  the LSP's side. From `tender-lsp-3`'s LDK Node on, a client that
-  trusts the LSP for zero-conf channels and sets no depth of its own
-  locks the LSP's splices on a zero-conf channel at once (Evidence). An
-  LDK Node client with `inbound_splice_min_depth = 0`, paid by the same
-  LND node on mutinynet, locked as the splice was signed, before it
-  confirmed, and took the HTLC; no block reached the LSP's bitcoind
-  while it was held (Evidence).
-- bitcoind is down when the node starts (including a remote bitcoind
-  that is unreachable at boot because remote units drop local
-  `bitcoind-<network>` ordering without adding `network-online.target`,
-  or one returning HTTP 401/403 on wrong credentials or missing RPC
-  whitelist entries): the node fails to build and systemd retries every
-  30 s (inferred).
-- With `rgsServerUrl` set and `services.lsp.bitcoind.<network>.prune`
-  enabled, a node offline longer than `bitcoind`'s prune window cannot
-  catch up from pruned blocks (inferred).
+- bitcoind stops or restarts. The node's chain calls fail and the node keeps
+  running. It follows the chain again once bitcoind answers.
+- An explicit password file is missing at start. systemd fails the start
+  before the node runs (status 243, `CREDENTIALS`), and retries every 30 s.
+  A bitcoind start while the file is missing skips the node's RPC user and
+  serves its other clients (spec 02). bitcoind then refuses the node until
+  bitcoind itself starts again after the file appears. Restarting only the
+  node does not help.
+- In auto-generated mode, the generator fails (for example, the password
+  path is a directory or other non-regular file). `bitcoind-<network>` still
+  starts and serves cookie clients, because its dependency is `WantedBy=`.
+  The start job of `ldk-server-<network>` fails as a `Requires=` dependency
+  failure. `Restart=always` does not retry a dependency failure (inferred
+  from `systemd.service(5)` and `systemd.unit(5)`). To recover, the operator
+  does these steps:
+  1. Fix the path.
+  2. Run `systemctl reset-failed ldk-server-<network>-rpc-password` if
+     needed.
+  3. Start the generator.
+  4. Restart `bitcoind-<network>`.
+  5. Start `ldk-server-<network>`.
+- The password file is deleted while the generator is already active.
+  Because the generator sets `RemainAfterExit=true`, it does not run again.
+  `ldk-server-<network>` then fails with status 243 (`CREDENTIALS`) on
+  restart until the generator and `bitcoind-<network>` are restarted
+  (inferred from `systemd.service(5)`).
+- The password changes or is regenerated, and only one of
+  `bitcoind-<network>` and `ldk-server-<network>` restarts. The other
+  service keeps the old password or HMAC, so every chain call fails until it
+  restarts too. While only `bitcoind` has restarted, the running node stays
+  up but cannot see the chain (inferred from the first failure mode: a
+  failed call does not stop it).
+- `package` moves between builds on an existing state directory. The LDK
+  Node of the fork and that of upstream (179b4b26) are different revisions,
+  and whether each reads the other's store is unknown (untested). These
+  moves keep both channels, the balances, and forwarding on a node with a
+  spliced JIT channel and an ordinary one and nothing pending (Evidence):
+  `tender-lsp-2` to `tender-lsp-3`, `tender-lsp-3` to `tender-lsp-4`, and
+  `tender-lsp-3` to `tender-lsp-5`. Moving directly from `tender-lsp-4` to
+  `tender-lsp-5`, and the move back, are untested.
+- A copy of the state directory, taken with the unit stopped before the new
+  build starts, is a way back only while no channel has updated since. After
+  that it is the stale restore below. Restoring `ldk_node_data.sqlite`
+  without its `-wal` drops uncheckpointed commits and is the same stale
+  restore.
+- The state directory is lost. The node recovers the same identity and
+  on-chain funds only from `keys_mnemonic`. Channel state is gone, so only
+  the peers can close the node's channels (inferred).
+- A restore of the state directory that is older than the last channel
+  update broadcasts revoked state on a force-close, and the peer takes the
+  channel's funds (spec 01's finding for VSS applies here).
+- Another process holds `ldk_node_data.sqlite` locked at start, including on
+  the first-start switch from `DELETE` to `WAL`. SQLite waits for the 5 s
+  busy timeout of `sqlite-thin` (inferred to cover the `journal_mode=wal`
+  switch) and fails with `database is locked`. The node exits 255, and
+  systemd retries every 30 s (inferred, untested; Evidence).
+- The state directory is on a filesystem without shared-memory `mmap`
+  support for `-shm`. SQLite cannot run `WAL`, and the node fails to build,
+  with `BuildError::KVStoreSetupFailed` on a unix-VFS `xShmMap` I/O error,
+  or `BuildError::KVStoreDurabilityModeUnsupported` if a VFS falls back to
+  another `journal_mode`. It exits 255 instead of running below `WAL` with
+  `synchronous=FULL` (inferred, untested; Evidence).
+- A zero-fee commitment confirms only with a fee-paying child. With no
+  confirmed wallet coins, the node broadcasts nothing for it.
+- A splice that only the LSP adds inputs or outputs to, on an LSPS2 client
+  channel, cannot be fee-bumped by RBF (inferred from the code in Evidence,
+  untested). The build locks those splices at 0 confirmations, and
+  rust-lightning refuses RBF of a pending splice that locks at 0, both to
+  start one and when the peer asks.
+- A splice the client adds to, alone or with the LSP, locks on the LSP's
+  side at `inbound_splice_min_depth` (inferred from the code in Evidence,
+  untested). Above 0, the LSP accepts the client's RBF of it. The client may
+  start one if its own depth for the splice is also above 0, until either
+  side sends `splice_locked` or a candidate confirms.
+- A JIT splice-in arrives while a splice that only one side adds to is
+  pending (inferred from the code in Evidence, untested). The splice-in
+  waits for that splice to lock, so a client's splice that pays too little a
+  fee holds the buy back until it locks. Behind a splice that both sides add
+  to, the splice-in may become an RBF of it instead (untraced).
+- The LSP opens and splices only with confirmed coins. A buy that arrives
+  before the LSP's last open or splice confirms fails back, unless the
+  wallet holds another confirmed coin. If the LSP's coins are in several
+  outputs, it can carry several buys per block.
+- A client whose advertised `max_htlc_value_in_flight_msat` does not follow
+  splices caps its channel at that value. Two clients do this: an LDK client
+  set below 100% of an unannounced channel, which advertises a share of the
+  opening value, and a client on an LDK without the fork's change (RL
+  d94367cb), which advertises the opening value at 100%. Every channel the
+  LSP opened on `tender-lsp-1` is also capped, because it keeps the limit it
+  stored then. A buy whose A exceeds the limit fails back
+  (`existing_client_buys = "splice_or_fail"`) before anything is spliced.
+- A client waits more blocks before `splice_locked` than its JIT invoice's
+  CLTV leaves room for. The buy then fails after the LSP has spliced its
+  coins in. The LSP forwards the HTLC only once the client has locked, and
+  the client then refuses it (`IncorrectPaymentDetails`, inferred to be its
+  CLTV check). An LDK Node client checks the HTLC against its invoice's own
+  `min_final_cltv_expiry_delta`, with bLIP-52's +2 included, and adds nothing
+  for its splice depth. So only the payer's padding absorbs the blocks mined
+  while the HTLC is held (inferred from the code in Evidence). The spliced
+  coins stay in the client's channel, on the LSP's side. Observed cases:
+  - An LDK Server client on `tender-lsp-2` waited for LDK's default
+    `inbound_splice_min_depth` of 6, which it could not change. Paid by an
+    LND node on mutinynet, it refused the HTLC. Paid by an LDK node, on
+    mutinynet and in the VM test, it took the HTLC after the same six
+    blocks.
+  - From the LDK Node of `tender-lsp-3` on, a client that trusts the LSP for
+    zero-conf channels and sets no depth of its own locks the LSP's splices
+    on a zero-conf channel at once (Evidence).
+  - An LDK Node client with `inbound_splice_min_depth = 0`, paid by the same
+    LND node on mutinynet, locked as the splice was signed, before it
+    confirmed, and took the HTLC. No block reached the LSP's bitcoind while
+    the HTLC was held (Evidence).
+- bitcoind is down when the node starts. This includes a remote bitcoind
+  that is unreachable at boot, because remote units drop the local
+  `bitcoind-<network>` ordering without adding `network-online.target`. It
+  also includes a remote bitcoind that returns HTTP 401/403 on wrong
+  credentials or missing RPC whitelist entries. The node fails to build and
+  systemd retries every 30 s (inferred).
+- `rgsServerUrl` is set and `services.lsp.bitcoind.<network>.prune` is
+  enabled. A node that is offline longer than the prune window of `bitcoind`
+  cannot catch up from pruned blocks (inferred).
 - A host is added to `grpc.tlsHosts` while
-  `/var/lib/ldk-server-<network>/tls.crt` already exists: `ldk-server`
-  does not regenerate an existing certificate while both `tls.crt` and
-  `tls.key` exist (`ldk-server/src/util/tls.rs:59-61`),
-  so `ldk-server-<network>-tls-check` fails start naming the missing
-  SAN(s). Removing a host passes and leaves the old SAN in the
-  certificate. Stop `ldk-server-<network>.service`, remove `tls.crt` and
-  `tls.key`, and start the unit to regenerate.
+  `/var/lib/ldk-server-<network>/tls.crt` already exists. `ldk-server` does
+  not regenerate an existing certificate while both `tls.crt` and `tls.key`
+  exist (`ldk-server/src/util/tls.rs:59-61`), so
+  `ldk-server-<network>-tls-check` fails the start and names the missing
+  SANs. Removing a host passes and leaves the old SAN in the certificate. To
+  regenerate, stop `ldk-server-<network>.service`, remove `tls.crt` and
+  `tls.key`, and start the unit.
 
 ## Constraints
 
 - Mutinynet, signet, testnet4 and regtest only. Mainnet needs its own
-  milestone: ports, the schedule's capital, the seed's custody and
-  announced reachability.
-- Default P2P ports 39735 (mutinynet), 49735 (testnet4) and 59735
-  (signet), and gRPC ports 33536 (mutinynet), 43536 (testnet4) and
-  53536 (signet), fall inside Linux's default ephemeral port range
-  (32768-60999, `net.ipv4.ip_local_port_range`). Both P2P (`port`) and
-  gRPC (`grpc.port`) ports can be reserved in
-  `net.ipv4.ip_local_reserved_ports` or overridden.
-- LSPS2 support is an experimental feature, upstream's, and the splice
-  keys are the fork's; the fork's maintainer cuts the tags
-  `packages.ldk-server` packages.
-- The P2P port is plain Noise over TCP and authenticates peers by key;
-  `firewall.interfaces` names the links clients come from.
-- The admin macaroon grants everything; root on the host reads it.
-- The host's schedule keeps the opening fee, any minimum included, under
-  2% of the payment at every size it quotes: a client that limits the fee
-  to 2% of the payment refuses a quote above it, and its receive fails.
-  A schedule meets this with `openingFeePpm` below 20,000,
+  milestone, which covers ports, the schedule's capital, the seed's custody
+  and announced reachability.
+- The default P2P ports 39735 (mutinynet), 49735 (testnet4) and 59735
+  (signet), and the gRPC ports 33536 (mutinynet), 43536 (testnet4) and 53536
+  (signet), fall inside Linux's default ephemeral port range (32768-60999,
+  `net.ipv4.ip_local_port_range`). You can reserve both the P2P (`port`) and
+  gRPC (`grpc.port`) ports in `net.ipv4.ip_local_reserved_ports`, or
+  override them.
+- LSPS2 support is an experimental upstream feature, and the splice keys are
+  the fork's. The fork's maintainer cuts the tags that `packages.ldk-server`
+  packages.
+- The P2P port is plain Noise over TCP and authenticates peers by key.
+  `firewall.interfaces` names the links that clients come from.
+- The admin macaroon grants everything. Root on the host can read it.
+- The host's schedule keeps the opening fee, including any minimum, under 2%
+  of the payment at every size it quotes. A client that limits the fee to 2%
+  of the payment refuses a quote above the limit, and its receive fails. A
+  schedule meets this constraint with `openingFeePpm` below 20,000,
   `minOpeningFeeMsat` below 2% of `minPaymentSizeMsat`, and
-  `minPaymentSizeMsat` at least 1,000,000, from where rounding the fee up
-  to a msat cannot take it to 2%. The module does not check it.
-- `lsps2.inboundSpliceMinDepth` stays at 1 or more. At 0 a splice only
-  the client adds inputs or outputs to locks at once on the LSP's side,
-  and rust-lightning then refuses its RBF, so the client could not
-  fee-bump its own deposits and sends (Evidence). The module does not
-  check it.
-- `/var/lib/ldk-server-<network>` must reside on a local filesystem
-  supporting shared-memory `mmap` for SQLite's `-shm` sidecar beside
+  `minPaymentSizeMsat` at least 1,000,000. From that size up, rounding the
+  fee up to a msat cannot raise it to 2%. The module does not check this
+  constraint.
+- `lsps2.inboundSpliceMinDepth` stays at 1 or more. At 0, a splice that only
+  the client adds inputs or outputs to locks at once on the LSP's side, and
+  rust-lightning then refuses its RBF, so the client could not fee-bump its
+  own deposits and sends (Evidence). The module does not check this
+  constraint.
+- `/var/lib/ldk-server-<network>` must be on a local filesystem that
+  supports shared-memory `mmap` for SQLite's `-shm` sidecar beside
   `ldk_node_data.sqlite`.
 
 ## Evidence
@@ -471,36 +496,36 @@ Read 2026-12-05 unless stated, at LDK Server fork 86a22ab
 (`tender-lsp-1`), its ldk-node fork ed9f725a and rust-lightning fork
 1040fee8; re-checked 2026-12-07 at `tender-lsp-2`: LDK Server fork
 ba5c446 (LS), its ldk-node fork 681da29 (LN), rust-lightning fork
-d94367cb (RL), pinned in LS Cargo.lock:1412-1414, 1585-1587. Of the
-files cited, between the two tags LS changes only a comment in contrib/
-ldk-server-config.toml, at the same lines; LN only src/liquidity/
-service/lsps2.rs, whose citations below were re-read at 681da29; RL
-lightning/src/ln/channel.rs and lightning/src/util/config.rs, cited
-below at their new lines.
-- The LSPS2 splice-in is the fork's: LN 4fb8fc4 ("lsps2: Splice JIT
-  buys into existing client channels", 2026-12-02), not in upstream
+d94367cb (RL), pinned in LS Cargo.lock:1412-1414, 1585-1587. Among the
+files cited, LS changes between the two tags only a comment in
+contrib/ldk-server-config.toml, at the same lines. LN changes only
+src/liquidity/service/lsps2.rs, whose citations below were re-read at
+681da29. RL changes lightning/src/ln/channel.rs and
+lightning/src/util/config.rs, which are cited below at their new lines.
+- The LSPS2 splice-in comes from the fork: LN 4fb8fc4 ("lsps2: Splice
+  JIT buys into existing client channels", 2026-12-02), not in upstream
   ldk-node's main at 6a47fb1 (2026-11-23), whose log has no LSPS2 splice
   commit. Read 2026-12-06.
-- `experimental-lsps2-support` gates the service; with it, a config
+- `experimental-lsps2-support` gates the service. With it, a config
   without `[liquidity.lsps2_service]` fails "`liquidity.lsps2_service`
   must be defined in config if enabling `experimental-lsps2-support`
   feature." (ldk-server/src/util/config.rs:661-671) and exits 255
   (main.rs:89, `exit(-1)`). The package's check pins both.
-- Upstream at fa329db, read 2026-12-13: `experimental-lsps2-support`
-  is upstream's feature, off by default (ldk-server/Cargo.toml:36-40);
-  without it the service config is `None` (ldk-server/src/util/
+- Upstream at fa329db, read 2026-12-13: `experimental-lsps2-support` is
+  upstream's feature, off by default (ldk-server/Cargo.toml:36-40).
+  Without it the service config is `None` (ldk-server/src/util/
   config.rs:670-671), but the section is still parsed, under
   `deny_unknown_fields` (:773-787, :1080-1110). Between the fork's base
-  d7e7a2e (`git merge-base` with ba5c446) and fa329db, `git diff
-  --stat` touches only `e2e-tests/` and `ldk-server-mcp/`, neither of
-  which the package builds. Upstream has no tags (`git ls-remote
-  --tags`). The `ldk-server-upstream` check, 2026-12-13, with bitcoind
-  unreachable: given `[node]` and `[bitcoind]` alone, and again with an
-  upstream `[liquidity.lsps2_service]`, the build gets past the config
-  and exits 255 with "Failed to build LDK Node: Failed to determine the
-  current chain tip on first startup"; with the fork's
-  `existing_client_buys` added it exits 255 on "unknown field
-  `existing_client_buys`" (re-run 2026-12-20).
+  d7e7a2e (`git merge-base` with ba5c446) and fa329db, `git diff --stat`
+  touches only `e2e-tests/` and `ldk-server-mcp/`, neither of which the
+  package builds. Upstream has no tags (`git ls-remote --tags`). The
+  `ldk-server-upstream` check, 2026-12-13, with bitcoind unreachable:
+  given only `[node]` and `[bitcoind]`, and again with an upstream
+  `[liquidity.lsps2_service]`, the build gets past the config and exits
+  255 with "Failed to build LDK Node: Failed to determine the current
+  chain tip on first startup"; with the fork's `existing_client_buys`
+  added it exits 255 on "unknown field `existing_client_buys`" (re-run
+  2026-12-20).
 - build.rs takes the commit from git, else `GIT_HASH`, else "unknown"
   (ldk-server/build.rs:35-38); `--version` prints it.
 - Every key the module writes, read 2026-12-13 in ldk-server/src/util/
@@ -519,9 +544,10 @@ below at their new lines.
   `min_payment_size_msat`, `max_payment_size_msat`, `client_trusts_lsp`,
   `disable_client_reserve` (LS :1105-1114, upstream :1099-1108). The
   fork's keys at `tender-lsp-3` are in the next entry. With LSPS2 built
-  in, the section is required (LS :661-671, upstream :657-667); without,
-  its config is `None` (LS :674-675, upstream :670-671), and upstream's
-  test `test_config_allows_unused_lsps2_service_config_without_feature`
+  in, the section is required (LS :661-671, upstream :657-667); without
+  it, its config is `None` (LS :674-675, upstream :670-671), and
+  upstream's test
+  `test_config_allows_unused_lsps2_service_config_without_feature`
   (:2680-2716) parses one. `tests/ldk-server-assertions.nix` pins the
   `lsps2.enable` and splice assertions with stand-in packages.
 - At `tender-lsp-3`, read 2026-12-20: LS 3c4a656 pins LN 8902f239 and
@@ -581,8 +607,8 @@ below at their new lines.
   contrib/ldk-server-config.toml:112-175.
 - `[bitcoind]` takes `rpc_address`, `rpc_user`, `rpc_password`
   (config.rs:835-843); `LDK_SERVER_BITCOIND_RPC_PASSWORD` overrides the
-  file (config.rs:1311). LN reads no cookie: it sends `user:password`
-  as basic auth (LN src/chain/bitcoind.rs:1616-1617).
+  file (config.rs:1311). LN does not read a cookie. It sends
+  `user:password` as basic auth (LN src/chain/bitcoind.rs:1616-1617).
 - LN's RPC calls: `getblockchaininfo`, `getblockheader`, `getblock` (RL
   lightning-block-sync/src/rpc.rs:162-179); `getnetworkinfo`,
   `sendrawtransaction`, `submitpackage`, `estimatesmartfee`,
@@ -671,45 +697,45 @@ below at their new lines.
   (ldk-server/src/util/config.rs:1171-1174); at `tender-lsp-2` a client
   node built on it kept LDK's default of 6.
 - `tests/ldk-server-lsps2.nix`, 2026-12-06, re-run 2026-12-07 at
-  `tender-lsp-2` and 2026-12-12 with the password file alone: an LDK
-  Node client (a second
-  LDK Server, same build) naming the LSP logs "Discovered protocols for
-  LSP <id>: [2]"; at 1,010,101 msat, under a 1,010,102 msat minimum, it
-  logs the skip and the CLI fails with "Failed to request inbound
-  liquidity."; at 1,010,102 msat it chooses the LSP's offer at 10,102
-  msat and returns an invoice for the client, of that amount, whose one
-  hop hint is the LSP. A payer with a confirmed channel to the LSP pays
-  it: the LSP opens a 2,000 sat channel, unconfirmed and usable, of
-  channel type bit 40 (`AnchorZeroFeeCommitments`) and feerate 0; the
-  client holds 1,000,000 msat, its payment of 1,000,000 msat records
-  10,102 msat skimmed, and the LSP's HTLC maximum to it is 1,000,000
-  msat. A second buy before a block fails back: "Failed to select
-  confirmed UTXOs: Insufficient funds", the LSP's one coin being the
-  open's unconfirmed change. After one block it splices 2,000 sat in;
-  the LSP sends `splice_locked` on exchanging `tx_signatures`, the
-  client "Waiting for enough confirmations to send splice_locked"; six
-  blocks later the payment succeeds. Run 2026-12-07 at `tender-lsp-2`:
-  the channel is then 4,002 sat, and the LSP's HTLC maximum to the client
-  3,648,000 msat, the value less the 354 sat the client requires the LSP
-  to keep. A receive of 3,030,304 msat (A = 3,000,000, above the first
-  channel's value) splices 6,000 sat in; the client claims 3,000,000
-  msat, 30,304 skimmed, and the channel reaches 10,004 sat with an HTLC
-  maximum of 9,650,000 msat.
-  Re-run 2026-12-20 at `tender-lsp-3`: the client, whose node trusts the
-  LSP for zero-conf channels, sends `splice_locked` on exchanging
-  `tx_signatures` too, and the first splice's payment succeeds before
-  any block is mined; every figure above holds.
-- The splices' 2 sat, same run. The test logs, per splice, the LSP's
-  amount ("Splicing {}sats into channel") and the channel's growth:
-  2,000 and 2,002 sat, then 6,000 and 6,002. Each splice transaction
-  pays 251 sat; the second takes the first's change and
-  leaves 6,253 sat less of it, 6,000 + 253. The 2 sat are the LSP's: the
-  client holds 5,000,000 msat of the 10,004 sat channel, and the LSP's
-  force-close output below is 5,004 sat.
-- Where the 2 sat come from, read 2026-12-11 at the pins, with bdk_wallet
-  3.2.0 (BW, LS Cargo.lock:230-231). Found in the source: LDK adds to the
-  channel its contribution's inputs less its outputs, change included,
-  less its own fee estimate (RL lightning/src/ln/channel.rs:13792,
+  `tender-lsp-2` and 2026-12-12 with only the password file: an LDK Node
+  client (a second LDK Server, same build) naming the LSP logs
+  "Discovered protocols for LSP <id>: [2]"; at 1,010,101 msat, under a
+  1,010,102 msat minimum, it logs the skip and the CLI fails with
+  "Failed to request inbound liquidity."; at 1,010,102 msat it chooses
+  the LSP's offer at 10,102 msat and returns an invoice for the client,
+  of that amount, whose one hop hint is the LSP. A payer with a
+  confirmed channel to the LSP pays it: the LSP opens a 2,000 sat
+  channel, unconfirmed and usable, of channel type bit 40
+  (`AnchorZeroFeeCommitments`) and feerate 0; the client holds 1,000,000
+  msat, its payment of 1,000,000 msat records 10,102 msat skimmed, and
+  the LSP's HTLC maximum to it is 1,000,000 msat. A second buy before a
+  block fails back: "Failed to select confirmed UTXOs: Insufficient
+  funds", because the LSP's only coin is the unconfirmed change of the
+  open. After one block it splices 2,000 sat in; the LSP sends
+  `splice_locked` on exchanging `tx_signatures`, the client "Waiting for
+  enough confirmations to send splice_locked"; six blocks later the
+  payment succeeds. Run 2026-12-07 at `tender-lsp-2`: the channel is
+  then 4,002 sat, and the LSP's HTLC maximum to the client 3,648,000
+  msat, the value less the 354 sat the client requires the LSP to keep.
+  A receive of 3,030,304 msat (A = 3,000,000, above the first channel's
+  value) splices 6,000 sat in; the client claims 3,000,000 msat, 30,304
+  skimmed, and the channel reaches 10,004 sat with an HTLC maximum of
+  9,650,000 msat. Re-run 2026-12-20 at `tender-lsp-3`: the client, whose
+  node trusts the LSP for zero-conf channels, sends `splice_locked` on
+  exchanging `tx_signatures` too, and the first splice's payment
+  succeeds before any block is mined; every figure above holds.
+- The extra 2 sat of each splice, from the same run. The test logs, per
+  splice, the LSP's amount ("Splicing {}sats into channel") and the
+  channel's growth: 2,000 and 2,002 sat, then 6,000 and 6,002. Each
+  splice transaction pays 251 sat; the second takes the first's change
+  and leaves 6,253 sat less of it, 6,000 + 253. The 2 sat belong to the
+  LSP. The client holds 5,000,000 msat of the 10,004 sat channel, and
+  the LSP's force-close output below is 5,004 sat.
+- Where the 2 sat come from, read 2026-12-11 at the pins, with
+  bdk_wallet 3.2.0 (BW, LS Cargo.lock:230-231). Found in the source. LDK
+  adds to the channel its contribution's inputs less its outputs, change
+  included, less its own fee estimate (RL
+  lightning/src/ln/channel.rs:13792,
   lightning/src/ln/funding.rs:1391-1420, the estimate :2035-2042), while
   LN's coin selection sets that change from BDK's fee for the same
   transaction (LN src/wallet/mod.rs:2697-2790, the feerate :2743, the
@@ -725,19 +751,21 @@ below at their new lines.
     of common fields and funding output (55 sat, BW src/wallet/
     mod.rs:1492), 656 of inputs (166, src/wallet/coin_selection.rs:348)
     and 124 of change (32, :303-304), 253 sat.
+
   Inferred from those formulas: with a change output, the excess is 1 WU
   per input at the feerate, plus under 3 sat of rounding. At 100 sat/vB
-  that is 50 sat with one wallet input, 0.2% of the fee, and 25 more with
-  each further one. When BDK makes no change output, because it would be
-  dust (under 294 sat; BW coin_selection.rs:300-319), the leftover goes
-  into the channel too: under 294 sat plus the fee of that output.
-- Splice depths: `inbound_splice_min_depth` counts "splices this node
+  that is 50 sat with one wallet input, 0.2% of the fee, and 25 more
+  with each further one. When BDK makes no change output, because it
+  would be dust (under 294 sat; BW coin_selection.rs:300-319), the
+  leftover goes into the channel too: under 294 sat plus the fee of that
+  output.
+- Splice depths. `inbound_splice_min_depth` counts "splices this node
   does not contribute inputs or outputs to", `outbound_` those it does
   (LN src/config.rs:384-395). At 8653ce2e1, at zero "the splice can be
   considered locked in before its funding transaction confirms, so
-  RBFing a splice whose resulting depth is zero will not be possible.
-  An RBF of a splice locks after at least one confirmation, whatever
-  this setting." (RL lightning/src/util/config.rs:656-673).
+  RBFing a splice whose resulting depth is zero will not be possible. An
+  RBF of a splice locks after at least one confirmation, whatever this
+  setting." (RL lightning/src/util/config.rs:656-673).
 - What the depths do on a client channel, read 2026-12-14. Found:
   - RL takes a splice's depth before `splice_locked` as the larger of
     the settings for each side that contributes: outbound if this node
@@ -815,24 +843,23 @@ below at their new lines.
   support (LN src/chain/esplora.rs:98-121, 487-495,
   src/chain/mod.rs:606-623 at 8902f239, read 2026-12-23).
 - `tests/ldk-server.nix`, 2026-12-06, re-run 2026-12-07 at
-  `tender-lsp-2`, 2026-12-12 with bitcoind deriving the user's HMAC
-  from the password file and 2026-12-20 at `tender-lsp-3`: on regtest
-  the unit becomes active and the node follows 101 mined blocks, then
-  one more after bitcoind
-  restarts, with the same PID, as RPC user `ldk-server-regtest` with its
-  13 calls. The generated file holds the schedule, the defaults in
-  Behaviour, `enable_zero_fee_commitments = true` and
-  `announcement_addresses = []`, and no password. `keys_mnemonic` is
-  0600 in a 0700 directory, both the node user's; neither its first three
-  words nor the password appear in the boot's journal; "Generated new
-  BIP39 mnemonic" does, once. The node listens on 127.0.0.1:19735 and
-  127.0.0.1:13536 alone. `systemd-analyze security`: 1.1. With the
-  password file gone, the start fails with status 243 and "Failed to set
-  up credentials".
+  `tender-lsp-2`, 2026-12-12 with bitcoind deriving the user's HMAC from
+  the password file and 2026-12-20 at `tender-lsp-3`: on regtest the
+  unit becomes active and the node follows 101 mined blocks, then one
+  more after bitcoind restarts, with the same PID, as RPC user
+  `ldk-server-regtest` with its 13 calls. The generated file holds the
+  schedule, the defaults in Behaviour, `enable_zero_fee_commitments =
+  true` and `announcement_addresses = []`, and no password.
+  `keys_mnemonic` is 0600 in a 0700 directory, both the node user's;
+  neither its first three words nor the password appear in the boot's
+  journal. "Generated new BIP39 mnemonic" appears once. The node listens
+  on only 127.0.0.1:19735 and 127.0.0.1:13536. `systemd-analyze
+  security`: 1.1. With the password file gone, the start fails with
+  status 243 and "Failed to set up credentials".
 - `tests/ldk-server-lsps2.nix`, force-close, run 2026-12-07 at
-  `tender-lsp-2`, re-run 2026-12-12 with the password file alone and
-  2026-12-20 at `tender-lsp-3`: the LSP's bitcoind peers with a second
-  Core v32.1 node alone, which mines every block from here on. With a
+  `tender-lsp-2`, re-run 2026-12-12 with only the password file and
+  2026-12-20 at `tender-lsp-3`: the LSP's bitcoind peers only with a
+  second Core v32.1 node, which mines every block from here on. With a
   confirmed coin in the LSP's wallet, its force-close of the 10,004 sat
   channel reaches that node by P2P: a version 3 commitment spending the
   funding output, with base fee 0 and outputs of 0 sat to `OP_1
@@ -847,29 +874,28 @@ below at their new lines.
   LDK prunes only 4,037 blocks after it confirms (`PRUNE_DELAY_BLOCKS`,
   RL lightning/src/util/sweep.rs:46-47,628-640).
 - `tests/ldk-server-lan.nix`, 2026-12-06, re-run 2026-12-07 at
-  `tender-lsp-2`, 2026-12-12 with the password file alone and
-  2026-12-20 at `tender-lsp-3`: with `bindAddress = "0.0.0.0"`
-  and `firewall.interfaces = [ "eth1" ]`, the node listens on
-  0.0.0.0:19735 and 127.0.0.1:13536 alone. A VM on eth1's network
-  connects to the P2P port; a VM on eth2's network reaches the node by
-  ping, and its connection to the P2P port is dropped until it times
-  out.
+  `tender-lsp-2`, 2026-12-12 with only the password file and 2026-12-20
+  at `tender-lsp-3`: with `bindAddress = "0.0.0.0"` and
+  `firewall.interfaces = [ "eth1" ]`, the node listens on only
+  0.0.0.0:19735 and 127.0.0.1:13536. A VM on eth1's network connects to
+  the P2P port; a VM on eth2's network reaches the node by ping, and its
+  connection to the P2P port is dropped until it times out.
 - On mutinynet, 2026-12-13, at `tender-lsp-2`, an LSP node run by this
   module with the schedule of `lsps2` 10,000 ppm, minimum fee 0,
   payments 1,010,102 to 250,000,000 msat, 100% over-provisioning, its
-  bitcoind on Core v32.1 with mutinynet's patch. Clients and payers of
-  its own were LDK Server nodes of the same build, run beside it on
+  bitcoind on Core v32.1 with mutinynet's patch. Its own clients and
+  payers were LDK Server nodes of the same build, run beside it on
   loopback, with bitcoind's cookie as their chain source; the outside
   peer and payer was mutinynet's faucet node, an LND; the public
   explorer is mutinynet.com's API.
-  - Sync and LSPS0/LSPS2: the node's best block (height and hash)
+  - Sync and LSPS0/LSPS2. The node's best block (height and hash)
     equalled bitcoind's, which equalled the explorer's tip. A client
     naming the LSP logged "Discovered protocols for LSP <id>: [2]"; it
     skipped the offer at 1,010,101 and at 250,000,001 msat ("doesn't
     meet LSP limits (min: 1010102msat, max: 250000000msat)") and chose
     it at 1,010,102 msat for 10,102 msat and at 250,000,000 msat for
     2,500,000 msat, each invoice's one hop hint the LSP.
-  - The package path: a version 3 transaction paying no fee, with a
+  - The package path. A version 3 transaction paying no fee, with a
     0-sat P2A output, and a version 3 child paying 400 sat spending it,
     both built with no key (the parent spent a P2A output the node had
     paid 5,000 sat to, and kept 5,000 sat at P2A beside the anchor),
@@ -878,7 +904,7 @@ below at their new lines.
     mined in one block 28 s after the submit. The bitcoind's
     transaction-relaying peers were eight Bitcoin Inquisition 29.1 nodes
     and one MutinyNet 29.2 node; no `addnode` beyond the module's seed.
-  - Force-close: a 20,000 sat channel the LSP opened to a client pushing
+  - Force-close. A 20,000 sat channel the LSP opened to a client pushing
     5,000 sat was of channel type bits 40/46 with feerate 0. The LSP's
     force-close put in bitcoind's mempool, within 5 s, a version 3
     commitment paying no fee with outputs of 0 sat to `OP_1 <0x4e73>`,
@@ -889,7 +915,7 @@ below at their new lines.
     of 144; the sweep, 14,879 sat at a 121 sat fee, was mined the block
     after. The wallet's anchor reserve was 25,000 sat for the one
     channel.
-  - JIT receives: a client (`trust_peer_0conf`) paid by a second node
+  - JIT receives. A client (`trust_peer_0conf`) paid by a second node
     over its own 100,000 sat channel to the LSP. At 1,010,102 msat the
     LSP opened a 2,000 sat channel at 0 confirmations, bits 40/46,
     feerate 0, and the client received 1,000,000 msat, 10,102 skimmed.
@@ -898,14 +924,14 @@ below at their new lines.
     to 188 s later, after the client's six confirmations, and the client
     received 3,000,000 msat, 30,304 skimmed, with an HTLC maximum from
     the LSP of 7,648,000 msat. Two runs gave the same figures.
-  - Announced channel: with an alias set, a 50,000 sat announced channel
+  - Announced channel. With an alias set, a 50,000 sat announced channel
     the LSP opened to an LND peer (mutinynet's faucet node) was of
     channel type bits 12/22 (anchors): the peer offered no zero-fee
     commitments. It was usable six confirmations after the open, and an
     RGS server run by this repository's module (spec 04) on the same
     network served it from its next snapshot, within the hour. A channel
     opened to the LSP by the same peer was announced too, and accepted.
-  - From the network: the same LND peer, paying a client's JIT invoice
+  - From the network. The same LND peer, paying a client's JIT invoice
     of 5,000,000 msat, reached the client through the LSP over that
     peer's channel to the LSP; the LSP opened a 9,900 sat channel at 0
     confirmations, bits 40/46, and the client received 4,950,000 msat,
@@ -964,7 +990,7 @@ below at their new lines.
   the time the LSP is able to deliver the HTLCs inside a new JIT
   channel".
 - LN's JIT invoice and its check, at RL 0.3.0-rc4 (LS Cargo.lock
-  :1585-1587): LN sets the invoice's `min_final_cltv_expiry_delta` to
+  :1585-1587). LN sets the invoice's `min_final_cltv_expiry_delta` to
   RL's `MIN_FINAL_CLTV_EXPIRY_DELTA` + 2 (LN src/liquidity/client/
   lsps2/mod.rs:55, 1141), 42 + 2 (RL lightning/src/ln/
   channelmanager.rs:3296, lightning/src/chain/channelmonitor.rs:
@@ -1001,11 +1027,11 @@ below at their new lines.
   `apply_zero_conf_splice_min_depths` (its src/lib.rs:3250) has none.
   The node trusts a peer named in `trusted_peers_0conf` or an LSP
   configured with `trust_peer_0conf` (src/lib.rs:3474-3479). LS sets
-  neither depth in ldk-node's config: in ldk-server/src at 3c4a656,
-  `git grep splice_min_depth` finds the LSPS2 section and
-  `update-channel-config`'s defaults (api/mod.rs:138-139) alone. So an
-  LDK Server client with `trust_peer_0conf` locks the LSP's splices on a
-  JIT channel at once.
+  neither depth in ldk-node's config: in ldk-server/src at 3c4a656, `git
+  grep splice_min_depth` finds the LSPS2 section and
+  `update-channel-config`'s defaults (api/mod.rs:138-139), and nothing
+  else. So an LDK Server client with `trust_peer_0conf` locks the LSP's
+  splices on a JIT channel at once.
 - At `tender-lsp-4` (`a691f31`), read 2026-12-25: LS pins LN `af4574f`
   (`ldk-server/Cargo.toml:16`, `Cargo.lock:1352-1354`) and RL
   `8653ce2e1` (`Cargo.lock:1521-1523`), with bundled SQLite 3.45.0
@@ -1096,10 +1122,10 @@ below at their new lines.
     identical ids, capacities and usability) and balances
     (`4,999,900,591` sat on-chain, `99,202` sat Lightning), and routes
     `1,000,000` msat to the client (outbound `20,800,000` msat).
-  - Past `PERSISTER_MAX_PENDING_UPDATES = 100`: routing 19 payments of
+  - Past `PERSISTER_MAX_PENDING_UPDATES = 100`. Routing 19 payments of
     `10,000` msat pushed `update_id` to `107` on the client channel and
     `105` on the payer channel with zero lazy-removal or cleanup errors.
-  - Abrupt power-off: after one more settled `10,000` msat payment
+  - Abrupt power-off. After one more settled `10,000` msat payment
     (client outbound `21,000,000` msat), stopping `ldk-client`,
     `ldk-payer`, and `bitcoind-regtest` flushed regtest chainstate while
     `ldk-server-regtest` remained running on the same PID with a
@@ -1107,10 +1133,10 @@ below at their new lines.
     `server.start()` recovered identical channel state, balances, and
     client outbound (`21,000,000` msat), and routed another `10,000`
     msat payment (client outbound `21,010,000` msat).
-  - Clean stop: `systemctl stop ldk-server-regtest` exited in 0.07 s with
-    both `-wal` and `-shm` unlinked, header bytes 18-19 still `(2, 2)`,
-    and `PRAGMA integrity_check` returning `ok`. Read-only inspection of
-    `monitor_updates` showed only post-100 rows left:
+  - Clean stop. `systemctl stop ldk-server-regtest` exited in 0.07 s
+    with both `-wal` and `-shm` unlinked, header bytes 18-19 still `(2,
+    2)`, and `PRAGMA integrity_check` returning `ok`. Read-only
+    inspection of `monitor_updates` showed only post-100 rows left:
     `07b821cb42b11eb785dbd524069e76646f7a7c527e79248f1b15ee22a672440c_1`
     had 17 rows (`101..=117`) and
     `d0c0cb80dad4d490a4e891be7943ca8077b7abcddb054a0eb87030af0c961b21_0`
@@ -1293,5 +1319,5 @@ below at their new lines.
 
 - Whether a payment below 1,010,102 msat fails at the channel, as the
   client's 1,000 sat reserve on the LSP's side implies (inferred: RL
-  lightning/src/ln/channel.rs:7290, 5966-5967); the test shows 1,010,102
+  lightning/src/ln/channel.rs:7290, 5966-5967). The test shows 1,010,102
   msat sufficient, not necessary.
