@@ -132,12 +132,13 @@ channel to the LSP, and later receives grow that channel by splicing.
   whose outbound depth is not `0`.
 - LSP-only splices on client channels lock at 0 confirmations. The LSP sends
   `splice_locked` at once, so `rust-lightning` refuses RBF on LSP-only
-  splices both to initiate and on peer request (inferred from source,
-  untested).
+  splices both to initiate (and an LDK peer refuses after receiving
+  `splice_locked`) and on a peer's raw `tx_init_rbf` request (the raw wire
+  request is inferred from source and untested).
 - Any splice the client adds inputs or outputs to (client-only or
   dual-funded, including client splice-outs) locks on the LSP's side at
   `inbound_splice_min_depth`, which defaults to `1` and must remain `>= 1`.
-  The module does not enforce this floor, and the client-contributed path is
+  The module does not enforce this floor, and dual-funded splices remain
   inferred from source and untested. Above `0`, the LSP accepts client RBF,
   and the client may initiate RBF if its own depth is above `0`, until
   either side sends `splice_locked` or a candidate confirms.
@@ -149,13 +150,14 @@ channel to the LSP, and later receives grow that channel by splicing.
   active splice, whereas depth `1` narrows that risk to a confirming-block
   reorg (both inferred from source and untested).
 - The module omits `contribute_only_to_own_splices` so the build default
-  `true` applies on the LSP. A contribution arriving during a pending splice
-  that cannot RBF queues in `WaitingOnLock`, or fails if it reuses an input
-  or output committed to the pending splice (inferred from source,
-  untested). Behind a single-sided splice, an under-funded client splice
-  stalls a queued buy. Behind a dual-funded splice, a queued JIT splice-in
-  may become an RBF of that splice instead (inferred, untested, feerate
-  check untraced).
+  `true` applies on the LSP. A JIT buy arriving while a client-only splice
+  is pending at the LSP's `inbound_splice_min_depth = 1` is deferred by the
+  LSPS2 service (`InvalidState`: channel already has a negotiated splice)
+  and splices in once the pending splice locks. Lower-level `rust-lightning`
+  queuing (`WaitingOnLock`) for a non-RBFable contribution, failure on
+  reused pending inputs or outputs, a dual-funded splice becoming an RBF
+  instead (feerate check untraced), and an under-funded client splice
+  stalling a deferred buy remain inferred from source and untested.
 - An `ldk-node` client sets `min_final_cltv_expiry_delta` to 44 blocks (42
   plus bLIP-52's +2 margin), enforces all 44 blocks on received payments,
   and adds nothing for splice depth, so the +2 margin absorbs nothing and
@@ -194,8 +196,9 @@ Each LSPS2 buy emits one `Info` log line in two cases.
 - On `failed for coins`, the line adds unconfirmed internal change and the
   anchor reserve (current plus the new channel's reserve on `open`
   pre-checks, or current reserve on `open` funding-generation failure and on
-  `splice`). The `open` coin-shortage path is inferred from source and
-  untested.
+  `splice`). For `open`, the `get_max_funding_amount` error,
+  `channel_amount > max_amount`, and post-pre-check funding-generation
+  failure branches remain inferred from source and untested.
 
 ## SQLite durability, persistence, and admin access
 

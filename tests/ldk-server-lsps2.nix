@@ -1,4 +1,4 @@
-# Spec: specs/ldk-server-fork.md: the LSP serves LSPS2 on regtest to an LDK Node client: LSPS0 discovery, JIT invoices, a zero-conf open, splices, a force-close.
+# Spec: specs/ldk-server-fork.md: the LSP serves LSPS2 on regtest to LDK Node clients: LSPS0 discovery, JIT invoices, zero-conf open, coin-shortage logs, splices, client-contributed depth/RBF, queued JIT, and force-close.
 { module, package }:
 let
   password = "test-only-password";
@@ -6,6 +6,7 @@ let
   # Test-only LDK Server nodes; the test writes each one's config before starting it.
   peers = [
     "client"
+    "client2"
     "payer"
   ];
 
@@ -93,7 +94,7 @@ in
     import shlex
 
     lsp = "ldk-server-cli-regtest"
-    ports = {"client": (29735, 23536), "payer": (29736, 23537)}
+    ports = {"client": (29735, 23536), "client2": (29737, 23538), "payer": (29736, 23537)}
 
     def call(cli, args):
         return json.loads(server.succeed(f"{cli} {args}"))
@@ -148,6 +149,14 @@ in
     """,
     # A first receive, with no coins to reserve for fee bumping.
     node="anchor_per_channel_reserve_sats = 0")
+    # Non-0conf client keeps LDK's default splice depth 6 while the LSP sets outbound=0, inbound=1.
+    start_peer("client2", f"""
+    [[liquidity.lsps_client]]
+    node_pubkey = "{lsp_id}"
+    address = "127.0.0.1:19735"
+    trust_peer_0conf = false
+    """,
+    node="anchor_per_channel_reserve_sats = 0")
     start_peer("payer", "")
 
     def client_log(line):
@@ -188,9 +197,9 @@ in
     def lsp_log(line):
         server.wait_until_succeeds(f"journalctl -u ldk-server-regtest -o cat | grep -F {shlex.quote(line)}", timeout=60)
 
-    def pay(amount_msat):
+    def pay(amount_msat, client="ldk-client"):
         """The payer pays a fresh JIT invoice of the client's."""
-        invoice = call("ldk-client", f"bolt11-receive-via-jit-channel {amount_msat}msat")["invoice"]
+        invoice = call(client, f"bolt11-receive-via-jit-channel {amount_msat}msat")["invoice"]
         return call("ldk-payer", f"bolt11-send {invoice}")["payment_id"]
 
     def outcome(payment):
@@ -258,6 +267,41 @@ in
             f"[ $({lsp} get-node-info | grep -o '\"latest_onchain_wallet_sync_timestamp\": [0-9]*' | grep -o '[0-9]*$') -gt {now} ]",
             timeout=120,
         )
+
+    def splice_txids(unit="ldk-server-regtest"):
+        """All interactively funded txids logged by unit so far, in order."""
+        out = server.succeed(
+            f"journalctl -u {unit} -o cat"
+            " | grep -oE 'Broadcasting (signed interactive funding transaction|interactively funded transaction with txid) [0-9a-f]{64}'"
+            " | grep -oE '[0-9a-f]{64}$' || true"
+        )
+        return [line.strip() for line in out.splitlines() if line.strip()]
+
+    def wait_next_splice(seen, unit="ldk-server-regtest"):
+        """Waits for unit to broadcast a splice txid not in seen, records and returns it."""
+        found = []
+
+        def check(_):
+            new = [t for t in splice_txids(unit) if t not in seen]
+            if new:
+                found.append(new[0])
+                return True
+            return False
+
+        retry(check, timeout_seconds=60)
+        txid = found[0]
+        seen.add(txid)
+        return txid
+
+    def has_log(unit, line):
+        # Avoid grep -q under pipefail: early exit can SIGPIPE journalctl (141) and mask a match.
+        status, _ = server.execute(f"journalctl -u {unit} -o cat | grep -F -- {shlex.quote(line)} >/dev/null")
+        assert status in (0, 1), (unit, line, status)
+        return status == 0
+
+    def mempool_fee_sats(txid):
+        server.wait_until_succeeds(f"bitcoin-cli-regtest getmempoolentry {txid}", timeout=60)
+        return round(json.loads(server.succeed(f"bitcoin-cli-regtest getmempoolentry {txid}"))["fees"]["base"] * 1e8)
 
     with subtest("setup: the LSP and the payer hold coins, the payer a channel to the LSP"):
         fund(lsp)
@@ -431,5 +475,136 @@ in
         lsp_wallet_synced()
         after = call(lsp, "get-balances")["total_onchain_balance_sats"]
         assert after - before == round(output["value"] * 1e8), (before, after, output)
+
+    wait_log("ldk-client2", "LSP protocols discovery complete.")
+    client2_id = call("ldk-client2", "get-node-info")["node_id"]
+    seen_splices = set(splice_txids())
+
+    with subtest("a buy when the LSP holds only its anchor reserve: no spendable coin to open with"):
+        drain_addr = call("ldk-client2", "onchain-receive")["address"]
+        drain_txid = call(lsp, f"onchain-send {drain_addr} all")["txid"]
+        mine_with(drain_txid, 1)
+        lsp_wallet_synced()
+        server.wait_until_succeeds("ldk-client2 get-balances | grep -q '\"spendable_onchain_balance_sats\": [1-9]'", timeout=120)
+        assert call(lsp, "get-balances")["spendable_onchain_balance_sats"] == 0
+        assert outcome(pay(1010102, "ldk-client2")) == "FAILED"
+        # BDK's coin selection may leave the 4,883 sat sweep output unspent.
+        wait_log_re(
+            "ldk-server-regtest",
+            r"INFO .*LSPS2 buy [0-9]+ failed for coins \(open\): needed=2000sats, confirmed_unlocked=25000sats \((count=1, largest=25000sats|count=2, largest=20117sats)\), unconfirmed_change=0sats, anchor_reserve=50000sats$",
+        )
+        assert channels("ldk-client2") == []
+
+    with subtest("depth-0 LSP-only splice refuses RBF on both sides"):
+        fund(lsp)
+        mine(101)
+        server.wait_until_succeeds(f"{lsp} get-balances | grep -q '\"spendable_onchain_balance_sats\": [1-9]'", timeout=120)
+        lsp_wallet_synced()
+        p_open = pay(1010102, "ldk-client2")
+        retry(lambda _: [c.get("funding_txo") is not None for c in channels("ldk-client2")] == [True], timeout_seconds=60)
+        [c2] = channels("ldk-client2")
+        mine_with(c2["funding_txo"]["txid"], 6)
+        server.wait_until_succeeds("ldk-client2 list-channels | grep -q '\"is_usable\": true'", timeout=120)
+        assert outcome(p_open) == "SUCCEEDED"
+        lsp_wallet_synced()
+
+        p_lsp_splice = pay(1010102, "ldk-client2")
+        lsp_splice = wait_next_splice(seen_splices)
+        wait_log("ldk-server-regtest", f"Sending splice_locked txid {lsp_splice} to our peer upon exchanging tx_signatures")
+        wait_log("ldk-client2", f"Received splice_locked txid {lsp_splice} from our peer")
+        assert not has_log("ldk-client2", f"Sending splice_locked txid {lsp_splice}")
+        [c2] = channels("ldk-client2")
+        assert c2["channel_value_sats"] == 2000, c2
+
+        [lsp_c2] = [c for c in channels(lsp) if c["counterparty_node_id"] == client2_id]
+        status, out = server.execute(f"{lsp} bump-channel-funding-fee {lsp_c2['user_channel_id']} {client2_id} 2>&1")
+        assert status != 0 and "Lightning Error" in out, (status, out)
+        wait_log("ldk-server-regtest", "Failed to RBF channel: no pending splice it may replace")
+
+        status, out = server.execute(f"ldk-client2 bump-channel-funding-fee {c2['user_channel_id']} {lsp_id} 2>&1")
+        assert status != 0 and "Lightning Error" in out, (status, out)
+        wait_log("ldk-client2", "Failed to RBF channel: no pending splice it may replace")
+
+        mine_with(lsp_splice, 6)
+        assert outcome(p_lsp_splice) == "SUCCEEDED"
+        retry(lambda _: channels("ldk-client2")[0]["channel_value_sats"] == 4002, timeout_seconds=60)
+
+    with subtest("client-contributed splice waits for 1 conf on LSP and accepts client RBF"):
+        [c2] = channels("ldk-client2")
+        before_c2 = c2["channel_value_sats"]
+        server.succeed(f"ldk-client2 splice-in {c2['user_channel_id']} {lsp_id} 5000sat")
+        tx1 = wait_next_splice(seen_splices)
+        fee1 = mempool_fee_sats(tx1)
+        assert not has_log("ldk-server-regtest", f"Sending splice_locked txid {tx1}")
+        assert not has_log("ldk-client2", f"Sending splice_locked txid {tx1}")
+
+        server.succeed(f"ldk-client2 bump-channel-funding-fee {c2['user_channel_id']} {lsp_id}")
+        tx2 = wait_next_splice(seen_splices)
+        assert tx2 != tx1, (tx1, tx2)
+        fee2 = mempool_fee_sats(tx2)
+        assert fee2 > fee1, (fee1, fee2)
+        assert tx1 not in mempool("bitcoin-cli-regtest")
+        assert not has_log("ldk-server-regtest", f"Sending splice_locked txid {tx2}")
+        assert not has_log("ldk-client2", f"Sending splice_locked txid {tx2}")
+
+        mine_with(tx2, 1)
+        wait_log("ldk-server-regtest", f"Sending splice_locked txid {tx2}")
+        wait_log("ldk-client2", f"Received splice_locked txid {tx2} from our peer")
+        assert not has_log("ldk-client2", f"Sending splice_locked txid {tx2}")
+        assert channels("ldk-client2")[0]["channel_value_sats"] == before_c2
+        rbf_refusals_before = int(
+            server.succeed(
+                "journalctl -u ldk-client2 -o cat | grep -Fc 'Failed to RBF channel: no pending splice it may replace' || true"
+            ).strip()
+        )
+        status, out = server.execute(f"ldk-client2 bump-channel-funding-fee {c2['user_channel_id']} {lsp_id} 2>&1")
+        assert status != 0 and "Lightning Error" in out, (status, out)
+        server.wait_until_succeeds(
+            f"[ $(journalctl -u ldk-client2 -o cat | grep -Fc 'Failed to RBF channel: no pending splice it may replace') -eq {rbf_refusals_before + 1} ]",
+            timeout=60,
+        )
+
+        mine(5)
+        wait_log("ldk-client2", f"Sending splice_locked txid {tx2}")
+        retry(lambda _: channels("ldk-client2")[0]["channel_value_sats"] == before_c2 + 5002, timeout_seconds=60)
+
+    with subtest("client splice-out waits for 1 conf on LSP while a JIT buy queues and completes once it locks"):
+        retry(lambda _: channels("ldk-client") == [], timeout_seconds=60)
+        lsp_wallet_synced()
+        assert outcome(pay(3030304)) == "SUCCEEDED"
+        mine(1)
+        lsp_wallet_synced()
+        c1 = the_channel()
+        before_c1 = c1["channel_value_sats"]
+        assert before_c1 == 6000, c1
+
+        server.succeed(f"ldk-client splice-out {c1['user_channel_id']} {lsp_id} 1000sat")
+        splice_out_tx = wait_next_splice(seen_splices)
+        splice_out_fee = mempool_fee_sats(splice_out_tx)
+        wait_log("ldk-client", f"Sending splice_locked txid {splice_out_tx} to our peer upon exchanging tx_signatures")
+        wait_log("ldk-server-regtest", f"Received splice_locked txid {splice_out_tx} from our peer")
+        wait_log("ldk-server-regtest", f"Waiting for enough confirmations to send splice_locked txid {splice_out_tx}")
+        assert not has_log("ldk-server-regtest", f"Sending splice_locked txid {splice_out_tx}")
+        assert the_channel()["channel_value_sats"] == before_c1
+
+        queued = pay(1010102)
+        wait_log("ldk-server-regtest", "Deferring LSPS2 buy")
+        wait_log("ldk-server-regtest", "already has a negotiated splice or local splice contribution")
+        assert next(p for p in payments("ldk-payer") if p["payment_id"] == queued)["status"] == "PENDING"
+        assert not has_log("ldk-server-regtest", f"Sending splice_locked txid {splice_out_tx}")
+
+        height = int(server.succeed("bitcoin-cli-regtest getblockcount"))
+        mine_with(splice_out_tx, 1)
+        wait_log("ldk-server-regtest", f"Sending splice_locked txid {splice_out_tx}")
+        queued_tx = wait_next_splice(seen_splices)
+        assert queued_tx != splice_out_tx
+        wait_log("ldk-server-regtest", f"Sending splice_locked txid {queued_tx} to our peer upon exchanging tx_signatures")
+        wait_log("ldk-client", f"Sending splice_locked txid {queued_tx} to our peer upon exchanging tx_signatures")
+        assert outcome(queued) == "SUCCEEDED"
+        assert int(server.succeed("bitcoin-cli-regtest getblockcount")) == height + 1
+        retry(
+            lambda _: the_channel()["channel_value_sats"] == before_c1 - 1000 - splice_out_fee + 2002,
+            timeout_seconds=60,
+        )
   '';
 }
