@@ -18,15 +18,16 @@ run the services need a way to close this second path.
 The option is off by default because it changes what every local user and
 program may ask systemd, not only the services.
 
-Rejected: mounting `/proc` with `hidepid`. That restricts the whole host,
-and it is a separate decision from what a sandboxed unit may see.
+Rejected:
+- Mounting `/proc` with `hidepid`. That restricts the whole host, and it
+  is a separate decision from what a sandboxed unit may see.
 
 ## Behaviour
 
 Every profile is off by default, and `nixosModules.profiles` works without
 `nixosModules.default`. No profile opens a firewall port or moves a
 listener off loopback. A host's plain definition of an option overrides
-what a profile sets, with the exception under Boundaries.
+what a profile sets, with the exception under Boundaries & constraints.
 
 `privateNode`, `routingNode`, `walletBackend`, and `fullLsp` also set
 `services.lsp.status.enable` (spec 10).
@@ -145,31 +146,6 @@ and `ldk-server` on that network with LSPS2.
 - It must allow the same seven to members of `proc`. systemd's policy
   already allows root every call to it.
 
-## Boundaries
-
-Profiles only set options of other modules. What a service does belongs to
-its own spec. `esplora`, `fulcrum`, `rgs`, and `ldk-server` each enable
-their network's local `bitcoind` at normal priority unless
-`bitcoind.remote` is set. A host therefore cannot turn that `bitcoind` off
-while one of them uses it.
-
-The security module owns the policy file and the `proc` group. It puts
-nobody in the group. A host adds a user, or a unit takes
-`SupplementaryGroups = [ "proc" ]`.
-
-The module assumes systemd's bus policy and NixOS's default bus,
-`dbus-broker`.
-
-`/proc` is not mounted with `hidepid`, so a user with a shell on the host
-still reads every command line in `/proc`. The option restricts the seven
-methods only. Other things systemd answers over D-Bus, such as unit
-properties, stay as they were.
-
-The option matters for a unit that sets `ProtectProc = "invisible"` and can
-also open the system bus socket. Opening the socket takes `AF_UNIX` and a
-visible `/run/dbus`. A unit that lacks `ProtectProc = "invisible"` or
-cannot open the socket has no such path to begin with.
-
 ## Failure modes
 
 - A host that debugs from core dumps finds none under `hardenedHost`. Set
@@ -186,55 +162,59 @@ cannot open the socket has no such path to begin with.
 - If a systemd release adds another process listing method, that method
   stays open until it is added here.
 
-## Constraints
+## Boundaries & constraints
 
-Never put a secret on a command line on the strength of this option. It
-does not hide `/proc` from the host's users.
+- Profiles only set options of other modules. What a service does belongs
+  to its own spec. `esplora`, `fulcrum`, `rgs`, and `ldk-server` each
+  enable their network's local `bitcoind` at normal priority unless
+  `bitcoind.remote` is set. A host therefore cannot turn that `bitcoind`
+  off while one of them uses it.
+- The security module owns the policy file and the `proc` group. It puts
+  nobody in the group. A host adds a user, or a unit takes
+  `SupplementaryGroups = [ "proc" ]`.
+- The module assumes systemd's bus policy and NixOS's default bus,
+  `dbus-broker`.
+- `/proc` is not mounted with `hidepid`, so a user with a shell on the
+  host still reads every command line in `/proc`. The option restricts the
+  seven methods only. Other things systemd answers over D-Bus, such as
+  unit properties, stay as they were.
+- The option matters for a unit that sets `ProtectProc = "invisible"` and
+  can also open the system bus socket. Opening the socket takes `AF_UNIX`
+  and a visible `/run/dbus`. A unit that lacks `ProtectProc = "invisible"`
+  or cannot open the socket has no such path to begin with.
+- Never put a secret on a command line on the strength of this option. It
+  does not hide `/proc` from the host's users.
 
-## Evidence
+## External evidence
 
-Checked 2026-12-26 against nixpkgs `d33083e70a19`, which this flake locks.
+### systemd
 
-- systemd 262.2 denies `org.freedesktop.systemd1` by default and then
-  allows all seven methods to any caller:
-  `share/dbus-1/system.d/org.freedesktop.systemd1.conf`, lines 30-31,
-  75-77, and 167-201.
-- The same file allows root every message to `org.freedesktop.systemd1`:
-  lines 18-23.
-- NixOS defaults `services.dbus.implementation` to `broker`:
-  `nixos/modules/services/system/dbus.nix:66-71`.
-- The bus configuration includes each package in `services.dbus.packages`
-  in list order:
-  `pkgs/by-name/ma/makeDBusConf/make-system-conf.xsl:31-35`, wired from
-  `nixos/modules/services/system/dbus.nix:14-19`.
-- NixOS mounts `/proc` with `nosuid`, `noexec`, and `nodev` only:
-  `nixos/modules/tasks/filesystems.nix:567-573`.
-- `boot.kernel.sysctl` entries take one definition per priority:
-  `nixos/modules/config/sysctl.nix:17`.
-- NixOS sets `kernel.kptr_restrict` with `mkDefault`
-  (`nixos/modules/config/sysctl.nix:114`). It sets `kernel.core_pattern`
-  the same way when `systemd.coredump.enable` is off
-  (`nixos/modules/system/boot/systemd/coredump.nix:87`). The profile's
-  priority 900 is above those and below a plain definition.
+Checked 2026-12-26 at `systemd 262.2` (nixpkgs `d33083e70a19`):
+- `share/dbus-1/system.d/org.freedesktop.systemd1.conf` denies
+  `org.freedesktop.systemd1` by default (`:30-31`) and then allows all
+  seven process-listing methods to any caller, scoped by `send_interface`
+  (`:75-77, 167-201`). A unit with `ProtectProc = "invisible"` can call
+  those methods over D-Bus. For a call naming no interface, root gets
+  `UnknownObject`; such a call does not match the interface-scoped allows,
+  so the baseline deny applies to other callers (inferred).
+- The same file allows root every message to `org.freedesktop.systemd1`
+  (`:18-23`).
+
+### nixpkgs NixOS modules
+
+Checked 2026-12-26 at nixpkgs `d33083e70a19`:
+- `services.dbus.implementation` defaults to `broker`
+  (`nixos/modules/services/system/dbus.nix:66-71`).
+- Bus configuration includes each package in `services.dbus.packages` in
+  list order (`pkgs/by-name/ma/makeDBusConf/make-system-conf.xsl:31-35`,
+  wired from `nixos/modules/services/system/dbus.nix:14-19`).
+- `/proc` is mounted with `nosuid`, `noexec`, and `nodev` only
+  (`nixos/modules/tasks/filesystems.nix:567-573`).
+- `boot.kernel.sysctl` entries take one definition per priority
+  (`nixos/modules/config/sysctl.nix:17`). NixOS sets
+  `kernel.kptr_restrict` (`sysctl.nix:114`) and `kernel.core_pattern`
+  when `systemd.coredump.enable` is off
+  (`nixos/modules/system/boot/systemd/coredump.nix:87`) with `mkDefault`.
 - NixOS writes its sysctls to `60-nixos.conf` and systemd's coredump
-  settings to `50-coredump.conf`: `sysctl.nix:98`, `coredump.nix:60-73`.
-- `tests/profiles.nix`: a host with both profiles on regtest, with coredump
-  enabled, shows every value in the table above under `/proc/sys`. Its
-  services run and listen on loopback only, and a backup check passes.
-- `tests/security.nix`, with the option off: a `DynamicUser` unit with
-  `ProtectProc = "invisible"` and only `AF_UNIX` cannot see PID 1 in
-  `/proc`, and all seven methods answer it.
-- The same test with the option on: all seven return
-  `org.freedesktop.DBus.Error.AccessDenied` to that unit. They answer it
-  once it has `SupplementaryGroups = [ "proc" ]`, and they answer root.
-- The same test: a call that names no interface is denied to that unit. It
-  matches neither the deny rules here nor systemd's allows, which are all
-  scoped by `send_interface`, so systemd's baseline
-  `<deny send_destination="org.freedesktop.systemd1"/>`
-  (`org.freedesktop.systemd1.conf:31`) applies. systemd answers root's
-  call with `UnknownObject`, so it lists nothing. That the rules fail to
-  match is an inference. The test shows the two answers.
-
-## Open questions
-
-None.
+  settings to `50-coredump.conf` (`sysctl.nix:98`, `coredump.nix:60-73`);
+  `sysctl.d(5)` applies files in lexical order.
