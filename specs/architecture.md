@@ -18,6 +18,10 @@ profile defaults, except local `bitcoind`. Dependent modules (`esplora`,
 unless `bitcoind.remote` is set. `privateNode`, `routingNode`, `walletBackend`,
 and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
 
+- **Service profiles (`privateNode`, `routingNode`, `walletBackend`, `fullLsp`).**
+  Every enabled service profile enables `networking.firewall.enable` via
+  `mkDefault`, so a host's explicit `networking.firewall.enable = false`
+  still wins.
 - **`privateNode` and `routingNode`.** Enable `bitcoind` and bare upstream
   `ldk-server` without LSPS2 and with `rgsServerUrl` unset, so the node
   verifies live P2P gossip. `privateNode` stays unannounced. `routingNode`
@@ -40,11 +44,11 @@ and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
   network, or setting a different `walletBackend.network`, fails evaluation.
   Disabling `lsps2.enable` or switching to a node profile on the same network
   runs upstream `ldk-server` over the fork's state directory, which is unsafe.
-- **`hardenedHost`.** Enables `networking.firewall.enable` and
-  `services.lsp.security.dbusHideProcessInformation` via `mkDefault`, and sets
-  ten kernel sysctls (`nix/profiles/module.nix`) at priority 900 (above
-  nixpkgs' `mkDefault`, below a host's plain setting). `kernel.core_pattern =
-  "|/bin/false"` drops core dumps even when `systemd.coredump.enable = true`.
+- **`hardenedHost`.** Enables `services.lsp.security.dbusHideProcessInformation`
+  via `mkDefault`, and sets ten kernel sysctls (`nix/profiles/module.nix`) at
+  priority 900 (above nixpkgs' `mkDefault`, below a host's plain setting).
+  `kernel.core_pattern = "|/bin/false"` drops core dumps even when
+  `systemd.coredump.enable = true`.
 - **D-Bus process listing (`nix/security/module.nix`).**
   `services.lsp.security.dbusHideProcessInformation` (default `false`) creates
   group `proc` and loads a `dbus-broker` policy after systemd's own. That

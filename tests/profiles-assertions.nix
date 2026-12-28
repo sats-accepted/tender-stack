@@ -254,13 +254,11 @@ let
         in
         {
           sysctls = lspSysctls c;
-          firewall = c.networking.firewall.enable;
           dbus = c.services.lsp.security.dbusHideProcessInformation;
           enabled = enabled c;
         };
       expected = {
         sysctls = hardenedSysctls;
-        firewall = true;
         dbus = true;
         enabled = [ ];
       };
@@ -271,21 +269,44 @@ let
         let
           c = hardened {
             boot.kernel.sysctl."kernel.kptr_restrict" = 1;
-            networking.firewall.enable = false;
             services.lsp.security.dbusHideProcessInformation = false;
           };
         in
         {
           sysctls = lspSysctls c;
-          firewall = c.networking.firewall.enable;
           dbus = c.services.lsp.security.dbusHideProcessInformation;
         };
       expected = {
         sysctls = hardenedSysctls // {
           "kernel.kptr_restrict" = 1;
         };
-        firewall = false;
         dbus = false;
+      };
+    };
+
+    testServiceProfilesEnableFirewall = {
+      expr =
+        let
+          # Between mkDefault (1000) and nixpkgs' mkOptionDefault (1500), so only a profile setting mkDefault true flips it back on.
+          baseOff = {
+            networking.firewall.enable = lib.mkOverride 1200 false;
+          };
+        in
+        {
+          hardenedOnly = (hardened baseOff).networking.firewall.enable;
+          private = (private "regtest" baseOff).networking.firewall.enable;
+          routing = (routing "regtest" baseOff).networking.firewall.enable;
+          wallet = (wallet "regtest" baseOff).networking.firewall.enable;
+          full = (full "regtest" baseOff).networking.firewall.enable;
+          yields = (full "regtest" { networking.firewall.enable = false; }).networking.firewall.enable;
+        };
+      expected = {
+        hardenedOnly = false;
+        private = true;
+        routing = true;
+        wallet = true;
+        full = true;
+        yields = false;
       };
     };
 

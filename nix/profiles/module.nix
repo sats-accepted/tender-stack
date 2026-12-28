@@ -72,7 +72,7 @@ let
 in
 {
   options.services.lsp.profiles = {
-    hardenedHost.enable = mkEnableOption "host hardening defaults: the firewall, the D-Bus restriction (specs/architecture.md) and kernel sysctls";
+    hardenedHost.enable = mkEnableOption "host hardening defaults: the D-Bus restriction (specs/architecture.md) and kernel sysctls";
 
     privateNode = {
       enable = mkEnableOption "a private unannounced Lightning node: bitcoind and bare ldk-server without LSPS2";
@@ -145,7 +145,6 @@ in
   # Keys named by a profile's network sit under optionalAttrs: mkIf would still read `network` when the profile is off.
   config = mkMerge [
     (mkIf hardened.enable {
-      networking.firewall.enable = mkDefault true;
       services.lsp.security.dbusHideProcessInformation = mkDefault true;
       # 900: above nixpkgs' mkDefault on some of these, below a host's own setting.
       boot.kernel.sysctl = lib.mapAttrs (_: mkOverride 900) {
@@ -163,6 +162,10 @@ in
     })
 
     {
+      networking.firewall.enable = mkIf (
+        private.enable || routing.enable || wallet.enable || full.enable
+      ) (mkDefault true);
+
       services.lsp = {
         status.enable = mkIf (private.enable || routing.enable || wallet.enable || full.enable) (
           mkDefault true
