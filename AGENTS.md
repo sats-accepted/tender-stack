@@ -23,13 +23,14 @@ is permanent: files, commit messages and their history.
 - Code from elsewhere enters only under a license compatible with this
   repository's, and its commit names the source.
 
-`specs/` holds one spec per service, following `specs/template.md`: what
-its module guarantees, its boundaries, and the dated Evidence it rests on.
-Read the owning spec before changing a service; its module, package and
-test each name the spec in their first line. A spec's rules are what the
-module must do: a change that alters one on purpose changes the spec in
-the same commit, and code that breaks one by accident is a bug. A spec
-describes behaviour, never progress.
+`specs/` holds one spec per service, following `specs/template.md` (UK
+spelling, sentence-case headings): what its module guarantees, its
+failure modes, its boundaries and constraints, and the `External
+evidence` it rests on. Read the owning spec before changing a service;
+its module, package and test each name the spec in their first line. A
+spec's rules are what the module must do: a change that alters one on
+purpose changes the spec in the same commit, and code that breaks one by
+accident is a bug. A spec describes behaviour, never progress.
 
 `PLAN.md` (what ships next) sits at the root, untracked, because it decays
 on purpose. Ticking a step or rewriting the plan is an edit, never a
@@ -81,15 +82,29 @@ The host, production and every `deployed` ref stay the maintainer's:
   leaves the machine may live in a `0700` `StateDirectory` (file mode
   `0600`) when the module also keeps an explicit file option for external
   secret managers.
-- **Spec Evidence is dated and runtime claims need a VM test.** Record
-  upstream config keys, defaults, feature flags, and protocol details in the
-  owning spec's Evidence with the date checked and source (pinned `file:line`
-  or doc section). A claim about how systemd, the kernel, or an upstream
-  behaves at runtime stays an inference until a VM test shows it, and no host
-  depends on it before then.
+- **Split evidence by who owns the truth.**
+  - *Spec `External evidence`:* external and third-party facts that code
+    cannot show (pinned upstream or fork internals, config keys,
+    defaults, feature flags, nixpkgs quirks, protocol quotes, systemd or
+    kernel behaviour). Group by dependency
+    under `###` headings with the date checked and pinned source
+    (`file:line` or doc section), and overwrite entries in place when a
+    pin bumps; never add date-grouped diary headings. A claim about how
+    systemd, the kernel, or an upstream behaves at runtime stays an
+    inference until a VM test shows it, and no host depends on it before
+    then.
+  - *1-line code comments:* line-specific hazards right beside the
+    constant or call.
+  - *Commit messages (`git log -L` / `-S`):* dated verification runs,
+    live VM measurements, security scores, and Chesterton's Fence
+    rationale.
+  - *Delete from specs:* prose summaries of our own tests, flake checks,
+    and internal modules (code and tests own those). Move genuine
+    untested gaps to `Open questions` or `Failure modes`.
 - **Verify protocol facts with the `bkb` MCP tool.** BIPs, BOLTs, bLIPs, and
   LSPS specs in full text. Check any Lightning or Bitcoin claim there before
-  relying on it and quote the spec text with its section in Evidence.
+  relying on it and quote the spec text with its section in `External
+  evidence`.
 
 ## Style
 - Nix formatted by `nixfmt`, linted by `statix` and `deadnix`, all enforced by
