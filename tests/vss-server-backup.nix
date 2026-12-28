@@ -14,6 +14,7 @@ let
   alice = "0100000000000000000000000000000000000000000000000000000000000000";
   disk = "/mnt/backup";
   repo = "${disk}/vss";
+  offsiteCopy = "/var/backups/vss-offsite-copy";
   encRepo = "/var/backups/vss-encrypted";
   passSentinel = "vss-enc-pass-sentinel-9876";
   passFile = "/run/secrets/vss-backup-pass";
@@ -184,6 +185,14 @@ in
     ).split("\n")
     assert modes[:4] == ["700 vss-regtest-postgresql", "750 vss-regtest-postgresql", "640 vss-regtest-postgresql", "640 vss-regtest-postgresql"], modes
 
+    assert server.succeed("systemctl is-active vss-regtest-postgresql.service").strip() == "active"
+    assert server.succeed("systemctl is-active vss-server-regtest.service").strip() == "active"
+    server.succeed("runuser -u vss-regtest-postgresql -- touch ${repo}/backup/vss-regtest-postgresql/stray.pgbackrest.tmp")
+    server.succeed("install -d -m 0700 -o vss-regtest-postgresql -g vss-regtest-postgresql ${offsiteCopy}")
+    server.succeed("tar --exclude='*.pgbackrest.tmp' -cpf - -C ${repo} . | tar -xpf - -C ${offsiteCopy}")
+    server.succeed("rm -f ${repo}/backup/vss-regtest-postgresql/stray.pgbackrest.tmp")
+    server.fail("test -e ${offsiteCopy}/backup/vss-regtest-postgresql/stray.pgbackrest.tmp")
+
     # The jobs never start the cluster: a timer firing mid-restore must not.
     server.succeed("systemctl stop vss-server-regtest vss-regtest-postgresql")
     c = cursor()
@@ -265,6 +274,17 @@ in
     server.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql.service")
     server.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql-backup.service")
     server.succeed("systemd-analyze security --no-pager --threshold=5 vss-regtest-postgresql-backup-check.service")
+
+    server.succeed("systemctl stop vss-server-regtest vss-regtest-postgresql")
+    server.succeed(f"rm -rf /var/lib/vss-regtest-postgresql/{cluster}")
+    server.succeed("rm -rf ${repo} && install -d -m 0700 -o vss-regtest-postgresql -g vss-regtest-postgresql ${repo}")
+    server.succeed("tar -cpf - -C ${offsiteCopy} . | tar -xpf - -C ${repo}")
+    server.fail("test -e ${repo}/backup/vss-regtest-postgresql/stray.pgbackrest.tmp")
+    server.succeed(f"{pgbackrest} restore")
+    server.succeed("systemctl start vss-regtest-postgresql vss-server-regtest")
+    server.wait_for_open_port(18080)
+    assert call("getObject", "${get1}") == (200, "${stored1}"), call("getObject", "${get1}")
+    assert call("getObject", "${get2}") == (200, "${stored2}"), call("getObject", "${get2}")
 
     def scan_for_secrets(machine, secrets, expected_basenames, expected_marker, extra_files=()):
         units = [

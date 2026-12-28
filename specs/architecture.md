@@ -250,8 +250,8 @@ rolled-back store.
 - **POSIX versus S3.** `backup.type = "posix"` writes to `backup.directory`
   (dir `0700`, files `0640`, subdirs `0750`) and requires `backup.s3 = null`.
   Host tools shipping a live POSIX repository off-site must skip
-  `*.pgbackrest.tmp` files and avoid running across the backup schedule
-  (restoring from a live copy is inferred and untested). `backup.type = "s3"`
+  `*.pgbackrest.tmp` files and avoid running across the backup schedule.
+  `backup.type = "s3"`
   requires `backup.directory = null`, `backup.encryption.enable = true`
   (AES-256-CBC via `passphraseFile`), HTTPS-only endpoints with TLS
   verification always on, and `uriStyle = "path"` for IP endpoints or dotted
