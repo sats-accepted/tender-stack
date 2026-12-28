@@ -2,9 +2,9 @@
 
 ## Motivation
 
-Upstream ldk-node dropped Electrum (Evidence). An ldk-node client that
-moves off Electrum reads the chain through an Esplora REST server.
-`nixosModules.esplora` runs Blockstream's electrs over this
+Upstream ldk-node dropped Electrum (External evidence). An ldk-node
+client that moves off Electrum reads the chain through an Esplora REST
+server. `nixosModules.esplora` runs Blockstream's electrs over this
 repository's bitcoind (spec 02), with one instance per network under
 `services.lsp.esplora.<network>`, for clients on the LAN or the host.
 It serves mainnet, mutinynet, testnet4, signet, and regtest for a
@@ -33,7 +33,7 @@ Rejected:
   instead takes the password from `LoadCredential=` and writes
   `USER:PASS` to a `0600` runtime cookie file. This keeps secrets off
   the command line.
-- Importing blocks from bitcoind's blk*.dat files. electrs reads them
+- Importing blocks from bitcoind's `blk*.dat` files. electrs reads them
   with default signet's network magic only, and mutinynet's magic
   differs. The module therefore imports over JSON-RPC on every network,
   which also keeps bitcoind's blocks directory closed to electrs.
@@ -102,8 +102,8 @@ Rejected:
   `user` allows letters, digits, `_`, and `-`, and excludes
   `__cookie__`. `address` rejects wildcards (`0.0.0.0`, `::`). The
   remote bitcoind must run unpruned and whitelist the 12 RPC calls in
-  Evidence. HTTP Basic Auth is cleartext, so use it only over a trusted
-  private link.
+  External evidence. HTTP Basic Auth is cleartext, so use it only over
+  a trusted private link.
 - electrs replaces each of its RPC connections to bitcoind once the
   connection is 20 s old, just before that connection's next request.
   The new connection costs one connect and one handshake on loopback.
@@ -131,7 +131,7 @@ Rejected:
 - The firewall admits `port` only on the interfaces in
   `firewall.interfaces`. `bindAddress` accepts IPv4 or non-link-local
   IPv6 addresses. It excludes IPv4-mapped IPv6 `::ffff:0:0/96` and
-  unscoped link-local `fe80::/10` (spec 02 Evidence). Naming an
+  unscoped link-local `fe80::/10` (spec 02 External evidence). Naming an
   interface while `bindAddress` is on loopback fails evaluation. While
   `firewall.managed` is on (default `true`), a `bindAddress` beyond
   loopback while `networking.firewall.enable` is off fails evaluation.
@@ -144,20 +144,6 @@ Rejected:
   already denies `AF_UNIX`.
 - The unit's exposure under `systemd-analyze security` stays at or below
   1.1.
-
-## Boundaries
-
-The module owns the electrs unit, its command line, and the firewall
-rule for its port. It does not own:
-- bitcoind, which spec 02 owns. When `bitcoind.remote` is unset, the
-  module only turns it on.
-- Admission. The API has no authentication, so the named interfaces
-  are the only access control, and the host decides what reaches them.
-- TLS.
-- Backups. The index is derived from bitcoind's chain.
-- The disks. A host that mounts another disk at the index directory
-  owns that mount, as in spec 03.
-- Deleting an index left behind by a mode switch.
 
 ## Failure modes
 
@@ -182,28 +168,41 @@ rule for its port. It does not own:
   every 30 s, each time over the index it has, until the port is free.
   `monitoringPort` binds at startup, before electrs opens the database
   or indexes. A taken `monitoringPort` therefore panics immediately, and
-  `Restart=on-failure` retries every 30 s (inferred).
+  `Restart=on-failure` retries every 30 s (inferred, untested).
 - If the index is lost, or `lightMode` changes, electrs indexes the
   chain again from bitcoind. This takes as long as the first start.
 - If the host runs out of memory during electrs' first pass, the
-  kernel's OOM killer picks a process (electrs in the Evidence), and
-  systemd schedules electrs' restart. After a kill during the full
+  kernel's OOM killer picks a process (on mutinynet it picked electrs),
+  and systemd schedules electrs' restart. After a kill during the full
   compaction, a new start kept the blocks already in the index,
   downloaded every header again, and redid the compaction. After a kill
   during the block import, it would resume from the blocks already
-  written (inferred). Whether the new start then fits depends on the
-  host's sizing.
+  written (inferred, untested). Whether the new start then fits depends
+  on the host's sizing.
 - Remote bitcoind can be unreachable, or return HTTP 401 or 403 on wrong
   credentials or missing whitelist calls. Unreachable includes boot
   before the network is up, since remote units drop the local
   `bitcoind-<network>` ordering without adding `network-online.target`.
   In these cases electrs fails and `Restart=on-failure` retries every
-  30 s (inferred).
+  30 s (inferred, untested).
 - If the mount that holds the index fails, the unit does not start, as
   in spec 03.
 
-## Constraints
+## Boundaries & constraints
 
+The module owns the electrs unit, its command line, and the firewall
+rule for its port. It does not own:
+- bitcoind, which spec 02 owns. When `bitcoind.remote` is unset, the
+  module only turns it on.
+- Admission. The API has no authentication, so the named interfaces
+  are the only access control, and the host decides what reaches them.
+- TLS.
+- Backups. The index is derived from bitcoind's chain.
+- The disks. A host that mounts another disk at the index directory
+  owns that mount, as in spec 03.
+- Deleting an index left behind by a mode switch.
+
+Constraints:
 - The API is plain HTTP. Anyone who reaches the port sees which scripts
   and transactions a wallet asks about, and can broadcast through it.
   Anyone on the path can withhold or rewrite replies. The named
@@ -225,257 +224,135 @@ rule for its port. It does not own:
 - The first pass needs the most memory. On mutinynet in light mode,
   with electrs' default RocksDB settings, it reached 3.37 GiB, and the
   kernel killed it there during the full compaction. Once caught up,
-  electrs held 2.3 GiB, and 1.7 GiB after a restart (Evidence). A
-  reindex, after a lost index or a `lightMode` switch, starts a new
-  database and so runs the same first pass (inferred from the sentinel,
-  Evidence). A restart over a finished index does not (Evidence).
+  electrs held 2.3 GiB, and 1.7 GiB after a restart.
+  A reindex, after a lost index or a `lightMode` switch, starts a new
+  database and so runs the same first pass (inferred from the sentinel).
+  A restart over a finished index does not.
 
-## Evidence
+## External evidence
 
-Read 2026-12-15, with electrs at Blockstream/electrs a5e1bd6ed265.
-- Upstream ldk-node removed its Electrum chain source in a030ec3 "Drop
-  support for Electrum chain syncing" (#1278, 2026-12-08), on its main
-  branch at 09dc294.
-- mempool's fork at mempool/electrs e55bd2a4a9b5: the first page of
-  `/scripthash/:hash/txs` takes up to 50 entries in total, mempool
-  entries first, then confirmed ones to fill it (src/rest.rs:978-1022,
-  `--rest-default-max-mempool-txs` 50 in src/config.rs:254-256). Paging
-  through the chain from a txid that is not confirmed skips the whole
-  confirmed history (src/new_index/schema.rs:832-838, inferred from
-  reading).
-- Paths the client calls: ldk-node 09dc294 src/chain/esplora.rs:100,
-  368, 491, 523 (package probe, fee estimates, package and single
-  broadcast). bdk_esplora 0.22.3 src/async_ext.rs:189, 222, 338, 452,
-  516 (`/blocks`, block by height, script history pages, `/tx/:txid`,
-  outspend), paging until a page holds fewer than 25 entries
-  (:338-344). lightning-transaction-sync at rust-lightning d7a980641c63
-  src/esplora.rs:101, 275-276, 312, 351, 382 (tip hash, header and
-  status, outspend, merkle-block proof, raw tx). Paths from
-  esplora-client 0.12.3 (603ba6bfb811) and 0.13.0 (0551af337ed4)
-  src/async.rs.
-- ldk-node maps a 404 from the package probe to
-  `ChainSourceNotSupported` and any other error status to
-  `ConnectionFailed`: src/chain/esplora.rs:97-117, only when zero-fee
-  commitments are required (src/chain/mod.rs:587-603). The probe's two
-  transactions spend outputs that no chain has (src/chain/mod.rs:42-54).
-- electrs serves those paths: src/rest.rs:1239-1764, with
-  `POST /txs/package` at :1686-1747 (since 5e36b935). electrs
-  re-serializes a bitcoind result with status 200 (:1742-1746). An RPC
-  error becomes 400 "RPC error" (src/daemon.rs:179,
-  src/errors.rs:16-19).
-- Page sizes: `MAX_MEMPOOL_TXS` 50 and `CHAIN_TXS_PER_PAGE` 25
-  (src/rest.rs:54-55, 1418-1435).
-- Network magic: rust-bitcoin's default signet (src/chain.rs:49-51).
-  Bitcoin Core v32.1 derives a custom signet's magic from its challenge
-  (src/kernel/chainparams.cpp:531-533). `--jsonrpc-import` fetches over
-  RPC instead (src/bin/electrs.rs:48-61).
-- The cookie is at `<daemon-dir>/<network subdir>/.cookie` and is read
-  at each connection (src/config.rs:709-724, 894-939). `--cookie` takes
-  `USER:PASS` (src/config.rs:203-206).
-- Electrum RPC and Prometheus always start (src/bin/electrs.rs:67,
-  181-188). Default ports per network: src/config.rs:505-575.
-- `--db-dir` gets the network name appended (src/config.rs:478-481).
-  `--lightmode` drops the raw-transaction and block-metadata indexes
-  (README.md:33-40) and is recorded in the database, which refuses the
-  other mode (src/new_index/db.rs:400-417).
-- RocksDB keeps up to 100000 files open (src/new_index/db.rs:102).
-- electrs refuses a pruned bitcoind and waits out IBD
-  (src/daemon.rs:1263-1280). It starts its HTTP listener after its first
-  indexing pass returns, and serves a partial index if bitcoind's tip
-  moved meanwhile (src/bin/electrs.rs:103-113, 182).
-- A target for which bitcoind's `estimatesmartfee` answers with errors
-  or -1 is left out of `/fee-estimates` (src/daemon.rs:1829-1849).
-  ldk-node falls back to 1 sat/vB where no estimate fits a target, and
-  refuses an empty response on mainnet: ldk-node 09dc294
-  src/chain/esplora.rs:381-400.
-- Re-checked 2026-12-25: RocksDB memory and sync knobs, all left at
-  their upstream defaults when the module leaves them unset:
-  `--db-write-buffer-size-mb` (256, "RAM usage = size *
-  max_write_buffers(2) * 3_databases"), `--db-block-cache-mb` (24,
-  shared), `--cache-index-filter-blocks` (boolean flag, off: index and
-  filter blocks stay on the heap, about 18 MB per SST file),
-  `--db-parallelism` (2, converted to `i32` with `try_into().expect`)
-  and `--initial-sync-batch-size` (250)
-  (src/config.rs:91-123, 395-422, 824-828; src/new_index/db.rs:111-151;
-  src/new_index/schema.rs:73-83, 339;
-  src/new_index/schema/reorg.rs:408).
-- A database without sentinel 'F' runs a full compaction, then gets the
-  sentinel (src/new_index/schema.rs:402-418, src/new_index/db.rs:198-210).
-  A new database has none.
-- electrs keeps one RPC connection for its main loop and chain queries,
-  polled every 5 s (src/bin/electrs.rs:82-126, 198-213), and one per
-  thread of a pool of `--daemon-parallelism` threads, 4 by default
-  (src/config.rs:279-283, src/daemon.rs:1538-1559). That pool fetches
-  new blocks and mempool transactions (src/daemon.rs:1652, 1713) and
-  fee estimates for 28 targets (src/daemon.rs:1819-1826,
-  src/new_index/query.rs:35). `/fee-estimates` asks bitcoind again once
-  its cache is 60 s old (src/new_index/query.rs:27, 303-345), on
-  regtest too. Light-mode reads for a client use the main connection
-  (src/daemon.rs:1433-1443, 1638, 1739).
-- On a connection error, electrs waits 3 s, replaces the connection, and
-  retries the request (src/daemon.rs:1415-1419).
-- `--daemon-rpc-conn-max-age` (default 0, never) replaces a connection
-  at least that old before its next request
-  (src/config.rs:285-291, 590-594; src/daemon.rs:600-616, 1354-1363).
-  If the new socket cannot be opened, electrs keeps the old one and
-  makes no new attempt for 30 s. A handshake error on the new socket
-  is returned to the request, which takes the 3 s path
-  (src/daemon.rs:50-52, 702-760, 796-820). Connections that serve
-  broadcasts and package submissions open per call and never recycle
-  (src/daemon.rs:1445-1453).
-- Bitcoin Core v32.1 closes an RPC connection idle longer than
-  `-rpcservertimeout`, 30 s by default, and keeps one with a request in
-  progress. 0 turns the timeout off (src/httpserver.h:42,
-  src/httpserver.cpp:1165-1183, 1360). `-rpcmaxconnections` defaults to
-  16 (src/httpserver.h:47, src/httpserver.cpp:1361).
+### Blockstream/electrs
 
-- `tests/esplora-regtest.nix` (2026-12-15), regtest, light mode, from a
-  second node across the firewall: every path above answers, a script
-  with 110 transactions pages in full as bdk_esplora pages it, a
-  zero-fee v3 parent with its child is accepted through
-  `/txs/package` ("success"), and ldk-node's probe gets 200 with
-  `package_msg` "transaction failed". After a restart of bitcoind, which
-  rewrites the cookie, the same electrs process (MainPID unchanged,
-  NRestarts 0) logged "reconnecting to bitcoind" and served the next
-  block. Its HTTP port listens on `bindAddress`, and its
-  Electrum and Prometheus listeners on 127.0.0.1 alone, at ports the
-  kernel picked. The index is in `light/regtest`, and no `full`
-  directory exists. `systemd-analyze security` rates the unit within
-  1.1 with `~@resources` filtered, 1.2 without. electrs ran with it.
-- The same test, 2026-12-15, with `--daemon-rpc-conn-max-age=20`: 65 s
-  after a `/fee-estimates`, the next one asked bitcoind again, answered
-  in under 1 s, and electrs logged no reconnect. Without the flag it
-  took 3.07 s. With bitcoind stopped for 10 s, electrs logged
-  "reconnecting to bitcoind" and served the next block.
-- electrs creates the directories below `--db-dir` itself. The unit
-  makes only `/var/lib/esplora-<network>`, and the test found
-  `light/regtest/newindex` (log "opening DB at
-  .../light/regtest/newindex/txstore").
-- electrs logs "Electrum RPC server running on 127.0.0.1:0 (refusing
-  connections at fd 104857 and above)" under `LimitNOFILE=131072`. It
-  sizes its Electrum connection ceiling from that limit
-  (src/electrum/server.rs:1046, 1310-1316).
-
-- A mutinynet guest, 2026-12-15 (4 vCPUs, 6 GiB, the index on its own
-  volume, light mode, electrs' default RocksDB settings, times in UTC,
-  memory from `ps` RSS, `free -m` and the kernel log):
-  - First start, 06:17:44: electrs downloaded every header to height
-    3675217 by 06:21:11, fetched and indexed every block by 06:32:34
-    (RSS 1.67 GiB at 45%, 2.48 GiB at 84%), and compacted txstore in
-    60 s. The history database's full compaction began at 06:33:37. At
-    06:33:54 RSS was 2.91 GiB and the guest had 404 MiB available. At
-    06:36:32 the kernel's OOM killer, invoked by a Fulcrum thread,
-    killed electrs, the largest process, at anon-rss 3534260 kB (3.37
-    GiB, systemd: "3.4G memory peak"). The kernel's task dump put
-    bitcoind at 1.18 GiB and Fulcrum at 0.82 GiB. No other unit
-    restarted. systemd scheduled electrs' restart ("activating
-    (auto-restart) (Result: oom-kill)"), which was stopped by hand.
-  - Second start, 06:38:12, by hand: "3675218 blocks were added", every
-    header downloaded again (06:38:21 to 06:41:50), the 40 blocks found
-    meanwhile processed in 3 s, then the history compaction (121 s) and
-    the cache's (0.3 s), both sentinels set, and the HTTP port open at
-    06:44:04. RSS peaked at 2.61 GiB with 704 MiB of the guest
-    available, then held at 2.30 GiB with about 1000 MiB available.
-  - The index took 8.4 GiB once compacted (`du`).
-  - Third start, 07:23:45, at the guest's boot after its memory went to
-    8 GiB: every database's sentinel present, no header download and no
-    compaction, 3675345 blocks already indexed, the HTTP port open at
-    07:24:14. Over the next 10 minutes RSS held at 1.70 GiB.
-  - From the guest's link address, caught up: tip height and hash,
-    `/blocks`, block by height, header and status, a transaction, its
-    hex, raw bytes, status, merkle-block proof and outspend, a script's
-    history paged past 200 entries, and fee estimates answered 200.
-    ldk-node's probe got 200 with `package_msg` "transaction failed".
-    A malformed `POST /tx` got 400. No transaction was broadcast.
-  - electrs logged "reconnecting to bitcoind: ... disconnected from
-    daemon while receiving" 15 times between 06:44:01 and 06:54:41, up
-    to 4 in one second. 10 of them came after it had caught up
-    (06:45:55 on).
-  - Caught up, before the module set a connection age, between 08:43
-    and 09:10, with bitcoind's `http` debug category switched on through
-    its `logging` RPC, and electrs' sockets to the RPC port sampled
-    every 0.5 s: electrs held 5 connections (in 1178 of 1239 samples).
-    The main one stayed open throughout. In 08:59:38 to 09:10:21,
-    bitcoind logged 17 "HTTP client idle timeout" lines, every one for
-    an electrs socket (none for its other RPC clients), and electrs
-    logged 17 reconnects. Matched by port, each reconnect used up one
-    socket bitcoind had closed: 16 of those closes are idle timeouts in
-    its log, and the 17th fell between two logging windows. A closed
-    socket stayed in CLOSE-WAIT until its next use, and a new one
-    opened 3.1 s after the reconnect. Over 08:59:38 to 09:04:45, with
-    no client, electrs reconnected 4 times.
-  - A client on the guest's link address, over 08:43 to 08:54 and
-    09:04:45 to 09:10:15, with gaps of 2 to 65 s: block, transaction,
-    status, merkle-block proof, outspend and script history answered
-    within 55 ms in all 588 requests, all 200. Each `/fee-estimates`
-    that refreshed electrs' cache took 3.0 s (12 of 12), with 2 or 3
-    reconnects logged at the same instant. The others took under 1 ms.
-  - With `--daemon-rpc-conn-max-age=20`, after a boot at 10:30, measured
-    the same way over 10:30:42 to 10:41:14 (no client until 10:35:47,
-    then the same client until 10:41:05): electrs logged no reconnect.
-    bitcoind still logged 16 "HTTP client idle timeout" lines, all for
-    electrs sockets, and none of those sockets was used again. electrs
-    held 3 to 6 connections and opened 75 over the window. All 240
-    client requests answered 200 within 8 ms. Each of the 4
-    `/fee-estimates` that refreshed the cache opened 3 to 5 new
-    connections to bitcoind in the same second and answered within
-    8 ms.
-- `tests/esplora-regtest.nix`, 2026-12-25: verifies `LimitCORE == 0`
-  and `"Read-only file system"` on `/run`, `/dev/shm`, `/dev/mqueue`
-  and `/dev/hugepages` (when present) inside `esplora-regtest`'s mount
-  namespace via `nsenter`. Hardening pattern adapted from
-  `bitcoinix/bitcoinix` `85ad9aa4` (`pkgs/lib.nix:27-32`, MIT).
-- `tests/esplora-assertions.nix` (2026-12-25) pins
-  `--http-addr=[::1]:3003`. `tests/ipv6-listeners.nix` (2026-12-25)
-  verifies `esplora-regtest` serving `/blocks/tip/height` on
-  `[::1]:3002`, and on `bindAddress = "::"` observes a dual-stack
-  socket (`*:3002`, accepting both `[::1]` and `127.0.0.1`).
-- Checked 2026-12-25: `electrs` `a5e1bd6` defines `--network`
-  (`src/config.rs:209-213`), lists `"testnet4"` and `"signet"` in
-  `Network::names()` and `From<&str>` (`src/chain.rs:98-106,166-190`),
-  sets cookie subdirectories `testnet4` and `signet`
-  (`src/config.rs:709-724,895-915`), and uses default HTTP ports `3004`
-  for testnet4 and `3003` for signet (`src/config.rs:542-552`). The
-  module assigns `3005` to signet so it does not collide with
-  mutinynet's `3003`. All five Esplora HTTP ports (`3000-3005`) sit
-  below Linux's default ephemeral range (`32768-60999`). Spec 02 notes
-  bitcoind's RPC ports. `tests/esplora-assertions.nix` pins
-  `--network`, HTTP ports, RPC ports, and cookie links for `testnet4`
-  and `signet`, and `checks/flake-assertions.nix` verifies zero TCP port
-  collisions across all enabled modules.
-- Checked 2026-12-25: `electrs` `a5e1bd6` `src/daemon.rs:1263-1265`
-  rejects pruned nodes (`"pruned node is not supported"`).
-  `tests/esplora-assertions.nix` pins that setting
-  `services.lsp.bitcoind.<network>.prune` fails evaluation.
-- Verified 2026-12-25: `electrs` `a5e1bd6` starts its Prometheus HTTP
-  listener before opening the database (`src/bin/electrs.rs:67-68`,
+At `Blockstream/electrs` `a5e1bd6ed265`:
+- REST paths (checked 2026-12-15): `src/rest.rs:1239-1764`, with
+  `POST /txs/package` at `:1686-1747` (since `5e36b935`). electrs
+  re-serialises a bitcoind result with status 200 (`:1742-1746`); an RPC
+  error becomes 400 `"RPC error"` (`src/daemon.rs:179`,
+  `src/errors.rs:16-19`).
+- Page sizes (checked 2026-12-15): `MAX_MEMPOOL_TXS = 50` and
+  `CHAIN_TXS_PER_PAGE = 25` (`src/rest.rs:54-55, 1418-1435`).
+- Networks and ports (checked 2026-12-25): `--network`
+  (`src/config.rs:209-213`), `Network::names()` and `From<&str>` include
+  `"testnet4"` and `"signet"` (`src/chain.rs:98-106, 166-190`), cookie
+  subdirectories `testnet4` and `signet` (`src/config.rs:709-724,
+  895-915`), default HTTP ports (`src/config.rs:505-575`, including `3004`
+  testnet4 and `3003` signet; this module assigns `3005` to signet to
+  avoid mutinynet's `3003`).
+- Network magic (checked 2026-12-15): electrs reads `blk*.dat` with
+  rust-bitcoin's default signet magic (`src/chain.rs:49-51`);
+  `--jsonrpc-import` fetches over RPC instead (`src/bin/electrs.rs:48-61`).
+- Cookie and remote RPC (checked 2026-12-25): cookie path is
+  `<daemon-dir>/<network subdir>/.cookie`, read verbatim with `fs::read`
+  at each connection (`src/config.rs:709-724, 894-939`); `--cookie`
+  takes `USER:PASS` (`src/config.rs:203-206`); `str_to_socketaddr`
+  accepts bracketed IPv6 (`src/config.rs:137-144`). Minimal remote RPC
+  whitelist (12 calls, source-audited): `estimatesmartfee`,
+  `getbestblockhash`, `getblock`, `getblockchaininfo`, `getblockhash`,
+  `getblockheader`, `getnetworkinfo`, `getrawmempool`,
+  `getrawtransaction`, `sendrawtransaction`, `submitpackage`, `uptime`.
+- Listeners (checked 2026-12-15 and 2026-12-25): Electrum RPC and
+  Prometheus always start (`src/bin/electrs.rs:67, 181-188`). Prometheus
+  binds before opening the database (`src/bin/electrs.rs:67-68`,
   `src/metrics.rs:80-104, 143-163`), serving text metrics including
-  `process_memory_rss` and `tip_height` on any path.
-  `tests/esplora-assertions.nix` pins default `--monitoring-addr`,
-  custom `monitoringPort` with all five tuning flags, negative type
-  checks, and same-network and cross-network `monitoringPort` collision
-  assertions.
-  `tests/esplora-regtest.nix` (`tuned` specialisation) verifies
-  `127.0.0.1:4224` serves `process_memory_rss` and `tip_height 111`,
-  stays unreachable from `lan`, and serves `/blocks/tip/height` with
-  all five tuning flags on `electrs`' command line.
-- Verified 2026-12-25: `electrs` `a5e1bd6` `str_to_socketaddr`
-  (`src/config.rs:137-144`) accepts bracketed IPv6, and
-  `CookieFile::get` (`src/config.rs:931-938`) reads `.cookie` verbatim
-  with `fs::read`. Minimal remote RPC whitelist (12 calls,
-  source-audited minimal and verified sufficient for the exercised RPCs
-  via per-user `-rpcwhitelist`): `estimatesmartfee`, `getbestblockhash`,
-  `getblock`, `getblockchaininfo`, `getblockhash`, `getblockheader`,
-  `getnetworkinfo`, `getrawmempool`, `getrawtransaction`,
-  `sendrawtransaction`, `submitpackage`, `uptime`.
-  `tests/esplora-assertions.nix` pins decoupling, local `prune`
-  bypass, `LoadCredential`, bracketed IPv6 `--daemon-rpc-addr`,
-  wildcard rejection, and option type checks.
-  `checks/shellcheck-services.nix` scans
-  `esplora-testnet4-remote-cookie`. `tests/remote-bitcoind.nix`
-  verifies Esplora syncing over IPv6 remote RPC with runtime cookie modes
-  `0700` and `0600`, no local bitcoind, no secret leaks in unit scripts,
-  configs, unit files, or `argv`, and empty-credential rejection.
+  `process_memory_rss` and `tip_height` on any path. HTTP opens only after
+  the first indexing pass returns, serving a partial index if bitcoind's
+  tip moved meanwhile (`src/bin/electrs.rs:103-113, 182`).
+- Database and modes (checked 2026-12-15): electrs appends the network
+  name to `--db-dir` (`src/config.rs:478-481`). `--lightmode` drops raw-tx
+  and block-metadata indexes (`README.md:33-40`) and is recorded in the
+  database, which refuses the opposite mode (`src/new_index/db.rs:400-417`).
+  A database without sentinel `'F'` (a new database has none) runs a full
+  compaction and then writes the sentinel (`src/new_index/schema.rs:402-418`,
+  `src/new_index/db.rs:198-210`).
+- RocksDB and sync knobs (checked 2026-12-15 and 2026-12-25): RocksDB
+  keeps up to 100000 open files (`src/new_index/db.rs:102`). Defaults:
+  `--db-write-buffer-size-mb` 256 (`size * max_write_buffers(2) *
+  3_databases`), `--db-block-cache-mb` 24 (shared),
+  `--cache-index-filter-blocks` off (index/filter blocks stay on heap,
+  ~18 MB per SST), `--db-parallelism` 2 (converted to `i32` with
+  `try_into().expect`), `--initial-sync-batch-size` 250
+  (`src/config.rs:91-123, 395-422, 824-828`, `src/new_index/db.rs:111-151`,
+  `src/new_index/schema.rs:73-83, 339`,
+  `src/new_index/schema/reorg.rs:408`).
+- Pruning, IBD, and fees (checked 2026-12-15 and 2026-12-25): refuses
+  pruned nodes (`"pruned node is not supported"`) and waits out IBD
+  (`src/daemon.rs:1263-1280`). Targets whose `estimatesmartfee` returns
+  errors or -1 are omitted from `/fee-estimates`
+  (`src/daemon.rs:1829-1849`).
+- RPC connection pooling and age (checked 2026-12-15): one main connection
+  polled every 5 s (`src/bin/electrs.rs:82-126, 198-213`), also used for
+  light-mode client reads (`src/daemon.rs:1433-1443, 1638, 1739`), plus
+  one per thread in a `--daemon-parallelism` pool (default 4,
+  `src/config.rs:279-283`, `src/daemon.rs:1538-1559`) for blocks,
+  mempool, and 28 fee-estimate targets cached 60 s
+  (`src/daemon.rs:1652, 1713, 1819-1826`, `src/new_index/query.rs:27,
+  35, 303-345`). Broadcasts and package submissions open a connection per
+  call and never recycle (`src/daemon.rs:1445-1453`). On connection error,
+  electrs sleeps 3 s, reconnects, and retries (`src/daemon.rs:1415-1419`).
+  `--daemon-rpc-conn-max-age` (default 0) replaces connections at least
+  that old before the next request; open failures retain the old socket
+  for 30 s, and handshake errors take the 3 s retry path
+  (`src/config.rs:285-291, 590-594`, `src/daemon.rs:50-52, 600-616,
+  702-760, 796-820, 1354-1363`).
+
+### ldk-node and Esplora clients
+
+Checked 2026-12-15:
+- `ldk-node` dropped Electrum in `a030ec3` (#1278, 2026-12-08, `main` at
+  `09dc294`).
+- Paths called: `ldk-node` `09dc294` `src/chain/esplora.rs:100, 368,
+  491, 523`; `bdk_esplora` `0.22.3` `src/async_ext.rs:189, 222, 338-344,
+  452, 516` (pages until `< 25` entries); `lightning-transaction-sync`
+  at `rust-lightning` `d7a980641c63` `src/esplora.rs:101, 275-276, 312,
+  351, 382`; `esplora-client` `0.12.3` (`603ba6bfb811`) and `0.13.0`
+  (`0551af337ed4`) `src/async.rs`.
+- Package probe: `ldk-node` maps 404 to `ChainSourceNotSupported` and
+  other error statuses to `ConnectionFailed` when zero-fee commitments
+  are required (`src/chain/esplora.rs:97-117`, `src/chain/mod.rs:42-54,
+  587-603`). Its two transactions spend outputs that no chain has, so the
+  probe cannot broadcast anything.
+- Fee estimates: `ldk-node` falls back to 1 sat/vB for missing targets
+  and refuses an empty response on mainnet
+  (`src/chain/esplora.rs:381-400`).
+
+### mempool/electrs
+
+Checked 2026-12-15 at `mempool/electrs` `e55bd2a4a9b5`:
+- First page of `/scripthash/:hash/txs` returns up to 50 entries total,
+  mempool first (`src/rest.rs:978-1022`, `--rest-default-max-mempool-txs`
+  50 in `src/config.rs:254-256`). Paging from an unconfirmed txid skips
+  the script's confirmed history (`src/new_index/schema.rs:832-838`,
+  inferred from reading).
+
+### Bitcoin Core
+
+Checked 2026-12-15 at Bitcoin Core `v32.1`:
+- Custom signet network magic is derived from the signet challenge
+  (`src/kernel/chainparams.cpp:531-533`).
+- `-rpcservertimeout` defaults to 30 s (0 disables;
+  `src/httpserver.h:42`, `src/httpserver.cpp:1165-1183, 1360`): Core
+  closes a connection idle longer than this, never one with a request in
+  progress. `-rpcmaxconnections` defaults to 16 (`src/httpserver.h:47`,
+  `src/httpserver.cpp:1361`).
+
+### Linux
+
+Checked 2026-12-25 (`Documentation/networking/ip-sysctl.rst`):
+- With `net.ipv6.bindv6only=0` (Linux default), `bindAddress = "::"` binds
+  `*:3002` dual-stack and accepts both IPv6 and IPv4 connections (observed
+  in VM).
+- All five Esplora HTTP ports (`3000, 3002-3005`) sit below Linux's default
+  ephemeral port range (`32768-60999`).
 
 ## Open questions
 
@@ -483,3 +360,5 @@ Read 2026-12-15, with electrs at Blockstream/electrs a5e1bd6ed265.
   index grows there, and how much memory its first pass needs.
 - How large mutinynet's full-mode index grows.
 - TLS, if a client off the LAN ever needs it.
+- Untested gap: the remote RPC whitelist VM test never calls `POST /tx`,
+  so `sendrawtransaction` over remote RPC rests on the source audit alone.
