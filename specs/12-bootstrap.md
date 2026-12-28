@@ -9,6 +9,7 @@ command. You can run it any number of times, and it stops where only the
 operator can act.
 
 Rejected:
+
 - A systemd service or timer that opens channels. It would spend on-chain
   funds with nobody watching the outcome.
 - A script around `ldk-server-cli`. If the answer to an open is lost, the
@@ -36,14 +37,11 @@ The exit status is one of these:
 - 2 for a command line that cannot be read, or a flag that the state does not
   allow.
 
-With `--json`, each report is one line that holds `ok`, `status` (`ready` or
-`paused`), `profile`, `network`, `node_id`, `stages`, `pause` (with `reason`
-and `stage`), `peers`, `balances`, `lsps2`, `unverified`, and `next_steps`.
-An error report has `ok: false`, `status: "error"`, `error_kind` (`usage`,
-`runtime`, `lock_busy`, or `corrupt_state`), and `errors`. Each entry in
-`errors` is an object with `code` and `message`. `--watch` prints a line when
-the pause or a peer's state changes, and flushes each line. Block heights that
-move during a sync do not count as a change.
+With `--json`, each report is one JSON line
+(`tools/lsp-bootstrap/src/report.rs`, error kinds in
+`tools/lsp-bootstrap/src/error.rs`).
+`--watch` prints and flushes a line only when the pause or a peer's state
+changes; block heights that move during a sync do not count as a change.
 
 ### Stages
 
@@ -132,19 +130,6 @@ none do.
 A connection that fails, or that closes before the open, exits 1 under
 `--once`. `--watch` retries it three times and then exits 1.
 
-## Boundaries
-
-- It runs `lsp status`, `bitcoin-cli-<net>`, and `ldk-server-cli-<net>`. It
-  names `ldk-server-export-seed-<net>` to the operator without running it.
-- The host holds the progress in `/var/lib/lsp-bootstrap/<net>` (0700), with
-  `state.json` (0600) and `lock`. The directory holds no secret.
-- It never closes a channel, never sends funds other than by opening a
-  declared peer's channel, and never changes a service's configuration.
-- The manifest states the peers, the terms, and the commands. A changed
-  `lsp.toml` takes effect when the host is rebuilt.
-- The peer decides what it accepts. `min_channel_sats` in `lsp.toml` only
-  refuses a capacity at build time.
-
 ## Failure modes
 
 - Two runs at once: the second exits 1 (`lock_busy`).
@@ -161,85 +146,94 @@ A connection that fails, or that closes before the open, exits 1 under
   it can open a second channel.
 - A command that passes its deadline (30 s, or 90 s for an open) is killed.
   Killing the `ldk-server-cli-<net>` wrapper may leave the client that it
-  started running until the client's own wait ends (inference: no test shows
-  it).
+  started running until the client's own wait ends (inferred: untested).
 - A node restored from its seed onto a fresh host has no state file, so the
   operator confirms the backup again.
+- Untested gaps:
+  - No VM test reaches peer rejection, open timeout, or unknown outcome.
+  - Waiting for six confirmations on an already-ready announced channel
+    (`awaiting_announcement_confirmations`) needs a peer that asks for fewer
+    than six confirmations before `channel_ready`; an LDK peer asks for six,
+    so no VM test reaches it.
 
-## Constraints
+## Boundaries & constraints
 
+- It runs `lsp status`, `bitcoin-cli-<net>`, and `ldk-server-cli-<net>`. It
+  names `ldk-server-export-seed-<net>` to the operator without running it.
+- The host holds the progress in `/var/lib/lsp-bootstrap/<net>` (0700), with
+  `state.json` (0600) and `lock`. The directory holds no secret.
+- It never closes a channel, never sends funds other than by opening a
+  declared peer's channel, and never changes a service's configuration.
+- The manifest states the peers, the terms, and the commands. A changed
+  `lsp.toml` takes effect when the host is rebuilt.
+- The peer decides what it accepts. `min_channel_sats` in `lsp.toml` only
+  refuses a capacity at build time.
 - The `lsp-bootstrap` crate has no dependency outside `tools/`. The `lsp`
   front end over it depends on `clap`.
 - `ldk-server-cli` is read at the pinned revisions of the fork and of
   upstream. Another revision may print other JSON or other errors.
 
-## Evidence
+## External evidence
 
-Checked 2026-12-27 against ldk-server `7da514d196ef`:
+### ldk-server
+
+Checked 2026-12-27 against `7da514d196ef`:
 
 - `open-channel --wait` exits 0 when the funding transaction is broadcast, 1
   on a request or stream error, 2 when the open fails, and 3 on its timeout.
   It prints `Channel open initiated: <user_channel_id>` to stderr once the
-  server has answered: `ldk-server-cli/src/open_channel_wait.rs:21-88`,
-  `src/event_wait.rs:17-18`.
-- A server error prints as `Error (<kind>): <message>`, exit 1:
-  `ldk-server-cli/src/main.rs:1874-1884`. `ConnectionFailed` and
-  `InsufficientFunds` are of the kind `Lightning Error`:
-  `ldk-server/src/api/error.rs:108-128`.
+  server has answered (`ldk-server-cli/src/open_channel_wait.rs:21-88`,
+  `src/event_wait.rs:17-18`).
+- A server error prints as `Error (<kind>): <message>`, exit 1
+  (`ldk-server-cli/src/main.rs:1874-1884`). `ConnectionFailed` and
+  `InsufficientFunds` are of the kind `Lightning Error`
+  (`ldk-server/src/api/error.rs:108-128`).
 - The event and `list-channels` print enums as integers. They print the
   event's details as one object named after the variant, such as
-  `reason.details.counterparty_force_closed.peer_msg`:
-  `ldk-server-grpc/src/events.rs:99-151`, `src/types.rs:795`. A channel's
+  `reason.details.counterparty_force_closed.peer_msg`
+  (`ldk-server-grpc/src/events.rs:99-151`, `src/types.rs:795`). A channel's
   `funding_txo` is `{txid, vout}`, and the event's `funding_txo` is a string.
 - `ChannelShutdownState` is 1 for a channel that is not shutting down, and 2
-  or more while it closes: `ldk-server-grpc/src/types.rs:1731-1743`.
+  or more while it closes (`ldk-server-grpc/src/types.rs:1731-1743`).
 
-Checked 2026-12-27 against ldk-node `04b9ad35a2a2`, which that ldk-server
-pins:
+### ldk-node
 
-- `Network connection closed.` and `The available funds are insufficient to
-  complete the given operation.`: `src/error.rs:172` and `:235-236`.
+Checked 2026-12-27 against `04b9ad35a2a2`, pinned by ldk-server `7da514d196ef`:
+
+- A closed connection and insufficient funds read `Network connection
+  closed.` and `The available funds are insufficient to complete the given
+  operation.` (`src/error.rs:172`, `:235-236`).
 - `open_channel` connects and checks funds before `create_channel`, and
-  answers only after it: `src/lib.rs:1539-1670`. So an answer that is lost
+  answers only after it (`src/lib.rs:1539-1670`). So an answer that is lost
   says nothing about the channel.
-- Each anchor channel holds 25,000 sat of reserve, with no cap:
-  `src/config.rs:40`, `src/lib.rs:3507-3524`.
-- A JIT open's channel is the amount forwarded plus the over-provisioning:
-  `jit_liquidity_sats`, `src/liquidity/service/lsps2.rs:1844-1848`.
+- Each anchor channel holds 25,000 sat of reserve, with no cap
+  (`src/config.rs:40`, `src/lib.rs:3507-3524`).
+- A JIT open's channel is the amount forwarded plus the over-provisioning
+  (`jit_liquidity_sats`, `src/liquidity/service/lsps2.rs:1844-1848`).
 
-Checked 2026-12-27 for a peer's rejection:
+### rust-lightning
 
-- LDK: `Funding satoshis (<X>) is less than the user specified limit (<Y>)`:
-  `lightning/src/ln/channel.rs:4386-4391` at rust-lightning `8653ce2e17a3`.
-- LND: `chan size of %v is below min chan size of %v`, with amounts written as
-  `0.00020000 BTC` or `1 BTC`: `lnwallet/errors.go:138-143` and
-  `funding/manager.go:1523` at `v0.19.3-beta`, `Amount.Format` in
-  btcd `btcutil/v1.1.5`.
-- CLN: `channel capacity with funding …, channel capacity is <X>sat, which is
-  below <Y>sat`, where `<Y>` is a minimum of usable capacity:
-  `openingd/common.c` and `fmt_amount_sat` in `common/amount.c` at `v25.12`.
+Checked 2026-12-27 against `8653ce2e17a3`:
+
+- Rejection wording: `Funding satoshis (<X>) is less than the user specified
+  limit (<Y>)` (`lightning/src/ln/channel.rs:4386-4391`).
 - `trust_own_funding_0conf` defaults to true, so a channel can be ready with
-  no confirmation: `lightning/src/util/config.rs:412` at `8653ce2e17a3`.
-
-Checked 2026-12-27 in this repository:
-
-- The unit tests of `tools/lsp-bootstrap` run every row of the table above
-  through the pass that sees it and the next pass.
-  `tools/lsp/tests/bootstrap.rs` runs the built program against stand-ins
-  for the host's commands.
-- `tests/deployment-assertions.nix` has the built program read the manifest
-  that Nix writes.
-- `tests/bootstrap.nix` runs the installed program on regtest. It takes a
-  `full-lsp` from initial block download through two announced opens, one at a
-  time, to ready, then a rerun and a closed channel. It also takes a
-  `wallet-backend` to ready. It reaches no rejection, timeout, or unknown
-  outcome.
+  no confirmation (`lightning/src/util/config.rs:412`).
 - An LDK peer asks for 6 confirmations before `channel_ready`
-  (`lightning/src/util/config.rs:270` at `8653ce2e17a3`), so its announced
-  channel awaits confirmations until then, as that test shows. The wait for
-  six confirmations on a ready channel needs a peer that asks for fewer, and
-  no VM test reaches it.
+  (`lightning/src/util/config.rs:270`).
 
-## Open questions
+### LND
 
-None.
+Checked 2026-12-27 against `v0.19.3-beta` and btcd `btcutil/v1.1.5`:
+
+- Rejection wording: `chan size of %v is below min chan size of %v`, with
+  amounts written as `0.00020000 BTC` or `1 BTC` (`lnwallet/errors.go:138-143`,
+  `funding/manager.go:1523`, `Amount.Format`).
+
+### CLN
+
+Checked 2026-12-27 against `v25.12`:
+
+- Rejection wording: `channel capacity with funding …, channel capacity is
+  <X>sat, which is below <Y>sat`, where `<Y>` is a minimum of usable capacity
+  (`openingd/common.c`, `fmt_amount_sat` in `common/amount.c`).
