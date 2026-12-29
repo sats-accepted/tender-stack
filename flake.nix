@@ -3,6 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    crane.url = "github:ipetkov/crane/79fd63528501446749c09f08cad486a58c7d173e";
     # Blockstream's new-index on 2026-12-03; it has no releases.
     electrs = {
       url = "github:Blockstream/electrs/a5e1bd6ed265a23e2be7a414ad9cc4d0fedab8d7";
@@ -37,6 +38,7 @@
     {
       self,
       nixpkgs,
+      crane,
       electrs,
       ldk-server,
       ldk-server-previous,
@@ -52,6 +54,7 @@
         "aarch64-linux"
       ];
       mkPackages = import ./nix/packages.nix {
+        inherit crane;
         sources = {
           inherit
             electrs
@@ -597,25 +600,26 @@
             inherit (self.packages.${system}) lsp;
           };
 
-          lsp-lint = pkgs.stdenv.mkDerivation {
-            name = "lsp-lint";
-            src = ./tools;
-            cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ./tools/Cargo.lock; };
-            env.LSP_TEMPLATE_DIR = "${./templates/default}";
-            env.LSP_SKILL_PATH = "${./skills/deploy-lsp/SKILL.md}";
-            nativeBuildInputs = [
-              pkgs.cargo
-              pkgs.clippy
-              pkgs.rustc
-              pkgs.rustfmt
-              pkgs.rustPlatform.cargoSetupHook
-            ];
-            buildPhase = ''
-              cargo fmt --all --check
-              cargo clippy --workspace --frozen --all-targets -- -D warnings
-            '';
-            installPhase = "touch $out";
-          };
+          lsp-lint =
+            let
+              craneLib = crane.mkLib pkgs;
+              inherit (self.packages.${system}.lsp.passthru) cargoArtifacts cargoVendorDir src;
+            in
+            craneLib.cargoClippy {
+              pname = "lsp";
+              inherit (self.packages.${system}.lsp) version;
+              inherit src cargoArtifacts cargoVendorDir;
+              strictDeps = true;
+              doInstallCargoArtifacts = false;
+              cargoExtraArgs = "--workspace --locked";
+              cargoClippyExtraArgs = "--all-targets -- -D warnings";
+              env.LSP_TEMPLATE_DIR = "${./templates/default}";
+              env.LSP_SKILL_PATH = "${./skills/deploy-lsp/SKILL.md}";
+              nativeBuildInputs = [ pkgs.rustfmt ];
+              preBuild = ''
+                cargo fmt --all --check
+              '';
+            };
 
           nix-style =
             pkgs.runCommand "nix-style"

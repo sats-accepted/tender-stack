@@ -1,5 +1,9 @@
-{ sources }:
-pkgs: {
+{ crane, sources }:
+pkgs:
+let
+  craneLib = crane.mkLib pkgs;
+in
+{
   # specs/architecture.md: stock Core, for mainnet.
   bitcoind = (pkgs.bitcoind.override { withWallet = false; }).overrideAttrs (
     finalAttrs: old: {
@@ -19,7 +23,7 @@ pkgs: {
         RUST_TEST_THREADS = "2";
       };
   inherit (pkgs) fulcrum;
-  lsp = pkgs.callPackage ./cli/package.nix { };
+  lsp = pkgs.callPackage ./cli/package.nix { inherit craneLib; };
   ldk-server = pkgs.callPackage ./ldk-server/package.nix {
     src = sources.ldk-server;
     version = "0.1.0-unstable-2026-12-25";
