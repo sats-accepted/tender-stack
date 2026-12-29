@@ -11,7 +11,7 @@
         2
       ];
       # Above 2 GiB, a readable /proc/meminfo would size the cache past its floor.
-      virtualisation.memorySize = 8192;
+      virtualisation.memorySize = 3072;
       services.lsp.fulcrum.mutinynet = {
         enable = true;
         bindAddress = "0.0.0.0";

@@ -16,18 +16,7 @@ let
         diskSize = 4096;
       };
     };
-in
-{
-  name = "deployment";
-
-  nodes = {
-    privateNode = node ./fixtures/deployment-private.toml;
-    routingNode = node ./fixtures/deployment-routing.toml;
-    walletBackend = backedUp ./fixtures/deployment-wallet.toml;
-    fullLsp = backedUp ./fixtures/deployment-full.toml;
-  };
-
-  testScript = ''
+  prelude = ''
     import json
     import tomllib
 
@@ -93,64 +82,70 @@ in
         t.assertEqual(status, 0, out)
         # A manifest that lost a service would pass --check too.
         t.assertEqual({u["unit"] for u in json.loads(out)["units"]}, {f"{u}.service" for u in units})
+  '';
 
+  mkTest = name: machineName: machineCfg: body: {
+    name = "deployment-${name}";
+    nodes.${machineName} = machineCfg;
+    testScript = prelude + "\n" + body;
+  };
+in
+{
+  private = mkTest "private" "privateNode" (node ./fixtures/deployment-private.toml) ''
+    boot(privateNode)
+    live = {k: privateNode.succeed(f"cat /proc/sys/{k}").strip() for k in SYSCTLS}
+    t.assertEqual(live, SYSCTLS)
+    node_up(privateNode)
+    units = unit_files(privateNode)
+    t.assertIn(f"{LDK}.service", units)
+    t.assertEqual([u for u in units if u.startswith(("esplora", "fulcrum", "rgs", "vss"))], [])
+    start = privateNode.succeed(f"cat {start_script(privateNode)}")
+    t.assertIn("exec ${upstreamPackage}/bin/ldk-server /nix/store/", start)
+    config = node_config(privateNode)
+    t.assertNotIn("liquidity", config)
+    t.assertNotIn("alias", config["node"])
+    t.assertNotIn("rgs_server_url", config["node"])
+    loopback_only(privateNode)
+    healthy(privateNode, [BITCOIND, LDK])
+  '';
 
-    with subtest("private-node"):
-        boot(privateNode)
-        live = {k: privateNode.succeed(f"cat /proc/sys/{k}").strip() for k in SYSCTLS}
-        t.assertEqual(live, SYSCTLS)
-        node_up(privateNode)
-        units = unit_files(privateNode)
-        t.assertIn(f"{LDK}.service", units)
-        t.assertEqual([u for u in units if u.startswith(("esplora", "fulcrum", "rgs", "vss"))], [])
-        start = privateNode.succeed(f"cat {start_script(privateNode)}")
-        t.assertIn("exec ${upstreamPackage}/bin/ldk-server /nix/store/", start)
-        config = node_config(privateNode)
-        t.assertNotIn("liquidity", config)
-        t.assertNotIn("alias", config["node"])
-        t.assertNotIn("rgs_server_url", config["node"])
-        loopback_only(privateNode)
-        healthy(privateNode, [BITCOIND, LDK])
-        privateNode.shutdown()
+  routing = mkTest "routing" "routingNode" (node ./fixtures/deployment-routing.toml) ''
+    boot(routingNode)
+    node_up(routingNode)
+    config = node_config(routingNode)
+    t.assertEqual(config["node"]["alias"], "routing")
+    t.assertEqual(config["node"]["announcement_addresses"], ["203.0.113.10:9735"])
+    t.assertNotIn("liquidity", config)
+    t.assertNotIn("rgs_server_url", config["node"])
+    loopback_only(routingNode)
+    healthy(routingNode, [BITCOIND, LDK])
+  '';
 
-    with subtest("routing-node"):
-        boot(routingNode)
-        node_up(routingNode)
-        config = node_config(routingNode)
-        t.assertEqual(config["node"]["alias"], "routing")
-        t.assertEqual(config["node"]["announcement_addresses"], ["203.0.113.10:9735"])
-        t.assertNotIn("liquidity", config)
-        t.assertNotIn("rgs_server_url", config["node"])
-        loopback_only(routingNode)
-        healthy(routingNode, [BITCOIND, LDK])
-        routingNode.shutdown()
+  wallet = mkTest "wallet" "walletBackend" (backedUp ./fixtures/deployment-wallet.toml) ''
+    boot(walletBackend)
+    esplora_follows(walletBackend)
+    walletBackend.wait_for_unit(f"{PG}.service")
+    walletBackend.wait_for_unit("vss-server-regtest.service")
+    walletBackend.wait_for_open_port(18080)
+    t.assertEqual([u for u in unit_files(walletBackend) if u.startswith("ldk-server")], [])
+    # Before lsp status, so the check's own timer cannot be caught mid-failure from boot.
+    walletBackend.succeed(f"systemctl start {PG}-backup-check.service")
+    loopback_only(walletBackend)
+    healthy(walletBackend, [BITCOIND, "esplora-regtest", "vss-server-regtest", PG])
+  '';
 
-    with subtest("wallet-backend"):
-        boot(walletBackend)
-        esplora_follows(walletBackend)
-        walletBackend.wait_for_unit(f"{PG}.service")
-        walletBackend.wait_for_unit("vss-server-regtest.service")
-        walletBackend.wait_for_open_port(18080)
-        t.assertEqual([u for u in unit_files(walletBackend) if u.startswith("ldk-server")], [])
-        # Before lsp status, so the check's own timer cannot be caught mid-failure from boot.
-        walletBackend.succeed(f"systemctl start {PG}-backup-check.service")
-        loopback_only(walletBackend)
-        healthy(walletBackend, [BITCOIND, "esplora-regtest", "vss-server-regtest", PG])
-        walletBackend.shutdown()
-
-    with subtest("full-lsp"):
-        boot(fullLsp)
-        esplora_follows(fullLsp)
-        fullLsp.wait_for_unit(f"{PG}.service")
-        fullLsp.wait_for_unit("vss-server-regtest.service")
-        fullLsp.wait_for_open_port(18080)
-        node_up(fullLsp)
-        config = node_config(fullLsp)
-        t.assertIn("lsps2_service", config["liquidity"])
-        t.assertNotIn("rgs_server_url", config["node"])
-        fullLsp.succeed(f"systemctl start {PG}-backup-check.service")
-        loopback_only(fullLsp)
-        healthy(fullLsp, [BITCOIND, "esplora-regtest", "vss-server-regtest", PG, LDK])
-        fullLsp.shutdown()
+  full-lsp = mkTest "full-lsp" "fullLsp" (backedUp ./fixtures/deployment-full.toml) ''
+    boot(fullLsp)
+    esplora_follows(fullLsp)
+    fullLsp.wait_for_unit(f"{PG}.service")
+    fullLsp.wait_for_unit("vss-server-regtest.service")
+    fullLsp.wait_for_open_port(18080)
+    node_up(fullLsp)
+    config = node_config(fullLsp)
+    t.assertIn("lsps2_service", config["liquidity"])
+    t.assertNotIn("rgs_server_url", config["node"])
+    fullLsp.succeed(f"systemctl start {PG}-backup-check.service")
+    loopback_only(fullLsp)
+    healthy(fullLsp, [BITCOIND, "esplora-regtest", "vss-server-regtest", PG, LDK])
   '';
 }

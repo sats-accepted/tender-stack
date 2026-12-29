@@ -76,6 +76,22 @@
             root = ./.;
             fileset = lib.fileset.fileFilter (file: file.hasExt "nix") ./.;
           };
+          runVMTest =
+            test:
+            pkgs.testers.runNixOSTest {
+              imports = [
+                test
+                { defaults.virtualisation.cores = lib.mkDefault 4; }
+              ];
+            };
+          deploymentTests = import ./tests/deployment.nix {
+            module = self.nixosModules.default;
+            upstreamPackage = self.packages.${system}.ldk-server-upstream;
+          };
+          bootstrapTests = import ./tests/bootstrap.nix {
+            module = self.nixosModules.deployment;
+            ldkServer = self.nixosModules.ldk-server;
+          };
         in
         {
           address-tests = import ./checks/address-tests.nix { inherit pkgs; };
@@ -87,11 +103,9 @@
             module = self.nixosModules.metrics;
           };
 
-          metrics = pkgs.testers.runNixOSTest (
-            import ./tests/metrics.nix { module = self.nixosModules.default; }
-          );
+          metrics = runVMTest (import ./tests/metrics.nix { module = self.nixosModules.default; });
 
-          ipv6-listeners = pkgs.testers.runNixOSTest (
+          ipv6-listeners = runVMTest (
             import ./tests/ipv6-listeners.nix { module = self.nixosModules.default; }
           );
 
@@ -144,9 +158,7 @@
                 touch $out
               '';
 
-          bitcoind = pkgs.testers.runNixOSTest (
-            import ./tests/bitcoind.nix { module = self.nixosModules.bitcoind; }
-          );
+          bitcoind = runVMTest (import ./tests/bitcoind.nix { module = self.nixosModules.bitcoind; });
 
           # A database written under one RocksDB may fail late under another.
           blockstream-electrs =
@@ -171,19 +183,17 @@
                 touch $out
               '';
 
-          deployment = pkgs.testers.runNixOSTest (
-            import ./tests/deployment.nix {
-              module = self.nixosModules.default;
-              upstreamPackage = self.packages.${system}.ldk-server-upstream;
-            }
-          );
+          deployment-private = runVMTest deploymentTests.private;
 
-          bootstrap = pkgs.testers.runNixOSTest (
-            import ./tests/bootstrap.nix {
-              module = self.nixosModules.deployment;
-              ldkServer = self.nixosModules.ldk-server;
-            }
-          );
+          deployment-routing = runVMTest deploymentTests.routing;
+
+          deployment-wallet = runVMTest deploymentTests.wallet;
+
+          deployment-full-lsp = runVMTest deploymentTests.full-lsp;
+
+          bootstrap-full-lsp = runVMTest bootstrapTests.full-lsp;
+
+          bootstrap-wallet = runVMTest bootstrapTests.wallet;
 
           deployment-assertions = import ./tests/deployment-assertions.nix {
             inherit pkgs;
@@ -203,7 +213,7 @@
             inherit self pkgs;
           };
 
-          esplora-regtest = pkgs.testers.runNixOSTest (
+          esplora-regtest = runVMTest (
             import ./tests/esplora-regtest.nix { module = self.nixosModules.esplora; }
           );
 
@@ -295,25 +305,25 @@
                 touch $out
               '';
 
-          ldk-server-regtest = pkgs.testers.runNixOSTest (
+          ldk-server-regtest = runVMTest (
             import ./tests/ldk-server.nix { module = self.nixosModules.ldk-server; }
           );
 
-          ldk-server-lsps2 = pkgs.testers.runNixOSTest (
+          ldk-server-lsps2 = runVMTest (
             import ./tests/ldk-server-lsps2.nix {
               module = self.nixosModules.ldk-server;
               package = self.packages.${system}.ldk-server;
             }
           );
 
-          ldk-server-upstream-regtest = pkgs.testers.runNixOSTest (
+          ldk-server-upstream-regtest = runVMTest (
             import ./tests/ldk-server-upstream.nix {
               module = self.nixosModules.ldk-server;
               package = self.packages.${system}.ldk-server-upstream;
             }
           );
 
-          ldk-server-upgrade = pkgs.testers.runNixOSTest (
+          ldk-server-upgrade = runVMTest (
             import ./tests/ldk-server-upgrade.nix {
               module = self.nixosModules.ldk-server;
               package = self.packages.${system}.ldk-server;
@@ -334,7 +344,7 @@
             module = self.nixosModules.ldk-server;
           };
 
-          ldk-server-lan = pkgs.testers.runNixOSTest (
+          ldk-server-lan = runVMTest (
             import ./tests/ldk-server-lan.nix { module = self.nixosModules.ldk-server; }
           );
 
@@ -354,32 +364,26 @@
             module = self.nixosModules.bitcoind;
           };
 
-          bitcoind-lan = pkgs.testers.runNixOSTest (
-            import ./tests/bitcoind-lan.nix { module = self.nixosModules.bitcoind; }
-          );
+          bitcoind-lan = runVMTest (import ./tests/bitcoind-lan.nix { module = self.nixosModules.bitcoind; });
 
           fulcrum-assertions = import ./tests/fulcrum-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.fulcrum;
           };
 
-          fulcrum-lan = pkgs.testers.runNixOSTest (
-            import ./tests/fulcrum-lan.nix { module = self.nixosModules.fulcrum; }
-          );
+          fulcrum-lan = runVMTest (import ./tests/fulcrum-lan.nix { module = self.nixosModules.fulcrum; });
 
-          fulcrum-mainnet = pkgs.testers.runNixOSTest (
+          fulcrum-mainnet = runVMTest (
             import ./tests/fulcrum-mainnet.nix { module = self.nixosModules.fulcrum; }
           );
 
-          fulcrum-regtest = pkgs.testers.runNixOSTest (
+          fulcrum-regtest = runVMTest (
             import ./tests/fulcrum-regtest.nix { module = self.nixosModules.fulcrum; }
           );
 
-          rgs = pkgs.testers.runNixOSTest (import ./tests/rgs.nix { module = self.nixosModules.rgs; });
+          rgs = runVMTest (import ./tests/rgs.nix { module = self.nixosModules.rgs; });
 
-          regtest = pkgs.testers.runNixOSTest (
-            import ./tests/regtest.nix { module = self.nixosModules.regtest; }
-          );
+          regtest = runVMTest (import ./tests/regtest.nix { module = self.nixosModules.regtest; });
 
           regtest-vm-ports =
             pkgs.runCommand "regtest-vm-ports"
@@ -523,7 +527,7 @@
             module = self.nixosModules.proxy;
           };
 
-          proxy = pkgs.testers.runNixOSTest (
+          proxy = runVMTest (
             import ./tests/proxy.nix {
               module = self.nixosModules.proxy;
               statusModule = self.nixosModules.status;
@@ -541,22 +545,16 @@
             profiles = self.nixosModules.profiles;
           };
 
-          profiles = pkgs.testers.runNixOSTest (
-            import ./tests/profiles.nix { module = self.nixosModules.profiles; }
-          );
+          profiles = runVMTest (import ./tests/profiles.nix { module = self.nixosModules.profiles; });
 
           status-assertions = import ./tests/status-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.default;
           };
 
-          status = pkgs.testers.runNixOSTest (
-            import ./tests/status.nix { module = self.nixosModules.profiles; }
-          );
+          status = runVMTest (import ./tests/status.nix { module = self.nixosModules.profiles; });
 
-          security = pkgs.testers.runNixOSTest (
-            import ./tests/security.nix { module = self.nixosModules.security; }
-          );
+          security = runVMTest (import ./tests/security.nix { module = self.nixosModules.security; });
 
           regtest-assertions = import ./tests/regtest-assertions.nix {
             inherit pkgs;
@@ -569,23 +567,19 @@
             vss = self.nixosModules.vss-server;
           };
 
-          rgs-lan = pkgs.testers.runNixOSTest (
-            import ./tests/rgs-lan.nix { module = self.nixosModules.rgs; }
-          );
+          rgs-lan = runVMTest (import ./tests/rgs-lan.nix { module = self.nixosModules.rgs; });
 
-          remote-bitcoind = pkgs.testers.runNixOSTest (
+          remote-bitcoind = runVMTest (
             import ./tests/remote-bitcoind.nix { module = self.nixosModules.default; }
           );
 
-          vss-server = pkgs.testers.runNixOSTest (
-            import ./tests/vss-server.nix { module = self.nixosModules.vss-server; }
-          );
+          vss-server = runVMTest (import ./tests/vss-server.nix { module = self.nixosModules.vss-server; });
 
-          vss-server-backup = pkgs.testers.runNixOSTest (
+          vss-server-backup = runVMTest (
             import ./tests/vss-server-backup.nix { module = self.nixosModules.vss-server; }
           );
 
-          vss-server-backup-s3 = pkgs.testers.runNixOSTest (
+          vss-server-backup-s3 = runVMTest (
             import ./tests/vss-server-backup-s3.nix { module = self.nixosModules.vss-server; }
           );
 
@@ -594,7 +588,7 @@
             module = self.nixosModules.vss-server;
           };
 
-          vss-server-lan = pkgs.testers.runNixOSTest (
+          vss-server-lan = runVMTest (
             import ./tests/vss-server-lan.nix { module = self.nixosModules.vss-server; }
           );
 
