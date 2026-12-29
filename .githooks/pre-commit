@@ -5,4 +5,21 @@ set -euo pipefail
 index=$(mktemp -d)
 trap 'rm -rf "$index"' EXIT
 git checkout-index --all --prefix="$index/"
-nix develop "path:$index" --command just --justfile "$index/justfile" --working-directory "$index" check
+
+repo_root=$(git rev-parse --show-toplevel)
+# Separate target dir so staged builds cannot mark unstaged edits fresh in Cargo dep-info.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/tools/target}/pre-commit"
+
+has_tools=1
+for tool in just cargo rustfmt cargo-clippy nix; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        has_tools=0
+        break
+    fi
+done
+
+if [ "$has_tools" -eq 1 ]; then
+    just --justfile "$index/justfile" --working-directory "$index" pre-commit "path:$index"
+else
+    nix develop "path:$index" --command just --justfile "$index/justfile" --working-directory "$index" pre-commit "path:$index"
+fi

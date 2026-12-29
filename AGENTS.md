@@ -54,10 +54,12 @@ and asserts nixpkgs' version so a bump stops evaluation. Fork branches are
 never force-pushed, and pushes are the maintainer's.
 
 ## Commands
-`just` lists all recipes. `just check` is the full validation (every flake
-check) and the commit gate, run by the pre-commit hook, which entering the
-dev shell installs. Use `nix develop -c <command>` if not already in the dev
-shell. If a common workflow has no recipe, add one.
+`just` lists all recipes. `just pre-commit` is the fast commit gate
+(assertion, style, hygiene, shellcheck, and local `tools/` Rust checks;
+skips package builds and NixOS VM tests), run by `.githooks/pre-commit`
+(installed when entering the dev shell). `just check` is the full validation
+(every flake check) and merge gate. Use `nix develop -c <command>` if not
+already in the dev shell. If a common workflow has no recipe, add one.
 
 Hosts import this flake at its `deployed` ref, which only the maintainer
 moves, so a commit reaches a host only when that ref does. A host operation
