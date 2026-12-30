@@ -235,7 +235,11 @@ against a restored store. Recover via LDK's procedure: an empty
 
 VSS and RGS clusters share `nix/postgresql.nix`. Each cluster runs a dedicated
 Unix-socket PostgreSQL instance with peer auth, a major-version guard at
-`/var/lib/<cluster>/<major>`, and 1 MiB WAL segments (`initdb --wal-segsize=1`).
+`/var/lib/<cluster>/<major>`, 1 MiB WAL segments (`initdb --wal-segsize=1`),
+and explicit command-line `-c fsync=on -c synchronous_commit=on -c full_page_writes=on`
+so `postgresql.conf` and `postgresql.auto.conf` (`ALTER SYSTEM`) cannot turn
+these three off (per-role, per-database, client, and session
+`synchronous_commit` overrides still apply).
 With `backup.enable`, PostgreSQL archives zstd-compressed WAL via pgBackRest,
 closes dirty segments after `backup.archiveTimeout` seconds (default 60), and
 runs a post-start `CHECKPOINT` because PostgreSQL's checkpointer skips

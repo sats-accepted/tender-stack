@@ -287,7 +287,7 @@ in
         psql --host=${socketDir} --dbname=postgres --no-psqlrc --set=ON_ERROR_STOP=1 --command=CHECKPOINT
       '';
 
-      postgresStart = "${postgresql}/bin/postgres -D ${dataDir} -c listen_addresses= -c unix_socket_directories=${socketDir} -c dynamic_shared_memory_type=sysv";
+      postgresStart = "${postgresql}/bin/postgres -D ${dataDir} -c listen_addresses= -c unix_socket_directories=${socketDir} -c dynamic_shared_memory_type=sysv -c fsync=on -c synchronous_commit=on -c full_page_writes=on";
 
       # Outside the cluster's own directory, so a restore leaves it alone; flock needs no cleanup.
       lockDir = "${stateDir}/pgbackrest";

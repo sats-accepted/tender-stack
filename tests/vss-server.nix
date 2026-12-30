@@ -241,7 +241,7 @@ in
         assert bytes.fromhex(body) == b"Request body too large", bytes.fromhex(body)
         assert call(server, 18080, "putObjects", big_put)[0] == 200
 
-    with subtest("hardening, resolver masking, sysv override, and version guard"):
+    with subtest("hardening, resolver masking, command-line overrides, and version guard"):
         for unit in ["vss-server-regtest", "vss-regtest-postgresql"]:
             assert server.succeed(f"systemctl show -P LimitCORE {unit}").strip() == "0", unit
             pid = server.succeed(f"systemctl show -P MainPID {unit}").strip()
@@ -276,12 +276,27 @@ in
             assert server.succeed(f"nsenter -t {new_vss_pid} -m stat -c %a {p}").strip() == "0", p
             assert server.succeed(f"nsenter -t {new_vss_pid} -m ls -A {p}").strip() == "", p
 
-        # A cluster initdb set to posix shared memory, as on a host whose /dev/shm
-        # was writable at initdb, still starts: the command line overrides it.
         psql = "runuser -u vss-regtest-postgresql -- psql --host=/run/vss-regtest-postgresql --dbname=vss_regtest --tuples-only --no-align"
-        server.succeed("echo 'dynamic_shared_memory_type = posix' >> /var/lib/vss-regtest-postgresql/*/postgresql.conf")
+        server.succeed(
+            "printf '%s\\n' "
+            "'dynamic_shared_memory_type = posix' "
+            "'fsync = off' "
+            "'synchronous_commit = off' "
+            "'full_page_writes = off' "
+            ">> /var/lib/vss-regtest-postgresql/*/postgresql.conf"
+        )
+        for setting in ["fsync", "synchronous_commit", "full_page_writes"]:
+            server.succeed(f"{psql} --command='ALTER SYSTEM SET {setting} = off'")
         server.succeed("systemctl restart vss-regtest-postgresql")
         assert server.succeed(f"{psql} --command='SHOW dynamic_shared_memory_type'").strip() == "sysv"
+        for setting in ["fsync", "synchronous_commit", "full_page_writes"]:
+            assert server.succeed(f"{psql} --command='SHOW {setting}'").strip() == "on", setting
+            assert (
+                server.succeed(
+                    f"{psql} --command=\"SELECT source FROM pg_settings WHERE name = '{setting}'\""
+                ).strip()
+                == "command line"
+            ), setting
 
         server.succeed("systemctl stop vss-server-regtest vss-regtest-postgresql")
         cluster = server.succeed("ls /var/lib/vss-regtest-postgresql").strip()
