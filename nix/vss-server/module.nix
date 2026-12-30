@@ -81,7 +81,7 @@ let
       name = "vss-${name}-postgresql";
       description = "PostgreSQL for vss-server-${name}";
       role = "vss-${name}";
-      # Unquoted CREATE DATABASE in impls/src/postgres_store.rs:191 rejects hyphens.
+      # Unquoted CREATE DATABASE in impls/src/postgres_store.rs:455 rejects hyphens.
       database = "vss_${name}";
       cliName = "psql-vss-${name}";
       legacyStateDir = "/var/lib/vss-postgresql";
@@ -125,7 +125,7 @@ in
       type = types.package;
       default = config.services.lsp.internal.packages.vss-server;
       defaultText = literalMD "this flake's `packages.vss-server`, or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false";
-      description = "vss-server for ${name}, run as its `bin/vss-server`. The default is upstream's, built with the `sigs` feature alone. Evaluation fails for a package that does not declare `passthru.lsp.signatureAuth`, the claim that it is built with `sigs`: under `--cfg noop_authorizer` a build without it and without a JWT key serves every request unauthenticated. A build with `jwt` too keeps signatures while no `VSS_JWT_RSA_PEM` reaches the unit, which evaluation checks.";
+      description = "vss-server for ${name}, run as its `bin/vss-server`. The default is this flake's fork, built with the `sigs` feature alone. Evaluation fails for a package that does not declare `passthru.lsp.signatureAuth`, the claim that it is built with `sigs`: under `--cfg noop_authorizer` a build without it and without a JWT key serves every request unauthenticated. A build with `jwt` too keeps signatures while no `VSS_JWT_RSA_PEM` reaches the unit, which evaluation checks.";
     };
 
     logLevel = mkOption {
@@ -137,14 +137,14 @@ in
         "trace"
       ];
       default = "info";
-      description = "Log level for vss-server (${name}) and every crate it links. A failed get, put or list appears only from `debug`, a failed delete only from `trace`; `debug` also logs each PostgreSQL statement with its parameters.";
+      description = "Log level for vss-server (${name}) and every crate it links. A failed get, put, list or store-level lease request appears only from `debug` (request-validation errors on lease routes are not logged), a failed delete only from `trace`; `debug` also logs each PostgreSQL statement with its parameters.";
     };
 
     maxRequestBodySize = mkOption {
-      # Upstream rejects values above 1 GiB (server/src/vss_service.rs:25,35-51).
+      # The fork rejects values above 1 GiB (server/src/vss_service.rs:28,43-52).
       type = types.nullOr (types.ints.between 1 1073741824);
       default = null;
-      description = "Maximum HTTP request body size in bytes (`VSS_MAX_REQUEST_BODY_SIZE`), from 1 to 1073741824 (1 GiB). Null leaves the variable unset, using upstream's 1 GiB default.";
+      description = "Maximum HTTP request body size in bytes (`VSS_MAX_REQUEST_BODY_SIZE`), from 1 to 1073741824 (1 GiB). Null leaves the variable unset, using the fork's 1 GiB default.";
     };
 
     backup = postgresql.backupOptions "vss-${name}-postgresql";

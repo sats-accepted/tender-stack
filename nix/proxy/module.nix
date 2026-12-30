@@ -243,16 +243,17 @@ let
     in
     if entry.kind == "vss" then
       {
-        "~ ^/vss/(getObject|putObjects|deleteObject|listKeyVersions)$" = {
-          proxyPass = "http://${address.localTarget backend}";
-          recommendedProxySettings = false;
-          extraConfig = ''
-            proxy_http_version 1.1;
-            proxy_request_buffering off;
-            proxy_set_header Host $host;
-            ${limitReq}limit_conn ${connZone} ${toString entry.v.connLimit};
-          '';
-        };
+        "~ ^/vss/(getObject|putObjects|deleteObject|listKeyVersions|getLease|acquireLease|renewLease|releaseLease)$" =
+          {
+            proxyPass = "http://${address.localTarget backend}";
+            recommendedProxySettings = false;
+            extraConfig = ''
+              proxy_http_version 1.1;
+              proxy_request_buffering off;
+              proxy_set_header Host $host;
+              ${limitReq}limit_conn ${connZone} ${toString entry.v.connLimit};
+            '';
+          };
         "/" = {
           return = "404";
         };

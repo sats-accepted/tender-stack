@@ -7,7 +7,7 @@ desktop and a dedicated host run the same configuration.
 
 | Service | Upstream | Module | Spec | Caller |
 | ------- | -------- | ------ | ---- | ------ |
-| VSS | [lightningdevkit/vss-server](https://github.com/lightningdevkit/vss-server) | `nixosModules.vss-server` | [architecture](specs/architecture.md) | ldk-node clients |
+| VSS | [lightningdevkit/vss-server](https://github.com/lightningdevkit/vss-server), from [our fork's branch `wallet-lease`](https://github.com/amackillop/vss-server/tree/wallet-lease) with store leases, write fencing and HTTP/TCP keep-alive | `nixosModules.vss-server` | [architecture](specs/architecture.md) | ldk-node clients |
 | bitcoind | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin), with [a signet block-time patch](https://github.com/amackillop/bitcoin/commit/98946bed9e20b860f89aef39133563d1d863bfc4) for mutinynet | `nixosModules.bitcoind` | [architecture](specs/architecture.md) | local and remote chain clients |
 | Fulcrum | [cculianu/Fulcrum](https://github.com/cculianu/Fulcrum) | `nixosModules.fulcrum` | [architecture](specs/architecture.md) | Electrum clients on the LAN |
 | RGS | [lightningdevkit/rapid-gossip-sync-server](https://github.com/lightningdevkit/rapid-gossip-sync-server), from [our fork's branch `lsp`](https://github.com/amackillop/rapid-gossip-sync-server/tree/lsp) with [a v2 reference-timestamp fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e) and [a cached-graph restart fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/79588567ef50b50bbe69a6e6480f857fd47685e5) | `nixosModules.rgs` | [architecture](specs/architecture.md) | ldk-node clients whose chain source cannot verify gossip |

@@ -153,9 +153,10 @@ and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
     `firewall.interfaces` is the gatekeeper. Signatures sign a constant, public
     key, and timestamp (not the request) and stay valid for 24 hours either
     side of now. Over plain HTTP, an observer can replay a header for a day to
-    read ciphertext, list keys, overwrite, or delete objects. Plain HTTP fits a
-    mutinynet LAN only. `nixosModules.proxy` closes network replay, though not
-    to the TLS terminator. At `debug`, `tokio-postgres` logs SQL parameters.
+    read ciphertext, list keys, overwrite or delete objects, or force a lease
+    takeover and reject a running node's writes. Plain HTTP fits a mutinynet
+    LAN only. `nixosModules.proxy` closes network replay, though not to the TLS
+    terminator. At `debug`, `tokio-postgres` logs SQL parameters.
 
 ### Authentication boundaries, proxy security, and unit sandboxing
 
@@ -294,7 +295,10 @@ For VSS, never start `vss-server-<net>` until affected clients are held offline.
 2. Move any damaged `/var/lib/<cluster>/<major>` aside.
 3. Run `pgbackrest-<cluster> restore` as root to restore and replay WAL.
 4. Start `<cluster>.service` (if WAL replay may exceed `TimeoutSec = 120` s, add a temporary `TimeoutStartSec=` drop-in first), then run `<cluster>-backup.service` (new timeline).
-5. Start `vss-server-<net>` only after clients past the restore point stay off.
+5. Start `vss-server-<net>` only after every instance of any store written or
+   leased past the restore point stays stopped permanently (including previously
+   fenced instances, because restore rolls back `lease_epoch` and writes check
+   `lease_epoch` without `owner_id`).
 
 ### Legacy VSS singleton orphan guard and migration
 
@@ -344,8 +348,19 @@ network before starting any `vss-server-<net>`.
 
 ## Cross-service failure modes and operational traps
 
-- **VSS and PostgreSQL.** Missing backup secrets fail PostgreSQL and backup
-  jobs with `status=243/CREDENTIALS`. Repeated S3 recovery failures can exhaust
+- **VSS and PostgreSQL.** The schema upgrade from upstream `4063706`
+  (`db_version = 7`) to fork `6b123c1` (`db_version = 9`, adding
+  `vss_store_leases` and `vss_key_fences`) is forward-only: downgrading
+  `vss-server` panics (`panic = "abort"`) whenever `db_version > 7`,
+  exhausting `Restart=on-failure` (5 starts in 60 s) and leaving
+  `vss-server-<net>` failed (inferred from source and unit settings); resetting
+  `db_version` to `7` by hand is unsafe
+  because the older binary accepts unfenced writes and `CREATE TABLE IF NOT
+  EXISTS` later revives stale lease rows. Within a single lease epoch,
+  `vss_key_fences` grows without bound because stale fence rows are pruned
+  only asynchronously after a new `AcquireLease` and deletes leave fence
+  tombstones. Missing backup secrets fail PostgreSQL and backup jobs with
+  `status=243/CREDENTIALS`. Repeated S3 recovery failures can exhaust
   `startLimitBurst = 5`, needing `systemctl reset-failed` after S3 returns. An
   unmounted POSIX backup disk lets VSS serve while `pg_wal` grows and hourly
   checks fail on dependency. Once remounted, the disk stays writable inside
@@ -416,6 +431,9 @@ network before starting any `vss-server-<net>`.
 - **Proxy (`nix/proxy/module.nix`).** `proxy_request_buffering off` keeps large
   VSS bodies off disk, so large unauthenticated POSTs race between HTTP `401`
   and nginx `502` (`EPIPE`). Bodies over `maxRequestBodySize` return HTTP `413`.
+  VSS's default `rateLimit = "10r/s"` per IPv4 `/32` saturates with roughly 100
+  leased clients renewing every 10 s (for example) behind one CGNAT address;
+  raise `rateLimit` for dense CGNAT deployments.
   `defaultServer = true` rejects unknown SNI at TLS handshake, closes HTTP/1.1
   unknown `Host` and port 80 with `444`, and returns HTTP/2 `421`. Disabling it
   weakens Esplora URL privacy unless the host adds a non-logging

@@ -3,13 +3,13 @@
   lib,
   rustPlatform,
   src,
+  version ? "0.1.0-alpha.0-unstable-2026-12-30",
+  cargoHash ? "sha256-u1JKU5pyTvUjMoH9TUHonQDCY5kE3nYYPbyrO9pHNYg=",
+  homepage ? "https://github.com/amackillop/vss-server",
 }:
 rustPlatform.buildRustPackage {
   pname = "vss-server";
-  version = "0.1.0-alpha.0-unstable-2026-10-14";
-  inherit src;
-
-  cargoHash = "sha256-RAXVVZa1xYjHC7aRyjl/Xbg/GNbHfJN6HZmLiuL0m+c=";
+  inherit version src cargoHash;
 
   # The default features add JWT auth and PostgreSQL TLS, both through OpenSSL.
   buildNoDefaultFeatures = true;
@@ -26,7 +26,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Versioned Storage Service, LDK's remote store for Lightning node state";
-    homepage = "https://github.com/lightningdevkit/vss-server";
+    inherit homepage;
     license = with lib.licenses; [
       asl20
       mit

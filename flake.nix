@@ -28,7 +28,13 @@
       url = "github:amackillop/rapid-gossip-sync-server/79588567ef50b50bbe69a6e6480f857fd47685e5";
       flake = false;
     };
+    # Fork branch wallet-lease, adding store leases, write fencing, and HTTP/TCP keep-alive.
     vss-server = {
+      url = "github:amackillop/vss-server/6b123c1731d263234bcd2325cd462823bf235a19";
+      flake = false;
+    };
+    # Upstream commit before wallet-lease, for the schema upgrade and downgrade test.
+    vss-server-previous = {
       url = "github:lightningdevkit/vss-server/406370659b56dda44cf7c69faf6a0fb7582a731b";
       flake = false;
     };

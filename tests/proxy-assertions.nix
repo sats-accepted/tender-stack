@@ -472,7 +472,7 @@ let
     testRecommendedProxySettingsFalse = {
       expr = {
         vss =
-          recommendedProxyCfg.services.nginx.virtualHosts."vss.example.test".locations."~ ^/vss/(getObject|putObjects|deleteObject|listKeyVersions)$".recommendedProxySettings;
+          recommendedProxyCfg.services.nginx.virtualHosts."vss.example.test".locations."~ ^/vss/(getObject|putObjects|deleteObject|listKeyVersions|getLease|acquireLease|renewLease|releaseLease)$".recommendedProxySettings;
         esplora =
           recommendedProxyCfg.services.nginx.virtualHosts."esplora.example.test".locations."/".recommendedProxySettings;
         rgs =

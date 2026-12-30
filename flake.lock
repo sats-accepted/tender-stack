@@ -166,7 +166,8 @@
         "ldk-server-upstream": "ldk-server-upstream",
         "nixpkgs": "nixpkgs",
         "rgs": "rgs",
-        "vss-server": "vss-server"
+        "vss-server": "vss-server",
+        "vss-server-previous": "vss-server-previous"
       }
     },
     "rust-overlay": {
@@ -206,6 +207,23 @@
       }
     },
     "vss-server": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798623968,
+        "narHash": "sha256-rPOfyrY77u/8fAtNrZ1g2ZNRop1951LMutfBSZFkdQs=",
+        "owner": "amackillop",
+        "repo": "vss-server",
+        "rev": "6b123c1731d263234bcd2325cd462823bf235a19",
+        "type": "github"
+      },
+      "original": {
+        "owner": "amackillop",
+        "repo": "vss-server",
+        "rev": "6b123c1731d263234bcd2325cd462823bf235a19",
+        "type": "github"
+      }
+    },
+    "vss-server-previous": {
       "flake": false,
       "locked": {
         "lastModified": 1792006706,

@@ -209,8 +209,25 @@ in
     # VSS allowlist and 10x unbuffered 2 MiB POST bodies with no nginx temp-file buffering warning.
     code = server.succeed("curl -sk -o /dev/null -w '%{http_code}' --resolve vss.example.test:443:127.0.0.1 -X POST https://vss.example.test/vss/getObject").strip()
     assert code == "401", code
-    code = server.succeed("curl -sk -o /dev/null -w '%{http_code}' --resolve vss.example.test:443:127.0.0.1 https://vss.example.test/metrics").strip()
-    assert code == "404", code
+    for route in ["getLease", "acquireLease", "renewLease", "releaseLease"]:
+        code = server.succeed(
+            f"curl -sk -o /dev/null -w '%{{http_code}}' --resolve vss.example.test:443:127.0.0.1 "
+            f"-X POST https://vss.example.test/vss/{route}"
+        ).strip()
+        assert code == "401", (route, code)
+        code = server.succeed(
+            f"curl -sk -D /tmp/h405 -o /dev/null -w '%{{http_code}}' --resolve vss.example.test:443:127.0.0.1 "
+            f"https://vss.example.test/vss/{route}"
+        ).strip()
+        assert code == "405", (route, code)
+        server.succeed("grep -iqE '^allow: *POST\r?$' /tmp/h405")
+    server.succeed("rm -f /tmp/h405")
+    for blocked in ["/vss/unknown", "/metrics"]:
+        code = server.succeed(
+            f"curl -sk -o /dev/null -w '%{{http_code}}' --resolve vss.example.test:443:127.0.0.1 "
+            f"https://vss.example.test{blocked}"
+        ).strip()
+        assert code == "404", (blocked, code)
 
     nginx_conf = server.succeed(
         "systemctl show -P ExecStart nginx.service | sed -n \"s/.* -c '*\\([^' ;]*\\)'*.*/\\1/p\""
@@ -224,7 +241,7 @@ in
             "curl -sk -o /dev/null -w '%{http_code}' --resolve vss.example.test:443:127.0.0.1 "
             "-X POST --data-binary @/tmp/body-2m https://vss.example.test/vss/putObjects"
         ).strip()
-        # vss-server rejects unauthenticated headers before reading the body (server/src/vss_service.rs:219-222),
+        # vss-server rejects unauthenticated headers before reading the body (server/src/vss_service.rs:381-384),
         # so streaming a 2 MiB unsigned body races between 401 and nginx EPIPE -> 502 without temp-file buffering.
         assert code in ("401", "502"), (i, code)
     server.succeed("dd if=/dev/zero of=/tmp/body-5m bs=1048576 count=5 status=none")
