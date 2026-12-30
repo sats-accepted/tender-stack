@@ -62,9 +62,11 @@ to `nix develop` if a required tool is missing from `PATH`). `just check`
 is the full validation (every flake check, package, and devShell for the
 current system, including Nix assertions, builds, and VM tests, run in
 parallel via `nix-fast-build` with bounded memory and concurrency; extra
-flags forward to `nix-fast-build`) and merge gate. Use
-`nix develop -c <command>` if not already in the dev shell. If a common
-workflow has no recipe, add one.
+flags forward to `nix-fast-build`) and merge gate. `just cve-scan` scans a
+representative host closure with `vulnix`, and `just cargo-audit` audits
+`tools/Cargo.lock` and every shipped Rust service `Cargo.lock` with
+`cargo-audit`. Use `nix develop -c <command>` if not already in the dev shell.
+If a common workflow has no recipe, add one.
 
 Hosts import this flake at its `deployed` ref, which only the maintainer
 moves, so a commit reaches a host only when that ref does. A host operation

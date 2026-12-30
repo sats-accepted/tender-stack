@@ -121,6 +121,18 @@
         {
           address-tests = import ./checks/address-tests.nix { inherit pkgs; };
 
+          cargo-audit-eval = import ./checks/cargo-audit-eval.nix {
+            inherit pkgs;
+            lockfiles = {
+              electrs = "${electrs}/Cargo.lock";
+              ldk-server = "${ldk-server}/Cargo.lock";
+              ldk-server-upstream = "${ldk-server-upstream}/Cargo.lock";
+              rgs = "${rgs}/Cargo.lock";
+              tools = ./tools/Cargo.lock;
+              vss-server = "${vss-server}/Cargo.lock";
+            };
+          };
+
           commit-msg-hook = import ./checks/commit-msg-hook.nix { inherit pkgs; };
 
           metrics-assertions = import ./tests/metrics-assertions.nix {
@@ -916,6 +928,7 @@
             vulnix
 
             cargo
+            cargo-audit
             clippy
             rustc
             rustfmt

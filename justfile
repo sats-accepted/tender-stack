@@ -97,3 +97,22 @@ cve-scan *args:
     set -euo pipefail
     toplevel=$(nix build --no-link --print-out-paths .#nixosConfigurations.cve-scan.config.system.build.toplevel)
     vulnix --closure "$toplevel" {{args}}
+
+# Audit tools/Cargo.lock and every shipped Rust service Cargo.lock; flags go to cargo audit
+[positional-arguments]
+cargo-audit *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    system=$(nix config show system)
+    manifest=$(nix build --no-link --print-out-paths ".#checks.${system}.cargo-audit-eval")
+
+    status=0
+    while IFS=$'\t' read -r name lockfile; do
+        printf '=== cargo-audit: %s (%s) ===\n' "$name" "$lockfile" >&2
+        if ! cargo-audit audit --file "$lockfile" "$@"; then
+            status=1
+        fi
+    done < "$manifest"
+
+    exit "$status"

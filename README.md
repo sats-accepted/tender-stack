@@ -248,8 +248,11 @@ PostgreSQL and pgBackRest, against NVD. `just check` only evaluates that host.
 A clean result has gaps:
 - The Linux kernel is not checked: vulnix 1.12.5 reads only NVD's
   application entries, and NVD files the kernel as an operating system.
-- Rust crates compiled into `electrs`, `ldk-server`, RGS and `vss-server`
-  are not checked. To check them, run `cargo-audit` on each `Cargo.lock`.
+- Rust crates compiled into `tools`, `electrs`, `ldk-server`, RGS and
+  `vss-server` are not checked by `vulnix`; run `just cargo-audit` (flags
+  forward to `cargo audit`, and `just check` verifies offline via
+  `cargo-audit-eval` that all six `Cargo.lock` files exist and parse without
+  auditing advisories).
 - Names match literally, so a package whose name differs from its NVD
   product, such as `bitcoind-mutinynet`, matches nothing. The reverse also
   happens: vulnix reports an unrelated product with the same name.
