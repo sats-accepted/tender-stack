@@ -164,6 +164,17 @@ writes `lsp.toml` alone (`-` for stdout).
   and writes nothing. Without `--json`, post-write stderr lists written files,
   required host secret paths, and next repo commands (stdout writes emit only
   prompts and warnings).
+- **Template hosts and local VM.** `templates/default` builds
+  `nixosConfigurations.node` for whichever architecture (`x86_64-linux` or
+  `aarch64-linux`) `hardware-configuration.nix` sets in
+  `nixpkgs.hostPlatform`. `just vm` (`lsp-vm`) forwards no host ports by
+  default; `--expose-loopback` appends `127.0.0.1` `QEMU_NET_OPTS` forwards for
+  enabled client-facing ports (Esplora, Fulcrum, VSS, RGS HTTP, LDK Server P2P,
+  and proxy `127.0.0.1:8443` to guest `443` when enabled) read from
+  `virtualisation.vmVariant`, never `bitcoind` RPC, `ldk-server` gRPC, or
+  metrics. `vm.nix` binds unproxied client services (and the proxy, when
+  enabled) to `0.0.0.0` and opens `eth0` in the VM variant (overriding host
+  bind and firewall settings in the VM alone) so forwarded traffic reaches them.
 - **Files and git.** Written files are `0644`, created directories `0755`.
   Unless `--no-git` is set, runs `git init -b main` when `.git` is absent and
   `git add -f` on written files, with all `GIT_*` variables stripped.

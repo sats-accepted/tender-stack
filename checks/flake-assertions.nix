@@ -373,18 +373,75 @@ let
       };
     }
   ];
+  templateHostFor =
+    hostPlatform:
+    (nixpkgs.lib.nixosSystem {
+      modules = [
+        template.nixosModules.node
+        {
+          nixpkgs.hostPlatform = hostPlatform;
+          boot.loader.grub.enable = false;
+          fileSystems."/" = {
+            device = "/dev/null";
+            fsType = "ext4";
+          };
+        }
+      ];
+    }).config;
+  templateHostX86 = templateHostFor "x86_64-linux";
+  templateHostArm = templateHostFor "aarch64-linux";
   templateVm = (templateSystem [ ]).virtualisation.vmVariant;
+  templateWithProxy = lib.fix (
+    this:
+    let
+      base = (import ../templates/default/flake.nix).outputs {
+        self = this;
+        lsp = self;
+        inherit nixpkgs;
+      };
+    in
+    base
+    // {
+      nixosModules = base.nixosModules // {
+        node = {
+          imports = [
+            base.nixosModules.node
+            {
+              services.lsp.proxy = {
+                enable = true;
+                acme.enable = false;
+                esplora.mutinynet = {
+                  enable = true;
+                  domain = "esplora.example.test";
+                  sslCertificate = "/etc/ssl/certs/esplora.crt";
+                  sslCertificateKey = "/run/secrets/esplora.key";
+                };
+              };
+            }
+          ];
+        };
+      };
+    }
+  );
+  vmStub = pkgs.writeShellScript "vm-stub" ''
+    printf 'QEMU_NET_OPTS=%s\n' "''${QEMU_NET_OPTS:-}"
+    printf 'ARGS=%s\n' "$*"
+  '';
+  templateVmStub = template.packages.${system}.vm.passthru.mkWrapper "${vmStub}";
+  templateProxyVmStub = templateWithProxy.packages.${system}.vm.passthru.mkWrapper "${vmStub}";
 
   wrong = lib.runTests {
     testTemplateVmEvaluates = {
       expr = {
         package = builtins.isString template.packages.${system}.vm.drvPath;
+        aarch64 = builtins.isString template.packages.aarch64-linux.vm.drvPath;
         failed = lib.filter (a: !a.assertion) templateVm.assertions;
         autologin = templateVm.services.getty.autologinUser;
         ssh = templateVm.services.openssh.enable;
       };
       expected = {
         package = true;
+        aarch64 = true;
         failed = [ ];
         autologin = "root";
         ssh = false;
@@ -394,10 +451,161 @@ let
       expr = {
         failed = lib.filter (a: !a.assertion) templateHost.assertions;
         autologin = templateHost.services.getty.autologinUser;
+        esploraBind = templateHost.services.lsp.esplora.mutinynet.bindAddress;
+        esploraIfaces = templateHost.services.lsp.esplora.mutinynet.firewall.interfaces;
       };
       expected = {
         failed = [ ];
         autologin = null;
+        esploraBind = "127.0.0.1";
+        esploraIfaces = [ ];
+      };
+    };
+    testTemplateVmBindsClientServicesOnEth0 = {
+      expr = {
+        esploraBind = templateVm.services.lsp.esplora.mutinynet.bindAddress;
+        esploraIfaces = templateVm.services.lsp.esplora.mutinynet.firewall.interfaces;
+        vssBind = templateVm.services.lsp.vss-server.mutinynet.bindAddress;
+        rgsBind = templateVm.services.lsp.rgs.mutinynet.bindAddress;
+        ldkBind = templateVm.services.lsp.ldk-server.mutinynet.bindAddress;
+        hostOverridesSafe =
+          let
+            cfg =
+              (templateSystem [
+                {
+                  networking.firewall.enable = false;
+                  services.lsp = {
+                    fulcrum.mutinynet = {
+                      enable = true;
+                      bindAddress = "127.0.0.1";
+                      firewall.managed = false;
+                    };
+                    esplora.mutinynet = {
+                      bindAddress = "127.0.0.1";
+                      firewall.managed = false;
+                    };
+                    vss-server.mutinynet.firewall.managed = false;
+                    rgs.mutinynet.firewall.managed = false;
+                    ldk-server.mutinynet.firewall.managed = false;
+                  };
+                }
+              ]).virtualisation.vmVariant;
+          in
+          {
+            failed = lib.filter (a: !a.assertion) cfg.assertions;
+            fulcrumBind = cfg.services.lsp.fulcrum.mutinynet.bindAddress;
+            fulcrumIfaces = cfg.services.lsp.fulcrum.mutinynet.firewall.interfaces;
+            esploraBind = cfg.services.lsp.esplora.mutinynet.bindAddress;
+          };
+      };
+      expected = {
+        esploraBind = "0.0.0.0";
+        esploraIfaces = [ "eth0" ];
+        vssBind = "0.0.0.0";
+        rgsBind = "0.0.0.0";
+        ldkBind = "0.0.0.0";
+        hostOverridesSafe = {
+          failed = [ ];
+          fulcrumBind = "0.0.0.0";
+          fulcrumIfaces = [ "eth0" ];
+          esploraBind = "0.0.0.0";
+        };
+      };
+    };
+    testTemplateHostPlatforms = {
+      expr = {
+        x86 = {
+          system = templateHostX86.nixpkgs.hostPlatform.system;
+          failed = lib.filter (a: !a.assertion) templateHostX86.assertions;
+          autologin = templateHostX86.services.getty.autologinUser;
+        };
+        arm = {
+          system = templateHostArm.nixpkgs.hostPlatform.system;
+          failed = lib.filter (a: !a.assertion) templateHostArm.assertions;
+          autologin = templateHostArm.services.getty.autologinUser;
+        };
+      };
+      expected = {
+        x86 = {
+          system = "x86_64-linux";
+          failed = [ ];
+          autologin = null;
+        };
+        arm = {
+          system = "aarch64-linux";
+          failed = [ ];
+          autologin = null;
+        };
+      };
+    };
+    testTemplateVmLoopbackForwards = {
+      expr = {
+        default = template.packages.${system}.vm.passthru.loopbackForwards;
+        withProxy = templateWithProxy.packages.${system}.vm.passthru.loopbackForwards;
+        proxyVmFailed =
+          let
+            cfg =
+              (nixpkgs.lib.nixosSystem {
+                inherit system;
+                modules = [ templateWithProxy.nixosModules.node ];
+              }).config.virtualisation.vmVariant;
+          in
+          {
+            failed = lib.filter (a: !a.assertion) cfg.assertions;
+            proxiedEsploraBind = cfg.services.lsp.esplora.mutinynet.bindAddress;
+            proxyBinds = cfg.services.lsp.proxy.bindAddresses;
+          };
+      };
+      expected = {
+        default = [
+          {
+            label = "esplora-mutinynet";
+            hostPort = 3003;
+            guestPort = 3003;
+          }
+          {
+            label = "vss-server-mutinynet";
+            hostPort = 38080;
+            guestPort = 38080;
+          }
+          {
+            label = "rgs-mutinynet-http";
+            hostPort = 38011;
+            guestPort = 38011;
+          }
+          {
+            label = "ldk-server-mutinynet-p2p";
+            hostPort = 39735;
+            guestPort = 39735;
+          }
+        ];
+        withProxy = [
+          {
+            label = "vss-server-mutinynet";
+            hostPort = 38080;
+            guestPort = 38080;
+          }
+          {
+            label = "rgs-mutinynet-http";
+            hostPort = 38011;
+            guestPort = 38011;
+          }
+          {
+            label = "ldk-server-mutinynet-p2p";
+            hostPort = 39735;
+            guestPort = 39735;
+          }
+          {
+            label = "proxy-https";
+            hostPort = 8443;
+            guestPort = 443;
+          }
+        ];
+        proxyVmFailed = {
+          failed = [ ];
+          proxiedEsploraBind = "127.0.0.1";
+          proxyBinds = [ "0.0.0.0" ];
+        };
       };
     };
     testLspIsTheOneToolPackage = {
@@ -1052,6 +1260,37 @@ let
         sort -n "$ports_file" >&2
         exit 1
       fi
+
+      if grep -qF 'system = "x86_64-linux"' ${../templates/default/flake.nix}; then
+        echo "templates/default/flake.nix still hardcodes x86_64-linux" >&2
+        exit 1
+      fi
+
+      export XDG_STATE_HOME="$TMPDIR/state"
+      out_default=$(${lib.getExe templateVmStub} 2> err_default)
+      [ "$out_default" = $'QEMU_NET_OPTS=\nARGS=' ] || { echo "$out_default"; exit 1; }
+      [ ! -s err_default ] || { cat err_default; exit 1; }
+
+      expected_fwd="hostfwd=tcp:127.0.0.1:3003-:3003,hostfwd=tcp:127.0.0.1:38080-:38080,hostfwd=tcp:127.0.0.1:38011-:38011,hostfwd=tcp:127.0.0.1:39735-:39735"
+      out_exposed=$(${lib.getExe templateVmStub} --expose-loopback 2> err_exposed)
+      [ "$out_exposed" = "$(printf 'QEMU_NET_OPTS=%s\nARGS=' "$expected_fwd")" ] || { echo "$out_exposed"; exit 1; }
+      for banned in 0.0.0.0 38332 33536 443; do
+        if printf '%s\n' "$out_exposed" | grep -qF "$banned"; then
+          echo "unexpected token $banned in $out_exposed" >&2
+          exit 1
+        fi
+      done
+      for p in 3003 38080 38011 39735; do
+        grep -qF "127.0.0.1:$p" err_exposed || { cat err_exposed; exit 1; }
+      done
+
+      out_merged=$(QEMU_NET_OPTS="restrict=on," ${lib.getExe templateVmStub} --expose-loopback -- -m 4096 2> /dev/null)
+      [ "$out_merged" = "$(printf 'QEMU_NET_OPTS=restrict=on,%s\nARGS=-m 4096' "$expected_fwd")" ] || { echo "$out_merged"; exit 1; }
+
+      expected_proxy_fwd="hostfwd=tcp:127.0.0.1:38080-:38080,hostfwd=tcp:127.0.0.1:38011-:38011,hostfwd=tcp:127.0.0.1:39735-:39735,hostfwd=tcp:127.0.0.1:8443-:443"
+      out_proxy=$(${lib.getExe templateProxyVmStub} --expose-loopback 2> err_proxy)
+      [ "$out_proxy" = "$(printf 'QEMU_NET_OPTS=%s\nARGS=' "$expected_proxy_fwd")" ] || { echo "$out_proxy"; exit 1; }
+      grep -qF "127.0.0.1:8443" err_proxy || { cat err_proxy; exit 1; }
     '';
 in
 pkgs.runCommand "flake-assertions" { } (

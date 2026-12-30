@@ -1,3 +1,5 @@
+set positional-arguments
+
 default:
     @just --list
 
@@ -8,6 +10,6 @@ check:
 fmt:
     git ls-files -z '*.nix' | xargs -0 -r nixfmt
 
-# Boot the deployment in a local VM
-vm:
-    nix run .#vm
+# Boot the deployment in a local VM (pass --expose-loopback to forward client ports on 127.0.0.1)
+vm *flags:
+    nix run .#vm -- "$@"

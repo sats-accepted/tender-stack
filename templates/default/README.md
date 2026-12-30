@@ -33,7 +33,13 @@ root. The VM has 4 cores, 8 GiB of memory and a disk of up to 40 GiB.
 - The console logs in as root.
 - `lsp status` reports on the services.
 - Ctrl-a x quits.
-- No port is forwarded into the VM, and SSH is off.
+- No port is forwarded into the VM by default, and SSH is off. Pass
+  `just vm --expose-loopback` to forward enabled client-facing ports (Esplora,
+  Fulcrum, VSS, RGS HTTP, LDK Server P2P, and HTTPS proxy on `127.0.0.1:8443`
+  -> guest `443` when enabled) on `127.0.0.1` only. `vm.nix` binds unproxied
+  client services (and the proxy, when enabled) to `0.0.0.0` and opens `eth0`
+  in the VM variant so forwarded traffic reaches them without exposing anything
+  on a real host.
 
 The disk is `$XDG_STATE_HOME/lsp-vm/node.qcow2` (`~/.local/state` when
 unset) and is kept between runs. It holds the node's keys, so if you delete
@@ -52,8 +58,9 @@ SSH key in `host.nix`:
 git add hardware-configuration.nix
 ```
 
-`nixosConfigurations.node` (x86_64-linux) exists only once git tracks that
-file. On the host:
+`nixosConfigurations.node` exists only once git tracks that file, and takes its
+architecture (`x86_64-linux` or `aarch64-linux`) from
+`hardware-configuration.nix`'s `nixpkgs.hostPlatform`. On the host:
 
 ```sh
 nixos-rebuild switch --flake .#node
