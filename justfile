@@ -35,9 +35,49 @@ pre-commit:
     cargo clippy --manifest-path tools/Cargo.toml --workspace --locked --all-targets -- -D warnings
     cargo test --manifest-path tools/Cargo.toml --workspace --locked
 
-# Every flake check; full validation and merge gate
-check:
-    nix flake check
+# Every flake check, package, and devShell; full validation and merge gate; flags go to nix-fast-build
+[positional-arguments]
+check *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    system=$(nix config show system)
+    has_target=false
+    has_select=false
+    has_systems=false
+    for arg in "$@"; do
+        case "$arg" in
+            -f|--flake|--flake=*|--file|--file=*) has_target=true ;;
+            --select|--select=*) has_select=true ;;
+            --sys*) has_systems=true ;;
+        esac
+    done
+
+    target_args=()
+    if ! "$has_target"; then
+        target_args+=(--flake .)
+        if ! "$has_select"; then
+            if "$has_systems"; then
+                target_args+=(--select 'f: { inherit (f.outputs) checks packages devShells; }')
+            else
+                target_args+=(--select "f: { checks = f.outputs.checks.\"${system}\"; packages = f.outputs.packages.\"${system}\"; devShells = f.outputs.devShells.\"${system}\"; }")
+            fi
+        fi
+    fi
+
+    cmd=(nix-fast-build)
+    if ! command -v nix-fast-build >/dev/null 2>&1; then
+        cmd=(nix run --inputs-from . nixpkgs#nix-fast-build --)
+    fi
+
+    # Cap eval memory (6 * 3072 MiB = 18 GiB) and builds (2 workers * 1 nix job = 2) to avoid OOM.
+    exec "${cmd[@]}" \
+        "${target_args[@]}" \
+        --eval-workers 6 \
+        --eval-max-memory-size 3072 \
+        --max-jobs 2 \
+        --option max-jobs 1 \
+        "$@"
 
 # Format the tracked Nix files
 fmt:

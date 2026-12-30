@@ -876,6 +876,7 @@
           packages = with nixpkgs.legacyPackages.${system}; [
             deadnix
             just
+            nix-fast-build
             nixfmt
             shellcheck
             statix
