@@ -196,6 +196,8 @@
 
           bootstrap-full-lsp = runVMTest bootstrapTests.full-lsp;
 
+          bootstrap-edge = runVMTest bootstrapTests.edge;
+
           bootstrap-wallet = runVMTest bootstrapTests.wallet;
 
           deployment-assertions = import ./tests/deployment-assertions.nix {

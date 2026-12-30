@@ -291,4 +291,245 @@ in
       t.assertEqual((report["node_id"], report["peers"], report["balances"]), (None, [], None), report)
     '';
   };
+
+  edge = {
+    name = "bootstrap-edge";
+
+    nodes = {
+      node =
+        { lib, pkgs, ... }:
+        {
+          imports = [ module ];
+          services.lsp.deployment.configFile = ./fixtures/bootstrap-edge.toml;
+          specialisation.raised.configuration.services.lsp.deployment.configFile =
+            lib.mkForce ./fixtures/bootstrap-edge-raised.toml;
+          services.lsp.bitcoind.regtest.p2p = {
+            listen = true;
+            firewall.interfaces = [ "eth1" ];
+          };
+          environment.systemPackages = [ pkgs.jq ];
+          virtualisation = {
+            memorySize = 2048;
+            diskSize = 4096;
+          };
+        };
+
+      cln =
+        {
+          config,
+          nodes,
+          pkgs,
+          ...
+        }:
+        let
+          bitcoind = config.services.bitcoind.regtest;
+          inherit (config.services.lsp.bitcoind.regtest) rpc;
+          seedSecret = pkgs.writeShellScript "cln-seed-secret" ''
+            mkdir -p /var/lib/cln/regtest
+            if [ ! -f /var/lib/cln/regtest/hsm_secret ]; then
+              printf '\x11%.0s' $(seq 1 32) > /var/lib/cln/regtest/hsm_secret
+              chmod 600 /var/lib/cln/regtest/hsm_secret
+            fi
+          '';
+          clnBitcoinCli = pkgs.writeShellScript "cln-bitcoin-cli" ''
+            exec ${bitcoind.package}/bin/bitcoin-cli -rpccookiefile=${rpc.cookieFile} "$@"
+          '';
+        in
+        {
+          imports = [ ldkServer ];
+          environment.systemPackages = [
+            pkgs.clightning
+            pkgs.jq
+          ];
+          virtualisation.memorySize = 1024;
+          services.lsp.bitcoind.regtest = {
+            enable = true;
+            wallet = true;
+            package = pkgs.bitcoind;
+          };
+          services.bitcoind.regtest.extraCmdlineOptions = [
+            "-addnode=${nodes.node.networking.primaryIPAddress}:18444"
+            "-fallbackfee=0.0001"
+          ];
+          networking.firewall.interfaces.eth1.allowedTCPPorts = [ 19735 ];
+          systemd.services.clightning = {
+            description = "Core Lightning regtest peer";
+            wantedBy = [ "multi-user.target" ];
+            requires = [ "bitcoind-regtest.service" ];
+            after = [ "bitcoind-regtest.service" ];
+            serviceConfig = {
+              ExecStartPre = seedSecret;
+              ExecStart = "${pkgs.clightning}/bin/lightningd --network=regtest --lightning-dir=/var/lib/cln --bitcoin-datadir=${bitcoind.dataDir} --bitcoin-rpcport=${toString rpc.port} --bitcoin-cli=${clnBitcoinCli} --bind-addr=0.0.0.0:19735 --min-capacity-sat=500000 --funding-confirms=1 --log-level=info";
+              Restart = "on-failure";
+              RestartSec = "2s";
+            };
+          };
+        };
+    };
+
+    testScript = prelude + ''
+
+      CLN = "0205b8d007c289d78758bf5050da97cd4c93a70d8120ec76e69af6d06baf9ae1e4"
+      CLI = "ldk-server-cli-regtest"
+      CLN_CLI = "lightning-cli --network=regtest --lightning-dir=/var/lib/cln"
+      STATE_FILE = "/var/lib/lsp-bootstrap/regtest/state.json"
+      # Raised capacity (2500000), 2000 sat fee buffer and 25000 sat anchor reserve.
+      NEEDED = 2500000 + 2000 + 25000
+
+
+      def cli(args):
+          return json.loads(node.succeed(f"{CLI} {args}"))
+
+
+      def paused(flags, stage, reason):
+          status, report = bootstrap(node, flags)
+          t.assertEqual(status, 10, report)
+          t.assertEqual(report["status"], "paused", report)
+          t.assertEqual((report["pause"]["stage"], report["pause"]["reason"]), (stage, reason), report)
+          return report
+
+
+      def state_peer():
+          state = json.loads(node.succeed(f"cat {STATE_FILE}"))
+          return next(p for p in state["peers"] if p["pubkey"] == CLN)
+
+
+      def channels():
+          return [c for c in cli("list-channels")["channels"] if c["is_outbound"]]
+
+
+      def channel_to_cln():
+          return f"{CLI} list-channels | jq -e '.channels[] | select(.counterparty_node_id == \"{CLN}\")"
+
+
+      def mine(blocks):
+          node.succeed(f"{BTC} generatetodescriptor {blocks} 'raw(51)'")
+          tip = node.succeed(f"{BTC} getbestblockhash").strip()
+          height = int(node.succeed(f"{BTC} getblockcount").strip())
+          node.wait_until_succeeds(f"{CLI} get-node-info | grep {tip} >/dev/null", timeout=180)
+          cln.wait_until_succeeds(f"{CLN_CLI} getinfo | jq -e '.blockheight == {height}'", timeout=180)
+
+
+      def send(address, sats):
+          txid = cln.succeed(f"{BTC} -rpcwallet=faucet sendtoaddress {address} {sats / 1e8:.8f}").strip()
+          node.wait_until_succeeds(f"{BTC} getmempoolentry {txid}")
+
+
+      node.start()
+      cln.start()
+      for machine in [node, cln]:
+          machine.wait_for_unit("multi-user.target")
+          machine.wait_for_unit("bitcoind-regtest.service")
+      node.wait_for_unit("ldk-server-regtest.service")
+      cln.wait_for_unit("clightning.service")
+
+      cln.succeed(f"{BTC} createwallet faucet")
+      address = cln.succeed(f"{BTC} -rpcwallet=faucet getnewaddress").strip()
+      cln.wait_until_succeeds(f"{BTC} getconnectioncount | grep -x 1 >/dev/null")
+      node.wait_until_succeeds(f"{BTC} getconnectioncount | grep -x 1 >/dev/null")
+      cln.succeed(f"{BTC} generatetoaddress 101 {address}")
+      node.wait_until_succeeds(f"{BTC} getblockcount | grep -x 101 >/dev/null")
+      mine(1)
+      node.wait_until_succeeds(
+          "{ lsp bootstrap --once --json || true; } | jq -e '.stages.sync == \"done\"'", timeout=300
+      )
+      cln.wait_until_succeeds(f"{CLN_CLI} getinfo | jq -e '.id == \"{CLN}\" and .warning_bitcoind_sync == null'", timeout=180)
+
+      report = paused("--confirm-seed-backup", "fund", "awaiting_funds")
+      deposit = report["pause"]["deposit_address"]
+      send(deposit, NEEDED)
+      mine(1)
+      node.wait_until_succeeds(
+          f"{CLI} get-balances | jq -e '.spendable_onchain_balance_sats >= {NEEDED}'", timeout=180
+      )
+
+      with subtest("real CLN peer minimum rejection records blocked_min"):
+          report = paused("", "channels", "blocked_below_peer_min")
+          pause = report["pause"]
+          t.assertEqual(
+              (pause["pubkey"], pause["capacity_sats"], pause["observed_min_sats"], pause["kind"]),
+              (CLN, 100000, 500000, "usable_capacity"),
+              report,
+          )
+          t.assertIn("which is below 500000sat", pause["last_rejection"], report)
+          peer_state = state_peer()
+          t.assertEqual(
+              (peer_state["state"], peer_state["rejected_capacity_sats"], peer_state["observed_min_sats"], peer_state["kind"]),
+              ("blocked_min", 100000, 500000, "usable_capacity"),
+              peer_state,
+          )
+          again = paused("", "channels", "blocked_below_peer_min")
+          t.assertEqual(again["pause"]["observed_min_sats"], 500000, again)
+          t.assertEqual(channels(), [])
+
+      with subtest("90 s open deadline records outcome_unknown and stays paused until --retry-peer"):
+          node.succeed("/run/current-system/specialisation/raised/bin/switch-to-configuration switch")
+          node.succeed(
+              "cat <<'EOF' > /tmp/stalled-cli\n"
+              "#!/bin/sh\n"
+              "if [ \"$1\" = \"open-channel\" ]; then\n"
+              "  exec sleep 120\n"
+              "fi\n"
+              "exec /run/current-system/sw/bin/ldk-server-cli-regtest \"$@\"\n"
+              "EOF\n"
+              "chmod +x /tmp/stalled-cli\n"
+              "jq '.tools.ldk_server_cli = \"/tmp/stalled-cli\"' /etc/lsp/bootstrap.json > /tmp/stalled-bootstrap.json"
+          )
+          report = paused("--manifest /tmp/stalled-bootstrap.json", "channels", "open_outcome_unknown")
+          t.assertEqual(report["pause"]["pubkey"], CLN, report)
+          t.assertEqual(report["pause"]["detail"], "no answer before the deadline", report)
+          peer_state = state_peer()
+          t.assertEqual(peer_state["state"], "attempting", peer_state)
+          again = paused("", "channels", "open_outcome_unknown")
+          t.assertEqual((again["pause"]["pubkey"], again["pause"]["detail"]), (CLN, None), again)
+          t.assertEqual(channels(), [])
+
+      with subtest("--retry-peer clears outcome_unknown and 60 s wait timeout records timed_out"):
+          node.succeed(f"{CLI} connect-peer {CLN} cln:19735")
+          cln.succeed("systemctl kill -s SIGSTOP clightning.service")
+          report = paused(f"--retry-peer {CLN}", "channels", "open_timed_out")
+          t.assertEqual(report["pause"]["pubkey"], CLN, report)
+          t.assertTrue(report["pause"]["user_channel_id"], report)
+          peer_state = state_peer()
+          t.assertEqual(peer_state["state"], "timed_out", peer_state)
+          t.assertEqual(peer_state["user_channel_id"], report["pause"]["user_channel_id"], peer_state)
+          # Unfunded pending channel in list-channels holds the peer on awaiting_confirmations while state stays timed_out.
+          again = paused("", "channels", "awaiting_confirmations")
+          t.assertEqual(again["pause"]["pubkey"], CLN, again)
+          t.assertEqual(state_peer()["state"], "timed_out", again)
+
+      with subtest("resumed peer completes the timed-out open and pauses on awaiting_announcement_confirmations at 1 conf"):
+          cln.succeed("systemctl kill -s SIGCONT clightning.service")
+          node.wait_until_succeeds(
+              channel_to_cln() + " | .funding_txo != null'",
+              timeout=180,
+          )
+          report = paused("", "channels", "awaiting_confirmations")
+          t.assertEqual(report["pause"]["pubkey"], CLN, report)
+          peer_state = state_peer()
+          t.assertEqual(peer_state["state"], "opened", peer_state)
+          txid = peer_state["funding_txo"].split(":")[0]
+          node.wait_until_succeeds(f"{BTC} getmempoolentry {txid}")
+          mine(1)
+          node.wait_until_succeeds(
+              channel_to_cln() + " | .is_usable and .is_channel_ready and .is_announced and .confirmations == 1'",
+              timeout=180,
+          )
+          report = paused("", "channels", "awaiting_announcement_confirmations")
+          t.assertEqual(report["pause"]["pubkey"], CLN, report)
+          mine(5)
+          node.wait_until_succeeds(
+              channel_to_cln() + " | .is_usable and .confirmations == 6'",
+              timeout=180,
+          )
+          report = ready(node)
+          t.assertEqual(
+              report["stages"],
+              {"sync": "done", "seed": "done", "channels": "done", "fund": "done", "verify": "done"},
+          )
+          opened = channels()
+          t.assertEqual(len(opened), 1, opened)
+          t.assertEqual((opened[0]["is_announced"], int(opened[0]["channel_value_sats"])), (True, 2500000), opened)
+    '';
+  };
 }
