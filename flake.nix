@@ -14,7 +14,7 @@
       url = "github:amackillop/ldk-server/7da514d196ef0473b9eb95e853821262e0b8f5de";
       flake = false;
     };
-    # Tag tender-lsp-3, the last rollback-journal build, for the WAL upgrade test.
+    # Tag tender-lsp-3, the last rollback-journal build, for the WAL upgrade and compat tests.
     ldk-server-previous = {
       url = "github:amackillop/ldk-server/3c4a6569dd5fb0504f607525ecb0805e08a4e168";
       flake = false;
@@ -94,6 +94,15 @@
           bootstrapTests = import ./tests/bootstrap.nix {
             module = self.nixosModules.deployment;
             ldkServer = self.nixosModules.ldk-server;
+          };
+          # tender-lsp-3 requires the fork's splice keys in [liquidity.lsps2_service].
+          ldkServerPrevious = pkgs.callPackage ./nix/ldk-server/package.nix {
+            src = ldk-server-previous;
+            version = "0.1.0-unstable-2026-12-15";
+            cargoHash = "sha256-plrq3f7noN/X41qrutSu3THVh/S3nypN5DeEg0rxP64=";
+            homepage = "https://github.com/amackillop/ldk-server";
+            lsps2Service = true;
+            lsps2Splice = true;
           };
         in
         {
@@ -332,15 +341,16 @@
             import ./tests/ldk-server-upgrade.nix {
               module = self.nixosModules.ldk-server;
               package = self.packages.${system}.ldk-server;
-              # tender-lsp-3 requires the fork's splice keys in [liquidity.lsps2_service].
-              previous = pkgs.callPackage ./nix/ldk-server/package.nix {
-                src = ldk-server-previous;
-                version = "0.1.0-unstable-2026-12-15";
-                cargoHash = "sha256-plrq3f7noN/X41qrutSu3THVh/S3nypN5DeEg0rxP64=";
-                homepage = "https://github.com/amackillop/ldk-server";
-                lsps2Service = true;
-                lsps2Splice = true;
-              };
+              previous = ldkServerPrevious;
+            }
+          );
+
+          ldk-server-compat = runVMTest (
+            import ./tests/ldk-server-compat.nix {
+              bitcoindModule = self.nixosModules.bitcoind;
+              fork = self.packages.${system}.ldk-server;
+              upstream = self.packages.${system}.ldk-server-upstream;
+              previous = ldkServerPrevious;
             }
           );
 

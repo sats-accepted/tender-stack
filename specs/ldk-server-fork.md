@@ -41,13 +41,25 @@ upstream (`lsps2Service = false` and `lsps2Splice = false`).
   `existingClientBuys` fails evaluation on a splice-capable package with
   `lsps2.enable = true`, because the fork requires `existing_client_buys`.
 
-Switching an existing fork state directory to `packages.ldk-server-upstream`,
-or switching an upstream state directory to the fork, is untested and unsafe.
-Forward upgrades on a node with a spliced JIT channel, an ordinary channel,
-and no pending operations preserve channels, balances, and forwarding for
+Switching between `packages.ldk-server` and `packages.ldk-server-upstream`
+remains unsupported, and downgrading between fork tags is unsupported.
+Eval-time assertions block switching to upstream while an LSPS2 package or
+any `lsps2.*` option remains configured; removing all of those switches
+silently. On a cleanly stopped regtest node with an ordinary funded channel
+and no pending operations, three transitions preserve node identity,
+channels, and balances, and complete a subsequent payment: `tender-lsp-5`
+(`7da514d`, WAL `(2, 2)`) to upstream `fa329db` (which keeps the `(2, 2)`
+WAL header without LSPS2, startup durability checks, or lazy-removal
+batching), upstream `fa329db` (rollback `(1, 1)`) to `tender-lsp-5` (which
+switches the database to WAL `(2, 2)` in place), and downgrading
+`tender-lsp-5` to `tender-lsp-3` (`3c4a656`, which keeps the `(2, 2)` WAL
+header without startup durability checks or lazy-removal batching). Forward
+upgrades on a node with a spliced JIT channel, an ordinary channel, and no
+pending operations preserve channels, balances, and forwarding for
 `tender-lsp-2` to `tender-lsp-3`, `tender-lsp-3` to `tender-lsp-4`, and
 `tender-lsp-3` to `tender-lsp-5`. Direct `tender-lsp-4` to `tender-lsp-5`
-upgrades and all downgrades are untested.
+upgrades, switches or downgrades carrying LSPS2 JIT channels or pending
+operations, and all other downgrades remain untested.
 
 ## Funds safety, reserves, and closures
 
@@ -241,9 +253,10 @@ holds `<ldk-network>/ldk_node_data.sqlite`, `tls.crt`, `tls.key`,
   `-shm`). Upstream's `SqliteStore::remove` ignores `_lazy`.
 - Never restore `/var/lib/ldk-server-<network>` from a snapshot older than
   the latest channel update, and never restore
-  `<ldk-network>/ldk_node_data.sqlite` without any `-wal` (fork from
-  `tender-lsp-4`) or hot `-journal` (earlier fork tags, and upstream,
-  inferred) copied with it. A stale snapshot or a lost `-wal` can roll back
+  `<ldk-network>/ldk_node_data.sqlite` without any `-wal` or hot `-journal`
+  sidecar present alongside it (a database in WAL mode keeps creating `-wal`
+  even if later opened by upstream or `tender-lsp-3`; hot `-journal`
+  behaviour on rollback-mode databases is inferred). A stale snapshot or a lost `-wal` can roll back
   channel state, so a force-close broadcasts a revoked commitment and the
   peer claims all channel funds by penalty. A lost `-wal` or hot `-journal`
   can also corrupt the database. Stop the node, and delete the existing
