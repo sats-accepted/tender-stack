@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks an export of the index: Nix would read unstaged edits to tracked files.
+# Checks an export of the index so unstaged edits to tracked files cannot affect the gate.
 set -euo pipefail
 
 index=$(mktemp -d)
@@ -11,7 +11,7 @@ repo_root=$(git rev-parse --show-toplevel)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/tools/target}/pre-commit"
 
 has_tools=1
-for tool in just cargo rustfmt cargo-clippy nix; do
+for tool in just nixfmt statix deadnix shellcheck cargo rustfmt cargo-clippy; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         has_tools=0
         break
@@ -19,7 +19,7 @@ for tool in just cargo rustfmt cargo-clippy nix; do
 done
 
 if [ "$has_tools" -eq 1 ]; then
-    just --justfile "$index/justfile" --working-directory "$index" pre-commit "path:$index"
+    just --justfile "$index/justfile" --working-directory "$index" pre-commit
 else
-    nix develop "path:$index" --command just --justfile "$index/justfile" --working-directory "$index" pre-commit "path:$index"
+    nix develop "path:$index" --command just --justfile "$index/justfile" --working-directory "$index" pre-commit
 fi

@@ -638,48 +638,19 @@
                 touch $out
               '';
 
-          repo-hygiene = pkgs.runCommand "repo-hygiene" { } ''
-            cd ${self}
-            status=0
-            # stdenv's setup.sh sets nullglob, so an unmatched glob drops out.
-            files=(nix/*/module.nix nix/*/package.nix tests/*.nix)
-            if [ ''${#files[@]} -eq 0 ]; then
-              echo "no module, package or test file to check for its spec header"
-              status=1
-            fi
-            for f in "''${files[@]}"; do
-              spec=$(head -n 1 "$f" | sed -nE 's|^# Spec: (specs/[a-z0-9-]+\.md): .+|\1|p')
-              if [ -z "$spec" ]; then
-                echo "$f: first line does not name its spec as '# Spec: specs/<name>.md: ...'"
-                status=1
-              elif [ ! -e "$spec" ]; then
-                echo "$f: names $spec, which does not exist"
-                status=1
-              fi
-            done
-            # Each pattern is written so that it doesn't match its own line.
-            # grep exits 1 on no match and 2 on an error, which must fail the build.
-            keys=$(grep -rlE 'BEGIN ([A-Z0-9]+ )*PRIVATE KEY|A[G]E-SECRET-KEY-1' .) || [ $? -eq 1 ]
-            if [ -n "$keys" ]; then
-              echo "$keys"
-              echo "the files above hold a private key in plaintext"
-              status=1
-            fi
-            homes=$(grep -rl '/[h]ome/' .) || [ $? -eq 1 ]
-            if [ -n "$homes" ]; then
-              echo "$homes"
-              echo "the files above hold a home path"
-              status=1
-            fi
-            links=$(find . -type l -lname '*/[h]ome/*')
-            if [ -n "$links" ]; then
-              echo "$links"
-              echo "the symlinks above point into a home directory"
-              status=1
-            fi
-            [ "$status" -eq 0 ]
-            touch $out
-          '';
+          repo-hygiene =
+            pkgs.runCommand "repo-hygiene"
+              {
+                nativeBuildInputs = [ pkgs.shellcheck ];
+              }
+              ''
+                cd ${self}
+                [ -x ./checks/repo-hygiene.sh ] || { echo "checks/repo-hygiene.sh is not executable" >&2; exit 1; }
+                [ -x ./.githooks/pre-commit ] || { echo ".githooks/pre-commit is not executable" >&2; exit 1; }
+                shellcheck ./checks/repo-hygiene.sh ./.githooks/pre-commit
+                bash ./checks/repo-hygiene.sh
+                touch $out
+              '';
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
           # Evaluates the scanned host, assertions included, without building it.
@@ -906,6 +877,7 @@
             deadnix
             just
             nixfmt
+            shellcheck
             statix
             vulnix
 

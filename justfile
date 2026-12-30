@@ -1,59 +1,39 @@
 default:
     @just --list
 
-# Fast commit gate (assertions, style, hygiene, shellcheck, and local Rust checks), run by .githooks/pre-commit
-pre-commit flake=".":
+# Fast commit gate (style, hygiene, shellcheck, and local Rust checks), run by .githooks/pre-commit
+pre-commit:
     #!/usr/bin/env bash
     set -euo pipefail
-    flake={{quote(flake)}}
-    case "$(uname -m)" in
-        x86_64) system=x86_64-linux ;;
-        aarch64|arm64) system=aarch64-linux ;;
-        *)
-            echo "pre-commit: unsupported architecture: $(uname -m)" >&2
-            exit 1
-            ;;
-    esac
 
-    # Populate the flake source store path once before parallel --no-eval-cache evaluations.
-    nix build --no-link "${flake}#checks.${system}.repo-hygiene"
-
-    checks=(
-        address-tests
-        bitcoind-assertions
-        commit-msg-hook
-        deployment-assertions
-        esplora-assertions
-        flake-assertions
-        fulcrum-assertions
-        ldk-server-assertions
-        metrics-assertions
-        nix-style
-        profiles-assertions
-        proxy-assertions
-        regtest-assertions
-        rgs-assertions
-        security-assertions
-        shellcheck-services
-        status-assertions
-        vss-server-assertions
-    )
-    if [ "$system" = "x86_64-linux" ]; then
-        checks+=(cve-scan-eval)
+    if [ -e .git ]; then
+        nix_files=()
+        while IFS= read -r -d '' f; do
+            if [ -f "$f" ]; then
+                nix_files+=("$f")
+            fi
+        done < <(git ls-files -z -- '*.nix')
+        wait "$!"
+        if [ "${#nix_files[@]}" -gt 0 ]; then
+            nixfmt --check -- "${nix_files[@]}"
+            # statix check accepts a single target path, not a file list.
+            printf '%s\0' "${nix_files[@]}" | xargs -0 -n 1 statix check --
+            deadnix --fail -- "${nix_files[@]}"
+        fi
+    else
+        find . -name '*.nix' -exec nixfmt --check {} +
+        statix check .
+        deadnix --fail .
     fi
-    printf '%s\n' "${checks[@]}" | xargs -P 8 -I{} nix build --no-link --no-eval-cache "${flake}#checks.${system}.{}"
+
+    ./checks/repo-hygiene.sh
+    shellcheck .githooks/pre-commit .githooks/commit-msg checks/repo-hygiene.sh
 
     export LSP_TEMPLATE_DIR="$PWD/templates/default"
     export LSP_SKILL_PATH="$PWD/skills/deploy-lsp/SKILL.md"
     cargo fmt --manifest-path tools/Cargo.toml --all --check
     cargo clippy --manifest-path tools/Cargo.toml --workspace --locked --all-targets -- -D warnings
     cargo test --manifest-path tools/Cargo.toml --workspace --locked
-
-    if command -v shellcheck >/dev/null 2>&1; then
-        shellcheck .githooks/pre-commit .githooks/commit-msg
-    else
-        nix run --inputs-from "$flake" nixpkgs#shellcheck -- .githooks/pre-commit .githooks/commit-msg
-    fi
 
 # Every flake check; full validation and merge gate
 check:
