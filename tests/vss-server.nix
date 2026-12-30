@@ -300,6 +300,56 @@ in
             server.succeed(f"systemd-analyze security --no-pager --threshold=11 vss-server-{net}.service")
             server.succeed(f"systemd-analyze security --no-pager --threshold=5 vss-{net}-postgresql.service")
 
+        # DynamicUser UID lookup on NixOS routes through /run/nscd (specs/upstream-evidence.md).
+        pg_bin = server.succeed("dirname \"$(readlink -f \"/proc/$(systemctl show -P MainPID vss-regtest-postgresql)/exe\")\"").strip()
+        dyn_base = (
+            "systemd-run --wait --pipe --collect "
+            "-p DynamicUser=yes "
+            "-p PrivateNetwork=true -p IPAddressDeny=any -p RestrictAddressFamilies=AF_UNIX "
+            "-p CapabilityBoundingSet= -p LimitCORE=0 -p LockPersonality=true "
+            "-p MemoryDenyWriteExecute=true -p NoNewPrivileges=true "
+            "-p PrivateDevices=true -p PrivateIPC=true -p PrivateTmp=true "
+            "-p ProcSubset=pid -p ProtectClock=true -p ProtectControlGroups=true "
+            "-p ProtectHome=true -p ProtectHostname=true -p ProtectKernelLogs=true "
+            "-p ProtectKernelModules=true -p ProtectKernelTunables=true "
+            "-p ProtectProc=invisible -p ProtectSystem=strict "
+            "-p 'ReadOnlyPaths=/run /dev /dev/mqueue' "
+            "-p RemoveIPC=true -p RestrictNamespaces=true "
+            "-p RestrictRealtime=true -p RestrictSUIDSGID=true "
+            "-p SystemCallArchitectures=native "
+            "-p 'SystemCallFilter=@system-service' "
+            "-p 'SystemCallFilter=~@privileged' "
+            "-p 'SystemCallFilter=~@keyring kcmp mbind move_pages name_to_handle_at process_vm_readv process_vm_writev userfaultfd' "
+            "-p UMask=0077 "
+        )
+        rc, masked_out = server.execute(
+            f"{dyn_base} -p StateDirectory=vss-dyn-masked "
+            f"-p 'InaccessiblePaths=/run/nscd /run/systemd/resolve /run/dbus' "
+            f"{pg_bin}/initdb --pgdata=/var/lib/vss-dyn-masked/18 "
+            f"--auth-local=peer --auth-host=reject --encoding=UTF8 --locale=C --wal-segsize=1 --no-instructions 2>&1"
+        )
+        assert rc != 0 and "could not look up effective user ID" in masked_out and "user does not exist" in masked_out, (rc, masked_out)
+
+        server.succeed(
+            f"{dyn_base} -p StateDirectory=vss-dyn-nscd "
+            f"-p 'InaccessiblePaths=/run/systemd/resolve /run/dbus' "
+            f"{pg_bin}/initdb --pgdata=/var/lib/vss-dyn-nscd/18 "
+            f"--auth-local=peer --auth-host=reject --encoding=UTF8 --locale=C --wal-segsize=1 --no-instructions"
+        )
+
+        server.succeed("systemctl stop nscd.service")
+        try:
+            rc, nonscd_out = server.execute(
+                f"{dyn_base} -p StateDirectory=vss-dyn-nonscd "
+                f"-p 'InaccessiblePaths=/run/systemd/resolve /run/dbus' "
+                f"{pg_bin}/initdb --pgdata=/var/lib/vss-dyn-nonscd/18 "
+                f"--auth-local=peer --auth-host=reject --encoding=UTF8 --locale=C --wal-segsize=1 --no-instructions 2>&1"
+            )
+            assert rc != 0 and "could not look up effective user ID" in nonscd_out and "user does not exist" in nonscd_out, (rc, nonscd_out)
+        finally:
+            server.succeed("systemctl start nscd.service")
+            server.succeed("rm -rf /var/lib/vss-dyn-masked /var/lib/vss-dyn-nscd /var/lib/vss-dyn-nonscd /var/lib/private/vss-dyn-masked /var/lib/private/vss-dyn-nscd /var/lib/private/vss-dyn-nonscd")
+
     with subtest("legacy singleton live-switch migration and recovery paths"):
         import json
 

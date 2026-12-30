@@ -286,6 +286,95 @@ in
     assert call("getObject", "${get1}") == (200, "${stored1}"), call("getObject", "${get1}")
     assert call("getObject", "${get2}") == (200, "${stored2}"), call("getObject", "${get2}")
 
+    # pg_ctl -w treats PM_STATUS_STANDBY as ready before WAL replay ends (specs/upstream-evidence.md).
+    for _ in range(3):
+        server.succeed(f"{psql} --command='SELECT pg_log_standby_snapshot()'")
+        last_seg = walfile()
+        server.succeed(f"{psql} --command='SELECT pg_switch_wal()'")
+        server.wait_until_succeeds(
+            f"ls ${repo}/archive/vss-regtest-postgresql/18-1/{last_seg[:16]}/{last_seg}-*.zst",
+            timeout=60,
+        )
+
+    slow_dir = "/var/lib/vss-regtest-postgresql/pgbackrest"
+    slow_wrapper = f"{slow_dir}/slow-restore.sh"
+    pg_bin = server.succeed("dirname \"$(readlink -f /run/current-system/sw/bin/pg_ctl)\"").strip()
+
+    server.succeed("systemctl stop vss-server-regtest vss-regtest-postgresql")
+    server.succeed(f"rm -rf /var/lib/vss-regtest-postgresql/{cluster} {slow_dir}/wal-count {slow_dir}/sleep-done")
+    server.succeed(f"{pgbackrest} restore")
+    auto_conf = f"/var/lib/vss-regtest-postgresql/{cluster}/postgresql.auto.conf"
+    orig_cmd = server.succeed(
+        f"sed -n \"s/^restore_command = '\\(.*\\)'$/\\1/p\" {auto_conf}"
+    ).strip()
+    assert "archive-get" in orig_cmd, orig_cmd
+    orig_prefix = orig_cmd.rsplit(" %f", 1)[0]
+    script = (
+        "#!/bin/sh\n"
+        "export PATH=/run/current-system/sw/bin\n"
+        "f=\"$1\"\n"
+        "p=\"$2\"\n"
+        "if [ \"''${#f}\" -eq 24 ]; then\n"
+        f"  n=$(cat {slow_dir}/wal-count 2>/dev/null || echo 0)\n"
+        "  n=$((n + 1))\n"
+        f"  echo \"$n\" > {slow_dir}/wal-count\n"
+        "  if [ \"$n\" -eq 4 ]; then\n"
+        "    sleep 4\n"
+        f"    touch {slow_dir}/sleep-done\n"
+        "  fi\n"
+        "fi\n"
+        f"exec {orig_prefix} \"$f\" \"$p\"\n"
+    )
+    server.succeed(f"cat > {slow_wrapper} <<'EOF'\n{script}EOF\nchown vss-regtest-postgresql:vss-regtest-postgresql {slow_wrapper} && chmod 0755 {slow_wrapper}")
+    server.succeed(
+        f"sed -i \"/^restore_command =/d\" {auto_conf} && "
+        f"printf \"restore_command = '{slow_wrapper} %%f %%p'\\nhot_standby = off\\n\" >> {auto_conf} && "
+        f"chown vss-regtest-postgresql:vss-regtest-postgresql {auto_conf}"
+    )
+
+    server.succeed("install -d -m 0755 -o vss-regtest-postgresql -g vss-regtest-postgresql /run/vss-regtest-postgresql")
+    t0 = time.monotonic()
+    rc, pg_ctl_out = server.execute(
+        f"runuser -u vss-regtest-postgresql -- {pg_bin}/pg_ctl -D /var/lib/vss-regtest-postgresql/{cluster} "
+        f"-l /tmp/pg-ctl-recovery.log -w -t 30 "
+        f"-o '-c listen_addresses= -c unix_socket_directories=/run/vss-regtest-postgresql -c dynamic_shared_memory_type=sysv' start 2>&1"
+    )
+    if rc != 0:
+        log_txt = server.succeed("cat /tmp/pg-ctl-recovery.log || true")
+        raise AssertionError(f"pg_ctl start failed (rc={rc}): {pg_ctl_out}\n--- log ---\n{log_txt}")
+    pg_ctl_elapsed = time.monotonic() - t0
+    server.succeed(f"test -e /var/lib/vss-regtest-postgresql/{cluster}/recovery.signal")
+    server.fail(f"test -e {slow_dir}/sleep-done")
+    pid_status = server.succeed(f"sed -n 8p /var/lib/vss-regtest-postgresql/{cluster}/postmaster.pid").strip()
+    assert pid_status == "standby", pid_status
+    rc, early_psql_err = server.execute(f"{psql} --command='SELECT 1' 2>&1")
+    assert rc == 2 and "the database system is not accepting connections" in early_psql_err and "Hot standby mode is disabled." in early_psql_err, (rc, early_psql_err)
+    print(f"pg_ctl -w (hot_standby=off) returned in {pg_ctl_elapsed:.2f}s while recovery was still running (pid_status={pid_status})")
+
+    server.wait_until_succeeds(
+        f"{psql} --command='SELECT pg_is_in_recovery()' | grep -qx f",
+        timeout=30,
+    )
+    server.succeed(f"test -e {slow_dir}/sleep-done")
+    server.fail(f"test -e /var/lib/vss-regtest-postgresql/{cluster}/recovery.signal")
+    rows = server.succeed(
+        "runuser -u vss-regtest-postgresql -- psql --host=/run/vss-regtest-postgresql --dbname=vss_regtest --tuples-only --no-align "
+        "--command='SELECT count(*) FROM vss_db'"
+    ).strip()
+    assert int(rows) >= 2, rows
+    server.succeed(f"runuser -u vss-regtest-postgresql -- {pg_bin}/pg_ctl -D /var/lib/vss-regtest-postgresql/{cluster} -m fast stop")
+
+    server.succeed(
+        f"sed -i '/^restore_command =/d;/^hot_standby =/d' {auto_conf} && "
+        f"chown vss-regtest-postgresql:vss-regtest-postgresql {auto_conf} && "
+        f"rm -f {slow_wrapper} {slow_dir}/wal-count {slow_dir}/sleep-done /tmp/pg-ctl-recovery.log && "
+        f"systemctl reset-failed vss-regtest-postgresql.service"
+    )
+    server.succeed("systemctl start vss-regtest-postgresql vss-server-regtest")
+    server.wait_for_open_port(18080)
+    assert call("getObject", "${get1}") == (200, "${stored1}"), call("getObject", "${get1}")
+    assert call("getObject", "${get2}") == (200, "${stored2}"), call("getObject", "${get2}")
+
     def scan_for_secrets(machine, secrets, expected_basenames, expected_marker, extra_files=()):
         units = [
             "vss-regtest-postgresql.service",
