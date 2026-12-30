@@ -9,7 +9,10 @@
       {
         imports = [ module ];
         virtualisation.vlans = [ 1 ];
-        environment.systemPackages = [ pkgs.curl ];
+        environment.systemPackages = [
+          pkgs.curl
+          pkgs.python3
+        ];
         services.lsp.esplora.regtest = {
           enable = true;
           bindAddress = "0.0.0.0";
@@ -45,6 +48,8 @@
     ''
       import hashlib
       import json
+      import shlex
+      import textwrap
 
       # ldk-node's zero-fee-commitment probe: a package spending outputs no chain has
       # (lightningdevkit/ldk-node 09dc294 src/chain/mod.rs:42-54, MIT or Apache-2.0).
@@ -241,5 +246,127 @@
           assert "process_memory_rss" in metrics, metrics
           lan.fail("curl -sSf --connect-timeout 3 http://${nodes.server.networking.primaryIPAddress}:4224/")
           assert get("/blocks/tip/height") == "111"
+
+      with subtest("monitoringPort bind conflict and systemd restart recovery"):
+          assert server.succeed("systemctl show -P RestartUSec esplora-regtest").strip() == "30s"
+          server.succeed("systemctl stop esplora-regtest.service")
+          since = server.succeed("date +%s").strip()
+          server.succeed(
+              "systemd-run --unit=port-blocker python3 -c "
+              "\"import socket, time; s = socket.socket(); s.bind(('127.0.0.1', 4224)); s.listen(1); time.sleep(300)\""
+          )
+          server.wait_for_open_port(4224)
+          server.succeed("systemctl start esplora-regtest.service")
+          retry(lambda _: server.succeed("systemctl show -P SubState esplora-regtest").strip() == "auto-restart")
+          lan.fail("curl -sSf --connect-timeout 2 ${url}/blocks/tip/height")
+          retry(
+              lambda _: "failed to start monitoring HTTP server at 127.0.0.1:4224"
+              in server.succeed(f"journalctl -u esplora-regtest --since @{since} -o cat")
+          )
+          server.succeed("systemctl stop port-blocker.service")
+          retry(
+              lambda _: int(server.succeed("systemctl show -P NRestarts esplora-regtest").strip()) >= 1
+              and server.succeed("systemctl show -P SubState esplora-regtest").strip() == "running"
+          )
+          server.wait_for_open_port(4224)
+          server.wait_for_open_port(${toString port})
+          assert get("/blocks/tip/height") == "111"
+          metrics = server.succeed("curl -sSf http://127.0.0.1:4224/metrics")
+          assert "tip_height 111" in metrics, metrics
+
+      with subtest("SIGKILL during initial-sync compaction recovers on restart"):
+          extra_blocks = json.loads(cli("generatetoaddress", "400", address))
+          target_height = 111 + len(extra_blocks)
+          target_tip = extra_blocks[-1]
+          last_coinbase = json.loads(cli("getblock", target_tip))["tx"][0]
+
+          history_db = "/var/lib/esplora-regtest/light/regtest/newindex/history"
+          txstore_db = "/var/lib/esplora-regtest/light/regtest/newindex/txstore"
+          cache_db = "/var/lib/esplora-regtest/light/regtest/newindex/cache"
+
+          # Host-side polling misses the compaction window before the HTTP port opens.
+          kill_during_compaction = textwrap.dedent("""\
+              import os, select, signal, subprocess, time
+
+              proc = subprocess.Popen(
+                  ["journalctl", "-f", "-n", "0", "-u", "esplora-regtest", "-o", "cat"],
+                  stdout=subprocess.PIPE,
+                  bufsize=0,
+              )
+              try:
+                  time.sleep(0.2)
+                  subprocess.check_call(["systemctl", "start", "esplora-regtest.service"])
+                  pid = 0
+                  buf = b""
+                  deadline = time.monotonic() + 60.0
+                  while time.monotonic() < deadline:
+                      if pid == 0:
+                          pid = int(subprocess.check_output(["systemctl", "show", "-P", "MainPID", "esplora-regtest"]).decode().strip())
+                      ready, _, _ = select.select([proc.stdout], [], [], 0.05)
+                      if not ready:
+                          continue
+                      chunk = os.read(proc.stdout.fileno(), 4096)
+                      if not chunk:
+                          raise AssertionError("journalctl ended before txstore sentinel")
+                      buf += chunk
+                      while b"\\n" in buf:
+                          raw_line, buf = buf.split(b"\\n", 1)
+                          line = raw_line.decode("utf-8", errors="replace")
+                          if "full-compaction sentinel 'F' set" in line and "/newindex/txstore" in line:
+                              if pid == 0:
+                                  pid = int(subprocess.check_output(["systemctl", "show", "-P", "MainPID", "esplora-regtest"]).decode().strip())
+                              assert pid > 0, "MainPID was 0 at kill time"
+                              os.kill(pid, signal.SIGKILL)
+                              print(f"killed pid={pid} on line: {line}")
+                              break
+                      else:
+                          continue
+                      break
+                  else:
+                      raise AssertionError("timed out waiting for txstore sentinel")
+              finally:
+                  proc.terminate()
+                  proc.wait()
+          """)
+
+          for attempt in range(3):
+              server.succeed("systemctl stop esplora-regtest.service")
+              server.succeed("rm -rf /var/lib/private/esplora-regtest/light/regtest")
+              since = server.succeed("date +%s").strip()
+              server.succeed(f"python3 -c {shlex.quote(kill_during_compaction)}")
+
+              retry(lambda _: server.succeed("systemctl show -P SubState esplora-regtest").strip() == "auto-restart")
+              assert server.succeed("systemctl show -P Result esplora-regtest").strip() == "signal"
+              assert server.succeed("systemctl show -P ExecMainStatus esplora-regtest").strip() == "9"
+              server.sleep(1)
+              restart_since = server.succeed("date +%s").strip()
+              kill_journal = server.succeed(f"journalctl -u esplora-regtest --since @{since} -o cat")
+              assert f'full-compaction sentinel \'F\' set in DB {{ db: RocksDB {{ path: "{txstore_db}" }} }}' in kill_journal, kill_journal
+              if (
+                  f'full-compaction sentinel \'F\' set in DB {{ db: RocksDB {{ path: "{history_db}" }} }}' not in kill_journal
+                  and "REST server running" not in kill_journal
+              ):
+                  break
+          else:
+              raise AssertionError(f"SIGKILL landed after history sentinel on all attempts:\n{kill_journal}")
+
+          retry(
+              lambda _: int(server.succeed("systemctl show -P NRestarts esplora-regtest").strip()) >= 1
+              and server.succeed("systemctl show -P SubState esplora-regtest").strip() == "running"
+          )
+          server.wait_for_open_port(${toString port})
+          retry(lambda _: answers("/blocks/tip/height") == str(target_height))
+          restart_journal = server.succeed(f"journalctl -u esplora-regtest --since @{restart_since} -o cat")
+          assert f"{target_height + 1} blocks were added" in restart_journal, restart_journal
+          assert f'full-compaction sentinel \'F\' not found in DB {{ db: RocksDB {{ path: "{txstore_db}" }} }}' not in restart_journal, restart_journal
+          assert f'full-compaction sentinel \'F\' not found in DB {{ db: RocksDB {{ path: "{history_db}" }} }}' in restart_journal, restart_journal
+          assert f'full-compaction sentinel \'F\' set in DB {{ db: RocksDB {{ path: "{history_db}" }} }}' in restart_journal, restart_journal
+          assert f'full-compaction sentinel \'F\' not found in DB {{ db: RocksDB {{ path: "{cache_db}" }} }}' in restart_journal, restart_journal
+          assert f'full-compaction sentinel \'F\' set in DB {{ db: RocksDB {{ path: "{cache_db}" }} }}' in restart_journal, restart_journal
+          assert get("/blocks/tip/hash") == target_tip
+          assert get_json(f"/tx/{coinbase}")["vout"][0]["scriptpubkey"] == spk
+          assert get_json(f"/tx/{last_coinbase}")["vout"][0]["scriptpubkey"] == spk
+          page = get_json(f"/scripthash/{scripthash}/txs")
+          assert len(page) == 25 and page[0]["txid"] == last_coinbase, page[:3]
     '';
 }

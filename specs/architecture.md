@@ -387,14 +387,16 @@ network before starting any `vss-server-<net>`.
   until built while Fulcrum checks `txindex` once and only logs if missing.
   Mount errors fail the dependency without `Restart=`.
 - **Esplora.** First pass and full compaction peak memory (3.37 GiB and OOM
-  kill on mutinynet light mode, with restarts redoing compaction; resuming an
-  interrupted block import is inferred and untested).
+  kill on mutinynet light mode, with restarts redoing unfinished compaction;
+  resuming a partially flushed block import before compaction remains inferred
+  and untested).
   `--daemon-rpc-conn-max-age=20` prevents 3 s idle-timeout retry
   stalls against Core's 30 s `-rpcservertimeout` (lowering Core's timeout below
   20 s restores them). `lightMode` is immutable per database directory, so
   switching builds a new index beside the old one and leaves the old directory.
   HTTP `port` binds after the first pass, while `monitoringPort` binds at
-  startup before opening the database.
+  startup before opening the database (a bind conflict aborts startup before
+  HTTP opens, and systemd retries on `RestartSec=30s` until the port clears).
 - **RGS.** PostgreSQL grows without bound because RGS runs no `DELETE`.
   Snapshots run every 10,800 s (3 hours) with a brief 404 swap window
   (`rgs-<net>-freshness-check` retries 5 times, 3 s apart, with initial-sync
