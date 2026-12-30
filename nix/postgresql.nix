@@ -255,6 +255,26 @@ in
         mv -T ${dataDir}.new ${dataDir}
       '';
 
+      # PostgreSQL 18 sends sd_notify READY=1 before WAL archive recovery ends (specs/upstream-evidence.md).
+      waitForRecovery = pkgs.writeShellScript "${name}-wait-recovery" ''
+        set -euo pipefail
+        last_err=""
+        while true; do
+          if out=$(psql --host=${socketDir} --dbname=postgres --no-psqlrc --tuples-only --no-align --command='SELECT pg_is_in_recovery()' 2>&1); then
+            [ "$out" = f ] && exit 0
+            last_err=""
+          elif [ "$out" != "$last_err" ]; then
+            printf '%s\n' "$out" >&2
+            last_err=$out
+          fi
+          if [ -z "''${MAINPID:-}" ] || ! kill -0 "$MAINPID" 2>/dev/null; then
+            echo "${name}: postmaster exited before recovery completed" >&2
+            exit 1
+          fi
+          sleep 0.2
+        done
+      '';
+
       ensureDatabase = pkgs.writeShellScript "${name}-ensure" ''
         psql --host=${socketDir} --dbname=postgres --no-psqlrc --set=ON_ERROR_STOP=1 <<'SQL'
         SELECT 'CREATE ROLE "${role}" LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${role}') \gexec
@@ -614,7 +634,11 @@ in
                   "${postgresStart} -c archive_mode=on -c archive_timeout=${toString backup.archiveTimeout} \"-carchive_command=${pgbackrestExe} archive-push %%p\""
                 else
                   postgresStart;
-              ExecStartPost = [ ensureDatabase ] ++ optionals backup.enable [ "-${wakeCheckpointer}" ];
+              ExecStartPost = [
+                waitForRecovery
+                ensureDatabase
+              ]
+              ++ optionals backup.enable [ "-${wakeCheckpointer}" ];
             }
             // optionalAttrs (posixDir != null) {
               # `-`: makeRepo creates it.

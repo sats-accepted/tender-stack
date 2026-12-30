@@ -234,6 +234,7 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*/bin/ldk-server-export-seed-mutinynet'
     '*-vss-mutinynet-postgresql-check-legacy'
     '*-vss-mutinynet-postgresql-init'
+    '*-vss-mutinynet-postgresql-wait-recovery'
     '*-vss-mutinynet-postgresql-ensure'
     '*-vss-mutinynet-postgresql-checkpoint'
     '*-vss-mutinynet-postgresql-backup'

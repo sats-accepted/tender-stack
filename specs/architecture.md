@@ -245,7 +245,14 @@ fails unless archiving succeeds. Both jobs share a lock and never start
 PostgreSQL. `restore_command` calls `pgbackrest-<cluster>-cmd`, passing exit
 `0` and `1` (absent WAL) and mapping other errors (including bad credentials)
 to exit `255` so PostgreSQL aborts recovery with `FATAL` instead of promoting a
-rolled-back store.
+rolled-back store. Because PostgreSQL 18 signals systemd `READY=1` when
+recovery enters hot standby rather than after promotion, `<cluster>.service`
+polls `pg_is_in_recovery()` in `ExecStartPost` (exiting immediately if
+`$MAINPID` dies) before creating roles/databases, running the post-start
+`CHECKPOINT`, or releasing dependent units; this wait is bounded by
+`TimeoutSec = 120` s (longer WAL replays need a temporary `TimeoutStartSec=`
+drop-in, and point-in-time restores with `--type=time` need
+`--target-action=promote` so recovery does not pause until timeout).
 
 - **POSIX versus S3.** `backup.type = "posix"` writes to `backup.directory`
   (dir `0700`, files `0640`, subdirs `0750`) and requires `backup.s3 = null`.
@@ -286,7 +293,7 @@ For VSS, never start `vss-server-<net>` until affected clients are held offline.
 1. Stop `vss-server-<net>` and `vss-<net>-postgresql` (or RGS equivalents).
 2. Move any damaged `/var/lib/<cluster>/<major>` aside.
 3. Run `pgbackrest-<cluster> restore` as root to restore and replay WAL.
-4. Start `<cluster>.service`, then run `<cluster>-backup.service` (new timeline).
+4. Start `<cluster>.service` (if WAL replay may exceed `TimeoutSec = 120` s, add a temporary `TimeoutStartSec=` drop-in first), then run `<cluster>-backup.service` (new timeline).
 5. Start `vss-server-<net>` only after clients past the restore point stay off.
 
 ### Legacy VSS singleton orphan guard and migration

@@ -370,6 +370,95 @@ in
         f"rm -f {slow_wrapper} {slow_dir}/wal-count {slow_dir}/sleep-done /tmp/pg-ctl-recovery.log && "
         f"systemctl reset-failed vss-regtest-postgresql.service"
     )
+
+    # Trigger once hot standby is active (pg_is_in_recovery() = t), i.e. after postmaster has sent sd_notify READY=1.
+    slow_post_script = (
+        "#!/bin/sh\n"
+        "export PATH=/run/current-system/sw/bin\n"
+        "f=\"$1\"\n"
+        "p=\"$2\"\n"
+        f"if [ \"''${{#f}}\" -eq 24 ] && [ ! -e {slow_dir}/triggered ] && "
+        "psql --host=/run/vss-regtest-postgresql --dbname=postgres --no-psqlrc --tuples-only --no-align "
+        "--command='SELECT pg_is_in_recovery()' 2>/dev/null | grep -qx t; then\n"
+        f"  touch {slow_dir}/triggered\n"
+        "  sleep 4\n"
+        f"  touch {slow_dir}/sleep-done\n"
+        "fi\n"
+        f"exec {orig_prefix} \"$f\" \"$p\"\n"
+    )
+    server.succeed(f"rm -rf /var/lib/vss-regtest-postgresql/{cluster} {slow_dir}/wal-count {slow_dir}/triggered {slow_dir}/sleep-done")
+    server.succeed(f"{pgbackrest} restore")
+    server.succeed(f"cat > {slow_wrapper} <<'EOF'\n{slow_post_script}EOF\nchown vss-regtest-postgresql:vss-regtest-postgresql {slow_wrapper} && chmod 0755 {slow_wrapper}")
+    server.succeed(
+        f"sed -i \"/^restore_command =/d\" {auto_conf} && "
+        f"printf \"restore_command = '{slow_wrapper} %%f %%p'\\n\" >> {auto_conf} && "
+        f"chown vss-regtest-postgresql:vss-regtest-postgresql {auto_conf}"
+    )
+
+    c = cursor()
+    t0 = time.monotonic()
+    server.succeed("systemctl start vss-regtest-postgresql.service")
+    svc_elapsed = time.monotonic() - t0
+    assert svc_elapsed >= 4.0, svc_elapsed
+    server.succeed(f"test -e {slow_dir}/sleep-done")
+    server.fail(f"test -e /var/lib/vss-regtest-postgresql/{cluster}/recovery.signal")
+    assert server.succeed(f"{psql} --command='SELECT pg_is_in_recovery()'").strip() == "f"
+    recovery_journal = server.succeed(f"journalctl -u vss-regtest-postgresql.service --after-cursor='{c}' --no-pager")
+    assert "database system is ready to accept read-only connections" in recovery_journal, recovery_journal
+    assert "archive recovery complete" in recovery_journal, recovery_journal
+    assert "checkpoint starting: immediate force wait" in recovery_journal, recovery_journal
+    assert recovery_journal.index("archive recovery complete") < recovery_journal.index("checkpoint starting: immediate force wait"), recovery_journal
+    assert "restartpoint starting: immediate wait" not in recovery_journal, recovery_journal
+    print(f"systemctl start waited {svc_elapsed:.2f}s until WAL recovery completed")
+
+    server.succeed("systemctl start vss-regtest-postgresql-backup-check.service")
+    server.succeed("systemctl start vss-server-regtest.service")
+    server.wait_for_open_port(18080)
+    assert call("getObject", "${get1}") == (200, "${stored1}"), call("getObject", "${get1}")
+    assert call("getObject", "${get2}") == (200, "${stored2}"), call("getObject", "${get2}")
+    assert call("putObjects", "${put3}")[0] == 200
+
+    abort_wrapper = f"{slow_dir}/abort-restore.sh"
+    abort_script = (
+        "#!/bin/sh\n"
+        "export PATH=/run/current-system/sw/bin\n"
+        "f=\"$1\"\n"
+        "p=\"$2\"\n"
+        f"if [ \"''${{#f}}\" -eq 24 ] && [ ! -e {slow_dir}/triggered ] && "
+        "psql --host=/run/vss-regtest-postgresql --dbname=postgres --no-psqlrc --tuples-only --no-align "
+        "--command='SELECT pg_is_in_recovery()' 2>/dev/null | grep -qx t; then\n"
+        f"  touch {slow_dir}/triggered\n"
+        "  sleep 1\n"
+        "  exit 255\n"
+        "fi\n"
+        f"exec {orig_prefix} \"$f\" \"$p\"\n"
+    )
+    server.succeed("systemctl stop vss-server-regtest vss-regtest-postgresql")
+    server.succeed(f"rm -rf /var/lib/vss-regtest-postgresql/{cluster} {slow_dir}/wal-count {slow_dir}/triggered {slow_dir}/sleep-done")
+    server.succeed(f"{pgbackrest} restore")
+    server.succeed(f"cat > {abort_wrapper} <<'EOF'\n{abort_script}EOF\nchown vss-regtest-postgresql:vss-regtest-postgresql {abort_wrapper} && chmod 0755 {abort_wrapper}")
+    server.succeed(
+        f"sed -i \"/^restore_command =/d\" {auto_conf} && "
+        f"printf \"restore_command = '{abort_wrapper} %%f %%p'\\n\" >> {auto_conf} && "
+        f"chown vss-regtest-postgresql:vss-regtest-postgresql {auto_conf}"
+    )
+
+    c = cursor()
+    t0 = time.monotonic()
+    rc, _ = server.execute("systemctl start vss-regtest-postgresql.service")
+    fail_elapsed = time.monotonic() - t0
+    assert rc != 0, "systemctl start succeeded despite aborted recovery"
+    assert fail_elapsed < 15.0, f"aborted recovery took {fail_elapsed:.2f}s (expected fast-fail < 15s)"
+    print(f"aborted WAL recovery failed fast in {fail_elapsed:.2f}s")
+    server.succeed("systemctl stop vss-regtest-postgresql.service")
+    abort_journal = server.succeed(f"journalctl -u vss-regtest-postgresql.service --after-cursor='{c}' --no-pager")
+    assert "database system is ready to accept read-only connections" in abort_journal, abort_journal
+    assert "child process exited with exit code 255" in abort_journal, abort_journal
+    assert "postmaster exited before recovery completed" in abort_journal, abort_journal
+
+    server.succeed(f"rm -rf /var/lib/vss-regtest-postgresql/{cluster} {slow_wrapper} {abort_wrapper} {slow_dir}/wal-count {slow_dir}/triggered {slow_dir}/sleep-done")
+    server.succeed(f"{pgbackrest} restore")
+    server.succeed("systemctl reset-failed vss-regtest-postgresql.service")
     server.succeed("systemctl start vss-regtest-postgresql vss-server-regtest")
     server.wait_for_open_port(18080)
     assert call("getObject", "${get1}") == (200, "${stored1}"), call("getObject", "${get1}")
