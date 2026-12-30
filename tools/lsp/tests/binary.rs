@@ -161,7 +161,7 @@ fn status_host(name: &str, state: &str) -> (Scratch, String) {
     let dir = Scratch::new(name);
     let manifest = format!(
         r#"{{"tools": {{"systemctl": "{}", "busctl": "{}"}},
-            "daemons": [{{"unit": "a.service"}}], "checks": []}}"#,
+            "daemons": [{{"unit": "a.service"}}], "checks": [], "pairing": []}}"#,
         dir.tool("systemctl"),
         dir.tool("busctl"),
     );
@@ -261,6 +261,76 @@ fn status_prints_metrics() {
             "lsp: --prometheus takes no value. See `lsp --help`\n"
         )
     );
+}
+
+#[test]
+fn status_prints_pairing() {
+    let dir = Scratch::new("pairing");
+    let systemctl = dir.tool("systemctl");
+    let busctl = dir.tool("busctl");
+    let ldk_cli = dir.tool("ldk-cli");
+    let node_id = "02".to_owned() + &"11".repeat(32);
+    dir.put("systemctl.out", "LoadState=loaded\nActiveState=active\n");
+    dir.put(
+        "ldk-cli.out",
+        &format!(r#"{{"node_id":"{node_id}","current_best_block":{{"height":42}}}}"#),
+    );
+    let manifest = dir.0.join("status.json");
+    dir.put(
+        "status.json",
+        &format!(
+            r#"{{
+              "tools": {{"systemctl": "{systemctl}", "busctl": "{busctl}"}},
+              "daemons": [
+                {{"unit": "ldk-server-mutinynet.service", "kind": "ldk-server", "network": "mutinynet", "cli": "{ldk_cli}"}}
+              ],
+              "checks": [],
+              "pairing": [
+                {{
+                  "network": "mutinynet",
+                  "esplora": "https://esplora.example.test",
+                  "vss": "https://vss.example.test/vss",
+                  "rgs": "https://rgs.example.test/snapshot/v2",
+                  "lsp_address": "203.0.113.10:39735"
+                }}
+              ]
+            }}"#
+        ),
+    );
+    let path = manifest.display().to_string();
+
+    let (code, stdout, stderr) = dir.run(&["status", "--pairing", "--manifest", &path]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert_eq!(
+        stdout,
+        format!(
+            "# mutinynet\n\
+             ESPLORA_URL=https://esplora.example.test\n\
+             VSS_URL=https://vss.example.test/vss\n\
+             RGS_URL=https://rgs.example.test/snapshot/v2\n\
+             LSP_NODE_ID={node_id}\n\
+             LSP_ADDRESS=203.0.113.10:39735\n\
+             LSP_PEER={node_id}@203.0.113.10:39735\n"
+        )
+    );
+
+    let (code, stdout, stderr) = dir.run(&["status", "--pairing", "--json", "--manifest", &path]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    let report = parsed(&stdout);
+    assert_eq!(report.get("healthy"), Some(&JsonValue::Bool(true)));
+    let entries = report
+        .get("pairing")
+        .and_then(JsonValue::as_array)
+        .expect("pairing array");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        str_at(&entries[0], &["lsp_peer"]),
+        format!("{node_id}@203.0.113.10:39735")
+    );
+
+    let (code, stdout, stderr) = dir.run(&["status", "--pairing", "--prometheus"]);
+    assert_eq!((code, stdout.as_str()), (Some(2), ""));
+    assert!(stderr.contains("conflicts with"), "{stderr}");
 }
 
 #[test]

@@ -133,10 +133,11 @@ The four service profiles install `lsp`. Its `status` subcommand reports
 on the host ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)):
 
 ```sh
-lsp status           # a table of units, checks and a few facts from each service
-lsp status --json    # the same as JSON
-lsp status --check   # exit 1 if a unit or timer is unhealthy
-lsp status --prometheus  # the same as Prometheus metrics
+lsp status              # a table of units, checks and a few facts from each service
+lsp status --json       # the same as JSON
+lsp status --pairing    # copy-pasteable client endpoints (add --json for JSON)
+lsp status --check      # exit 1 if a unit or timer is unhealthy
+lsp status --prometheus # the same as Prometheus metrics
 ```
 
 `--check` tests whether units and timers are healthy, not whether a service

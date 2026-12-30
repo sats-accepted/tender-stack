@@ -238,6 +238,7 @@ fn collect_reads_the_timer_first_and_asks_only_healthy_services() {
             service: "rgs-n-freshness-check.service".into(),
             timer: "f.timer".into(),
         }],
+        pairing: vec![],
     });
     let asked: Vec<String> = std::fs::read_to_string(&log)
         .unwrap()

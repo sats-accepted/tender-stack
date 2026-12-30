@@ -13,7 +13,8 @@ const FULL: &str = r#"{
     {"unit": "ldk-server-regtest.service", "kind": "ldk-server", "network": "regtest", "cli": "/l/cli"},
     {"unit": "nginx.service"}
   ],
-  "checks": [{"service": "a.service", "timer": "a.timer"}]
+  "checks": [{"service": "a.service", "timer": "a.timer"}],
+  "pairing": []
 }"#;
 
 fn daemon_of(unit: &str, kind: Kind) -> Daemon {
@@ -72,8 +73,51 @@ fn every_kind_of_entry_is_read() {
             service: "a.service".into(),
             timer: "a.timer".into(),
         }],
+        pairing: vec![],
     };
     assert_eq!(Manifest::parse(FULL), Ok(expected));
+}
+
+#[test]
+fn pairing_entries_are_parsed_and_validated() {
+    let text = r#"{
+      "tools": {"systemctl": "/bin/systemctl", "busctl": "/bin/busctl"},
+      "daemons": [],
+      "checks": [],
+      "pairing": [
+        {
+          "network": "mutinynet",
+          "esplora": "https://esplora.example.test",
+          "vss": "https://vss.example.test/vss",
+          "rgs": null,
+          "lsp_address": "203.0.113.10:39735"
+        }
+      ]
+    }"#;
+    let parsed = Manifest::parse(text).expect("valid pairing");
+    assert_eq!(
+        parsed.pairing,
+        vec![PairingEntry {
+            network: "mutinynet".into(),
+            esplora: Some("https://esplora.example.test".into()),
+            vss: Some("https://vss.example.test/vss".into()),
+            rgs: None,
+            lsp_address: Some("203.0.113.10:39735".into()),
+        }]
+    );
+
+    let bad = r#"{
+      "tools": {"systemctl": "/bin/systemctl", "busctl": "/bin/busctl"},
+      "daemons": [],
+      "checks": [],
+      "pairing": [{"network": "mutinynet", "esplora": 123}]
+    }"#;
+    assert_eq!(
+        Manifest::parse(bad),
+        Err(ManifestErrorKind::Field(FieldError {
+            field: "pairing[0].esplora".into()
+        }))
+    );
 }
 
 #[test]
@@ -94,8 +138,12 @@ fn a_missing_or_mistyped_member_is_named() {
             "daemons[0].pgbackrest",
         ),
         (
-            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[],"checks":[{"service":"s","timer":1}]}"#,
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[],"checks":[{"service":"s","timer":1}],"pairing":[]}"#,
             "checks[0].timer",
+        ),
+        (
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[],"checks":[]}"#,
+            "pairing",
         ),
     ];
     for (text, field) in cases {

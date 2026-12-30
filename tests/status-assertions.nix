@@ -164,6 +164,92 @@ let
         }).services.lsp.status.enable;
       expected = true;
     };
+    testPairingEndpoints = {
+      expr =
+        let
+          ipv6AndAnnounced = manifestOf {
+            services.lsp = {
+              status.enable = true;
+              esplora.mutinynet = {
+                enable = true;
+                bindAddress = "::1";
+              };
+              vss-server.mutinynet = {
+                enable = true;
+                bindAddress = "2001:db8::1";
+                firewall.managed = false;
+              };
+              rgs.mutinynet = {
+                enable = true;
+                http.enable = false;
+              };
+              ldk-server.mutinynet = {
+                enable = true;
+                alias = "test-node";
+                announcementAddresses = [ "[2001:db8::1]:39735" ];
+              };
+              proxy = {
+                enable = true;
+                acme.enable = false;
+                esplora.regtest = {
+                  enable = true;
+                  domain = "esplora.example.test";
+                  sslCertificate = "/etc/ssl/certs/esplora.crt";
+                  sslCertificateKey = "/run/secrets/esplora.key";
+                };
+                rgs.mutinynet = {
+                  enable = true;
+                  domain = "rgs.example.test";
+                  sslCertificate = "/etc/ssl/certs/rgs.crt";
+                  sslCertificateKey = "/run/secrets/rgs.key";
+                };
+              };
+              esplora.regtest.enable = true;
+            };
+          };
+        in
+        {
+          inherit (everything) pairing;
+          bare = bare.pairing;
+          ipv6AndAnnounced = ipv6AndAnnounced.pairing;
+        };
+      expected = {
+        pairing = [
+          {
+            network = "mutinynet";
+            esplora = "http://127.0.0.1:3003";
+            vss = "https://vss.example.test/vss";
+            rgs = "http://127.0.0.1:38011/snapshot/v2";
+            lsp_address = "127.0.0.1:39735";
+          }
+        ];
+        bare = [
+          {
+            network = "mutinynet";
+            esplora = null;
+            vss = "http://127.0.0.1:38080/vss";
+            rgs = null;
+            lsp_address = null;
+          }
+        ];
+        ipv6AndAnnounced = [
+          {
+            network = "mutinynet";
+            esplora = "http://[::1]:3003";
+            vss = "http://[2001:db8::1]:38080/vss";
+            rgs = "https://rgs.example.test/snapshot/v2";
+            lsp_address = "[2001:db8::1]:39735";
+          }
+          {
+            network = "regtest";
+            esplora = "https://esplora.example.test";
+            vss = null;
+            rgs = null;
+            lsp_address = null;
+          }
+        ];
+      };
+    };
   };
 in
 if wrong != [ ] then
@@ -175,5 +261,16 @@ else
       --manifest ${manifestFile everythingConfig} > out
     jq -r '.units[].unit' out > units
     printf '%s\n' ${lib.escapeShellArgs (map (d: d.unit) everything.daemons)} | diff -u - units
+
+    ${lib.getExe (lib.head (lspPackages everythingConfig))} status --pairing \
+      --manifest ${manifestFile everythingConfig} > pairing.txt
+    grep -qx 'ESPLORA_URL=http://127.0.0.1:3003' pairing.txt
+    grep -qx 'VSS_URL=https://vss.example.test/vss' pairing.txt
+    grep -qx 'RGS_URL=http://127.0.0.1:38011/snapshot/v2' pairing.txt
+    grep -qx 'LSP_ADDRESS=127.0.0.1:39735' pairing.txt
+
+    ${lib.getExe (lib.head (lspPackages everythingConfig))} status --pairing --json \
+      --manifest ${manifestFile everythingConfig} > pairing.json
+    jq -e '.pairing[0].vss == "https://vss.example.test/vss"' pairing.json > /dev/null
     touch $out
   ''

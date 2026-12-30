@@ -99,8 +99,11 @@ struct Status {
     #[arg(long)]
     json: bool,
     /// Print the report as Prometheus metrics
-    #[arg(long, conflicts_with = "json")]
+    #[arg(long, conflicts_with_all = ["json", "pairing"])]
     prometheus: bool,
+    /// Print copy-pasteable client pairing endpoints
+    #[arg(long)]
+    pairing: bool,
     /// Exit 1 when anything is unhealthy
     #[arg(long)]
     check: bool,
@@ -169,10 +172,12 @@ fn status(flags: Status) -> ExitCode {
     let path = flags
         .manifest
         .or_else(|| std::env::var_os(STATUS_MANIFEST_ENV).map(PathBuf::from));
-    let format = match (flags.json, flags.prometheus) {
-        (true, _) => OutputFormat::Json,
-        (false, true) => OutputFormat::Prometheus,
-        (false, false) => OutputFormat::Table,
+    let format = match (flags.pairing, flags.json, flags.prometheus) {
+        (_, _, true) => OutputFormat::Prometheus,
+        (true, true, false) => OutputFormat::PairingJson,
+        (true, false, false) => OutputFormat::Pairing,
+        (false, true, false) => OutputFormat::Json,
+        (false, false, false) => OutputFormat::Table,
     };
     match lsp_status::run_from_manifest(path.as_deref(), format, flags.check) {
         Ok(run) => match emit(&format!("{}\n", run.stdout)) {

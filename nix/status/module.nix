@@ -93,8 +93,75 @@ let
       net: c: backupPairs "rgs-${net}-postgresql" c ++ [ (pair "rgs-${net}-freshness-check") ]
     );
 
+  proxyOn = lsp.proxy.enable or false;
+
+  pairingNetworks = lib.sort (a: b: a < b) (
+    lib.unique (
+      concatLists (
+        map (s: lib.attrNames (enabled s)) [
+          "esplora"
+          "vss-server"
+          "rgs"
+          "ldk-server"
+        ]
+      )
+    )
+  );
+
+  pairingEntry =
+    net:
+    let
+      esploraCfg = lsp.esplora.${net} or { enable = false; };
+      vssCfg = lsp.vss-server.${net} or { enable = false; };
+      rgsCfg = lsp.rgs.${net} or { enable = false; };
+      ldkCfg = lsp.ldk-server.${net} or { enable = false; };
+      esplora =
+        if !esploraCfg.enable then
+          null
+        else if proxyOn && (lsp.proxy.esplora.${net}.enable or false) then
+          "https://${lsp.proxy.esplora.${net}.domain}"
+        else
+          "http://${address.localTarget esploraCfg}";
+      vss =
+        if !vssCfg.enable then
+          null
+        else if proxyOn && (lsp.proxy.vss.${net}.enable or false) then
+          "https://${lsp.proxy.vss.${net}.domain}/vss"
+        else
+          "http://${address.localTarget vssCfg}/vss";
+      rgs =
+        if !rgsCfg.enable then
+          null
+        else if proxyOn && (lsp.proxy.rgs.${net}.enable or false) then
+          "https://${lsp.proxy.rgs.${net}.domain}/snapshot/v2"
+        else if rgsCfg.http.enable then
+          "http://${address.localTarget rgsCfg}/snapshot/v2"
+        else
+          null;
+      lsp_address =
+        if !ldkCfg.enable then
+          null
+        else if ldkCfg.announcementAddresses != [ ] then
+          builtins.head ldkCfg.announcementAddresses
+        else
+          address.localTarget ldkCfg;
+    in
+    {
+      network = net;
+      inherit
+        esplora
+        vss
+        rgs
+        lsp_address
+        ;
+    };
+
+  pairing = lib.filter (
+    p: p.esplora != null || p.vss != null || p.rgs != null || p.lsp_address != null
+  ) (map pairingEntry pairingNetworks);
+
   manifest = {
-    inherit daemons checks;
+    inherit daemons checks pairing;
     tools = {
       systemctl = getExe' config.systemd.package "systemctl";
       busctl = getExe' config.systemd.package "busctl";

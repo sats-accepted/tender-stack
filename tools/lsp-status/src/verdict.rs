@@ -494,9 +494,13 @@ fn written(value: &JsonValue, layout: Layout) -> String {
     out
 }
 
+pub(crate) fn format_json(value: &JsonValue) -> String {
+    written(value, Layout::Indented(0))
+}
+
 /// The `--json` report, without a trailing newline.
 pub fn render_json(report: &Report) -> String {
-    written(&report_value(report), Layout::Indented(0))
+    format_json(&report_value(report))
 }
 
 /// The default report, without a trailing newline.

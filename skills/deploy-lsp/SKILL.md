@@ -128,10 +128,13 @@ The matching `lsp init` flag, which you can repeat, is
 
    ```sh
    lsp status --json --check
+   lsp status --pairing
    ```
 
-   It exits 1 if a unit or timer is unhealthy. A passing check does not mean
-   that a service has finished syncing.
+   `--check` exits 1 if a unit or timer is unhealthy (a passing check does not
+   mean that a service has finished syncing). `--pairing` prints copy-pasteable
+   client endpoints (Esplora, VSS, RGS, and LSP peer) for an `ldk-node` wallet
+   client.
 
 5. Run `lsp bootstrap` on the host, as root, until it reports ready:
 

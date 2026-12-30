@@ -149,5 +149,37 @@ in
         words = server.succeed("cat /var/lib/ldk-server-regtest/keys_mnemonic").split()
         for secret in [cookie, password, " ".join(words[:3])]:
             assert secret and secret not in out, "a secret is in the report"
+
+    with subtest("pairing output emits copy-pasteable endpoints"):
+        node_id = json.loads(server.succeed("lsp status --json"))["services"]["ldk-server"]["regtest"]["node"]["node_id"]
+        pairing_text = server.succeed("lsp status --pairing --check")
+        expected_lines = [
+            "# regtest",
+            "ESPLORA_URL=http://127.0.0.1:3002",
+            "VSS_URL=http://127.0.0.1:18080/vss",
+            f"LSP_NODE_ID={node_id}",
+            "LSP_ADDRESS=127.0.0.1:19735",
+            f"LSP_PEER={node_id}@127.0.0.1:19735",
+        ]
+        assert pairing_text.strip().splitlines() == expected_lines, pairing_text
+        pairing_json = json.loads(server.succeed("lsp status --pairing --json --check"))
+        assert pairing_json == {
+            "healthy": True,
+            "pairing": [
+                {
+                    "network": "regtest",
+                    "esplora": "http://127.0.0.1:3002",
+                    "vss": "http://127.0.0.1:18080/vss",
+                    "rgs": None,
+                    "lsp_address": "127.0.0.1:19735",
+                    "lsp_node_id": node_id,
+                    "lsp_peer": f"{node_id}@127.0.0.1:19735",
+                }
+            ],
+        }, pairing_json
+        unpriv_pairing = server.succeed("runuser -u nobody -- lsp status --pairing")
+        assert "LSP_NODE_ID=" not in unpriv_pairing and "LSP_PEER=" not in unpriv_pairing, unpriv_pairing
+        assert "ESPLORA_URL=http://127.0.0.1:3002" in unpriv_pairing, unpriv_pairing
+        assert "LSP_ADDRESS=127.0.0.1:19735" in unpriv_pairing, unpriv_pairing
   '';
 }

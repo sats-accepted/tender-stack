@@ -31,7 +31,8 @@ modules, run `nix flake update lsp`.
 root. The VM has 4 cores, 8 GiB of memory and a disk of up to 40 GiB.
 
 - The console logs in as root.
-- `lsp status` reports on the services.
+- `lsp status` reports on the services, and `lsp status --pairing` prints
+  copy-pasteable endpoints for an `ldk-node` wallet client.
 - Ctrl-a x quits.
 - No port is forwarded into the VM by default, and SSH is off. Pass
   `just vm --expose-loopback` to forward enabled client-facing ports (Esplora,

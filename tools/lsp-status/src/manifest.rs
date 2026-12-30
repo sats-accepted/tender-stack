@@ -11,6 +11,16 @@ pub struct Manifest {
     pub tools: Tools,
     pub daemons: Vec<Daemon>,
     pub checks: Vec<Check>,
+    pub pairing: Vec<PairingEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingEntry {
+    pub network: String,
+    pub esplora: Option<String>,
+    pub vss: Option<String>,
+    pub rgs: Option<String>,
+    pub lsp_address: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +188,26 @@ fn daemon(entry: &JsonValue, at: &str) -> Result<Daemon, FieldError> {
     })
 }
 
+fn optional_text(value: &JsonValue, at: &str, key: &str) -> Result<Option<String>, FieldError> {
+    match value.get(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::Str(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(FieldError {
+            field: format!("{at}{key}"),
+        }),
+    }
+}
+
+fn pairing(entry: &JsonValue, at: &str) -> Result<PairingEntry, FieldError> {
+    Ok(PairingEntry {
+        network: text(entry, at, "network")?,
+        esplora: optional_text(entry, at, "esplora")?,
+        vss: optional_text(entry, at, "vss")?,
+        rgs: optional_text(entry, at, "rgs")?,
+        lsp_address: optional_text(entry, at, "lsp_address")?,
+    })
+}
+
 fn check(entry: &JsonValue, at: &str) -> Result<Check, FieldError> {
     Ok(Check {
         service: text(entry, at, "service")?,
@@ -194,6 +224,7 @@ fn from_value(root: &JsonValue) -> Result<Manifest, FieldError> {
         },
         daemons: list(root, "daemons", daemon)?,
         checks: list(root, "checks", check)?,
+        pairing: list(root, "pairing", pairing)?,
     })
 }
 

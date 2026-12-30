@@ -111,8 +111,10 @@ Cross-key rules enforced at evaluation:
 
 - `/etc/lsp/status.json` is written when `services.lsp.status.enable` is on
   (default off, on by default under all four profiles), which also installs
-  `lsp`. It lists enabled daemons, oneshot checks with their timers, and
-  wrappers under `/run/current-system/sw/bin`.
+  `lsp`. It lists enabled daemons, oneshot checks with their timers,
+  wrappers under `/run/current-system/sw/bin`, and per-network client-facing
+  `pairing` endpoints (Esplora, VSS, RGS, and LDK Server address, preferring
+  enabled proxy HTTPS domains over direct `http://` targets).
 - `/etc/lsp/bootstrap.json` is written when `configFile` is set. It reads
   `node.alias`, LSPS2 terms, and each peer's `announce` from resolved node
   options so host Nix overrides win (unset `announce` defaults to true when
@@ -143,7 +145,7 @@ Non-secret validation errors in `tools/lsp-init/src/validate.rs` (such as
 | Subcommand | Exit codes | JSON output contract |
 | ---------- | ---------- | -------------------- |
 | `lsp init` | `0` success, `1` validation, downgrade, abandoned prompt, or I/O error, `2` usage or non-TTY stdin | `--json` (`tools/lsp-init/src/json.rs`) emits one JSON object to stdout and nothing to stderr, with `error_kind` in `usage`, `validation`, `downgrade`, or `io`. Requires `--non-interactive`, conflicts with `--toml-only -`. Unreadable command lines with `--json` still emit JSON. `--help`, `--version`, and `--skill` print text. Stdout write failures report on stderr. |
-| `lsp status` | `0` ok (or valid manifest without `--check`), `1` unhealthy or manifest error, `2` usage (including `--json` with `--prometheus`) | `--json` (`tools/lsp-status/src/verdict.rs`) emits one JSON object. Manifest read, parse, or use errors emit `ok: false` and `error_kind: "manifest"`. |
+| `lsp status` | `0` ok (or valid manifest without `--check`), `1` unhealthy or manifest error, `2` usage (including `--prometheus` with `--json` or `--pairing`) | `--json` (`tools/lsp-status/src/verdict.rs`) emits one JSON object (`--pairing --json` emits `healthy` and `pairing` from `tools/lsp-status/src/pairing.rs`). Manifest read, parse, or use errors emit `ok: false` and `error_kind: "manifest"`. |
 | `lsp bootstrap` | `0` ready, `10` paused, `1` runtime, lock, or state error, `2` usage or disallowed flag | `--json` (`tools/lsp-bootstrap/src/report.rs`, `error.rs`) emits one JSON line per report. `--watch` prints and flushes only when the pause or a peer's state changes (moving block heights during sync do not trigger output). |
 
 ### `lsp init` safety and file generation
@@ -239,6 +241,20 @@ balances). Any fact that cannot be read becomes an `error` string and does
 not change `healthy`. As non-root, all units are still judged and facts behind
 a group or service user become `error` strings. The report holds no secret,
 cookie, or mnemonic.
+
+### Client pairing (`lsp status --pairing`)
+
+`lsp status --pairing` (`tools/lsp-status/src/pairing.rs`) prints copy-pasteable
+`KEY=VALUE` endpoints per network (`ESPLORA_URL`, `VSS_URL`, `RGS_URL`,
+`LSP_NODE_ID`, `LSP_ADDRESS`, and `LSP_PEER`) for configuring an `ldk-node`
+wallet client, omitting disabled services, RGS instances with neither
+`http.enable` nor a proxy vhost, networks with no client-facing endpoint, and
+unreadable live node IDs. Each endpoint uses the enabled TLS proxy domain when
+fronted by `services.lsp.proxy`, falling back to the service's direct `http://`
+address (with IPv6 bracketed and wildcard binds mapped to loopback) and, for
+`LSP_ADDRESS`, the first `announcementAddresses` entry before the listener
+address. `--pairing --json` renders `{healthy, pairing}` as one JSON object.
+`--pairing` conflicts with `--prometheus` and never discloses secrets.
 
 ### Prometheus exposition
 
