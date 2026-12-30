@@ -2,10 +2,11 @@
 { pkgs, module }:
 let
   inherit (pkgs) lib;
+  evalNixos = import ./eval-nixos.nix pkgs;
 
   configWith =
     settings:
-    (pkgs.nixos [
+    (evalNixos [
       module
       { services.lsp.regtest.enable = true; }
       settings

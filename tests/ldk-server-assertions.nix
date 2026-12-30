@@ -2,6 +2,7 @@
 { pkgs, module }:
 let
   inherit (pkgs) lib;
+  evalNixos = import ./eval-nixos.nix pkgs;
 
   base = {
     services.lsp.ldk-server.regtest = {
@@ -21,7 +22,7 @@ let
 
   bareConfigWith =
     settings:
-    (pkgs.nixos [
+    (evalNixos [
       module
       {
         services.lsp.ldk-server.regtest = {
@@ -44,7 +45,7 @@ let
 
   configWith =
     settings:
-    (pkgs.nixos [
+    (evalNixos [
       module
       base
       settings
@@ -623,7 +624,7 @@ let
       expr =
         let
           cfg =
-            (pkgs.nixos [
+            (evalNixos [
               module
               {
                 services.lsp.ldk-server.mutinynet = {
@@ -670,7 +671,7 @@ let
       expr =
         let
           cfg =
-            (pkgs.nixos [
+            (evalNixos [
               module
               {
                 services.lsp.ldk-server.mutinynet = {
@@ -736,7 +737,7 @@ let
     };
     testNoMainnet = {
       expr =
-        (pkgs.nixos [
+        (evalNixos [
           module
           base
         ]).options.services.lsp.ldk-server

@@ -2,10 +2,11 @@
 { pkgs, module }:
 let
   inherit (pkgs) lib;
+  evalNixos = import ./eval-nixos.nix pkgs;
 
   configWith =
     settings:
-    (pkgs.nixos [
+    (evalNixos [
       module
       {
         services.lsp.vss-server.regtest.enable = true;
@@ -49,7 +50,7 @@ let
     directory:
     let
       inherit
-        (pkgs.nixos [
+        (evalNixos [
           module
           { system.stateVersion = lib.trivial.release; }
           (backupIn directory)
@@ -63,7 +64,7 @@ let
     size:
     let
       inherit
-        (pkgs.nixos [
+        (evalNixos [
           module
           {
             system.stateVersion = lib.trivial.release;
@@ -79,7 +80,7 @@ let
     endpoint:
     let
       inherit
-        (pkgs.nixos [
+        (evalNixos [
           module
           {
             system.stateVersion = lib.trivial.release;
@@ -109,7 +110,7 @@ let
     path:
     let
       inherit
-        (pkgs.nixos [
+        (evalNixos [
           module
           {
             system.stateVersion = lib.trivial.release;
@@ -171,7 +172,7 @@ let
             };
           };
       inherit
-        (pkgs.nixos [
+        (evalNixos [
           module
           {
             system.stateVersion = lib.trivial.release;

@@ -6,15 +6,15 @@
 }:
 let
   inherit (pkgs) lib;
+  evalNixos = import ./eval-nixos.nix pkgs;
 
   evalModule =
     imported: settings:
-    (pkgs.nixos [
+    (evalNixos [
       imported
       settings
       {
         system.stateVersion = lib.trivial.release;
-        boot.loader.grub.enable = false;
         fileSystems."/" = {
           device = "nodev";
           fsType = "tmpfs";

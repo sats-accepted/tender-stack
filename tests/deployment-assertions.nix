@@ -2,16 +2,16 @@
 { pkgs, module }:
 let
   inherit (pkgs) lib;
+  evalNixos = import ./eval-nixos.nix pkgs;
 
   evalFile =
     configFile: extra:
-    (pkgs.nixos [
+    (evalNixos [
       module
       extra
       {
         services.lsp.deployment = { inherit configFile; };
         system.stateVersion = lib.trivial.release;
-        boot.loader.grub.enable = false;
         fileSystems."/" = {
           device = "nodev";
           fsType = "tmpfs";

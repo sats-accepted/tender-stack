@@ -7,10 +7,11 @@
 }:
 let
   inherit (pkgs) lib;
+  evalNixos = import ./eval-nixos.nix pkgs;
 
   nixos =
     settings:
-    pkgs.nixos [
+    evalNixos [
       module
       { system.stateVersion = lib.trivial.release; }
       settings
@@ -171,7 +172,7 @@ let
       expr =
         let
           inherit
-            (pkgs.nixos [
+            (evalNixos [
               module
               vss
               { system.stateVersion = lib.trivial.release; }

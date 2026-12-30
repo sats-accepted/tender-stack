@@ -2,6 +2,7 @@
 { pkgs, module }:
 let
   inherit (pkgs) lib;
+  evalNixos = import ./eval-nixos.nix pkgs;
 
   baseConfig = settings: {
     imports = [ settings ];
@@ -10,12 +11,11 @@ let
       device = "nodev";
       fsType = "tmpfs";
     };
-    boot.loader.grub.enable = false;
   };
 
   eval =
     settings:
-    (pkgs.nixos [
+    (evalNixos [
       (baseConfig settings)
       module
     ]).config;
@@ -201,7 +201,7 @@ let
     };
     testRgsOmitsTestnet4 = {
       expr =
-        (pkgs.nixos [
+        (evalNixos [
           (baseConfig { })
           module
         ]).options.services.lsp.proxy.rgs
