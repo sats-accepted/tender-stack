@@ -1,11 +1,17 @@
 # Spec: specs/architecture.md: VSS per-network coexistence, request-body limit, hardening, and live-switch migration.
 { module }:
 let
-  # Upstream's ping test bodies (.github/workflows/ping-tests.yml:60,64 at 406370659b56):
-  # put k1 = "k1v1" in store "storeId", unconditionally (version -1), then get k1.
+  # Upstream's ping test bodies (.github/workflows/ping-tests.yml:60,64 at 406370659b56), and the same for k2 and k3:
+  # put k = "kvv" in store "storeId", unconditionally (version -1), then get k.
   put1 = "0A0773746F726549641A150A026B3110FFFFFFFFFFFFFFFFFF011A046B317631";
   get1 = "0A0773746F7265496412026B31";
   stored1 = "120c0a026b3110011a046b317631";
+  put2 = "0A0773746F726549641A150A026B3210FFFFFFFFFFFFFFFFFF011A046B327632";
+  get2 = "0A0773746F7265496412026B32";
+  stored2 = "120c0a026b3210011a046b327632";
+  put3 = "0A0773746F726549641A150A026B3310FFFFFFFFFFFFFFFFFF011A046B337633";
+  get3 = "0A0773746F7265496412026B33";
+  stored3 = "120c0a026b3310011a046b337633";
   alice = "0100000000000000000000000000000000000000000000000000000000000000";
 
   vssCall =
@@ -77,14 +83,35 @@ in
               pkgs.iproute2
               (vssCall pkgs)
             ];
-            specialisation.migrated.configuration = {
-              lspTest.legacyVss = lib.mkForce false;
-              services.lsp.vss-server.regtest = {
-                enable = true;
-                port = 8080;
-                backup = {
+            specialisation = {
+              migrated.configuration = {
+                lspTest.legacyVss = lib.mkForce false;
+                services.lsp.vss-server.regtest = {
                   enable = true;
-                  directory = "/var/backups/vss-regtest";
+                  port = 8080;
+                  backup = {
+                    enable = true;
+                    directory = "/var/backups/vss-regtest";
+                  };
+                };
+              };
+              migratedMulti.configuration = {
+                lspTest.legacyVss = lib.mkForce false;
+                services.lsp.vss-server = {
+                  testnet4 = {
+                    enable = true;
+                    backup = {
+                      enable = true;
+                      directory = "/var/backups/vss-testnet4";
+                    };
+                  };
+                  signet = {
+                    enable = true;
+                    backup = {
+                      enable = true;
+                      directory = "/var/backups/vss-signet";
+                    };
+                  };
                 };
               };
             };
@@ -273,7 +300,9 @@ in
             server.succeed(f"systemd-analyze security --no-pager --threshold=11 vss-server-{net}.service")
             server.succeed(f"systemd-analyze security --no-pager --threshold=5 vss-{net}-postgresql.service")
 
-    with subtest("legacy singleton live-switch migration procedure"):
+    with subtest("legacy singleton live-switch migration and recovery paths"):
+        import json
+
         migrate.wait_for_unit("vss-server.service")
         migrate.wait_for_open_port(8080)
         assert call(migrate, 8080, "putObjects", "${put1}")[0] == 200
@@ -283,22 +312,46 @@ in
         migrate.succeed("touch /var/backups/vss-legacy/marker")
         orig_owner = migrate.succeed("stat -c '%u:%g' /var/backups/vss-legacy").strip()
 
-        # VSS migration (specs/architecture.md), step 1
-        migrate.succeed("systemctl stop vss-server.service")
+        def dump_legacy():
+            migrate.succeed(
+                "PG_BIN=$(dirname \"$(readlink -f \"/proc/$(systemctl show -P MainPID vss-postgresql)/exe\")\") && "
+                "(umask 077; runuser -u vss-postgresql -- \"$PG_BIN/pg_dump\" --host=/run/vss-postgresql "
+                "--dbname=vss --no-owner --no-privileges > /root/vss-migration.sql)"
+            )
+            assert migrate.succeed("stat -c %a /root/vss-migration.sql").strip() == "600"
 
-        # VSS migration (specs/architecture.md), step 2
-        migrate.succeed(
-            "PG_BIN=$(dirname \"$(readlink -f \"/proc/$(systemctl show -P MainPID vss-postgresql)/exe\")\") && "
-            "(umask 077; runuser -u vss-postgresql -- \"$PG_BIN/pg_dump\" --host=/run/vss-postgresql "
-            "--dbname=vss --no-owner --no-privileges > /root/vss-migration.sql)"
-        )
-        assert migrate.succeed("stat -c %a /root/vss-migration.sql").strip() == "600"
+        def restore_net(net):
+            migrate.succeed(
+                f"PG_BIN=$(dirname \"$(readlink -f \"/proc/$(systemctl show -P MainPID vss-{net}-postgresql)/exe\")\") && "
+                f"runuser -u vss-{net} -- \"$PG_BIN/psql\" --host=/run/vss-{net}-postgresql "
+                f"--dbname=vss_{net} --single-transaction --set=ON_ERROR_STOP=1 < /root/vss-migration.sql"
+            )
+
+        def backup_info(net):
+            return json.loads(
+                migrate.succeed(
+                    f"runuser -u vss-{net}-postgresql -- "
+                    f"/run/current-system/sw/bin/pgbackrest-vss-{net}-postgresql info --output=json"
+                )
+            )[0]
+
+        # VSS migration (specs/architecture.md), steps 1 and 2
+        migrate.succeed("systemctl stop vss-server.service")
+        dump_legacy()
+
+        # VSS migration recovery (specs/architecture.md): legacy vss-server restarted before step 4
+        migrate.succeed("systemctl start vss-server.service")
+        migrate.wait_for_open_port(8080)
+        assert call(migrate, 8080, "putObjects", "${put2}")[0] == 200
+        assert call(migrate, 8080, "getObject", "${get2}") == (200, "${stored2}")
+        migrate.succeed("systemctl stop vss-server.service")
+        dump_legacy()
 
         # VSS migration (specs/architecture.md), step 3
         migrate.succeed("systemctl stop vss-postgresql.service")
 
         # VSS migration (specs/architecture.md), step 4
-        rc, out = migrate.execute("/run/current-system/specialisation/migrated/bin/switch-to-configuration test")
+        rc, out = migrate.execute("/run/booted-system/specialisation/migrated/bin/switch-to-configuration test")
         assert rc != 0, f"switch succeeded despite legacy cluster: {out}"
         migrate.succeed("journalctl -u vss-regtest-postgresql | grep -q '/var/lib/vss-postgresql'")
         migrate.succeed("journalctl -u vss-regtest-postgresql | grep -q 'specs/architecture.md'")
@@ -316,30 +369,105 @@ in
             "systemctl start vss-regtest-postgresql.service"
         )
 
-        # VSS migration (specs/architecture.md), step 6
-        migrate.succeed(
-            "PG_BIN=$(dirname \"$(readlink -f \"/proc/$(systemctl show -P MainPID vss-regtest-postgresql)/exe\")\") && "
-            "runuser -u vss-regtest -- \"$PG_BIN/psql\" --host=/run/vss-regtest-postgresql "
-            "--dbname=vss_regtest --single-transaction --set=ON_ERROR_STOP=1 < /root/vss-migration.sql"
-        )
-
-        # VSS migration (specs/architecture.md), step 7
-        import json
+        # VSS migration recovery (specs/architecture.md): interrupted between step 5 and step 6
         migrate.succeed("systemctl start vss-server-regtest.service")
         migrate.wait_for_open_port(8080)
-        assert call(migrate, 8080, "getObject", "${get1}") == (200, "${stored1}")
+        assert call(migrate, 8080, "getObject", "${get1}")[0] == 404
+        empty_tbl = migrate.succeed(
+            "runuser -u vss-regtest-postgresql -- "
+            "$(dirname \"$(readlink -f \"/proc/$(systemctl show -P MainPID vss-regtest-postgresql)/exe\")\")/psql "
+            "--host=/run/vss-regtest-postgresql --dbname=vss_regtest --tuples-only --no-align "
+            "--command=\"SELECT tablename FROM pg_tables WHERE tablename = 'vss_db'\""
+        )
+        assert empty_tbl.strip() == "vss_db", empty_tbl
         migrate.succeed("systemctl start vss-regtest-postgresql-backup-check.service")
-        backup_info = json.loads(
-            migrate.succeed(
-                "runuser -u vss-regtest-postgresql -- "
-                "/run/current-system/sw/bin/pgbackrest-vss-regtest-postgresql info --output=json"
-            )
-        )[0]
-        assert backup_info["status"]["code"] == 0 and [b["type"] for b in backup_info["backup"]] == ["full"], backup_info
+        stale_info = backup_info("regtest")
+        assert stale_info["status"]["code"] == 0 and [b["type"] for b in stale_info["backup"]] == ["full"], stale_info
+
+        migrate.succeed(
+            "systemctl stop vss-server-regtest.service vss-regtest-postgresql.service "
+            "vss-regtest-postgresql-backup.timer vss-regtest-postgresql-backup-check.timer && "
+            "rm -rf /var/lib/vss-regtest-postgresql && "
+            "install -d -m 0700 /root/vss-regtest-empty-backup.bak && "
+            "find /var/backups/vss-regtest -mindepth 1 -maxdepth 1 -exec mv -t /root/vss-regtest-empty-backup.bak -- {} +"
+        )
+        assert migrate.succeed("ls -A /var/backups/vss-regtest").strip() == ""
+        assert migrate.succeed("stat -c '%u:%g' /var/backups/vss-legacy").strip() == orig_owner
+        migrate.succeed("test -e /var/backups/vss-legacy/marker")
+
+        # VSS migration (specs/architecture.md), steps 5 to 7 after recovery
+        migrate.succeed(
+            "systemctl reset-failed vss-regtest-postgresql.service vss-server-regtest.service && "
+            "systemctl start vss-regtest-postgresql.service"
+        )
+        restore_net("regtest")
+
+        migrate.succeed(
+            "systemctl start vss-server-regtest.service "
+            "vss-regtest-postgresql-backup.timer vss-regtest-postgresql-backup-check.timer"
+        )
+        migrate.wait_for_open_port(8080)
+        assert call(migrate, 8080, "getObject", "${get1}") == (200, "${stored1}")
+        assert call(migrate, 8080, "getObject", "${get2}") == (200, "${stored2}")
+        migrate.succeed("systemctl start vss-regtest-postgresql-backup-check.service")
+        regtest_info = backup_info("regtest")
+        assert regtest_info["status"]["code"] == 0 and [b["type"] for b in regtest_info["backup"]] == ["full"], regtest_info
 
         # `check` connects by peer auth, so it passes only if root drops to the cluster's user;
         # the inherited repository path would win over the config's.
         migrate.succeed("PGBACKREST_REPO1_PATH=/tmp/evil pgbackrest-vss-regtest-postgresql check")
+        assert migrate.succeed("stat -c '%u:%g' /var/backups/vss-legacy").strip() == orig_owner
+        migrate.succeed("test -e /var/backups/vss-legacy/marker")
+
+    with subtest("multi-network migration from shared legacy cluster"):
+        migrate.succeed(
+            "systemctl stop vss-server-regtest.service vss-regtest-postgresql.service "
+            "vss-regtest-postgresql-backup.timer vss-regtest-postgresql-backup-check.timer && "
+            "mv /root/vss-postgresql.pre-network.bak /var/lib/vss-postgresql"
+        )
+
+        # VSS migration recovery (specs/architecture.md): multiple networks sharing one legacy cluster
+        rc, out = migrate.execute("/run/booted-system/specialisation/migratedMulti/bin/switch-to-configuration test")
+        assert rc != 0, f"multi-network switch succeeded despite legacy cluster: {out}"
+        for net, port in [("testnet4", 48080), ("signet", 58080)]:
+            migrate.succeed(f"journalctl -u vss-{net}-postgresql | grep -q '/var/lib/vss-postgresql'")
+            migrate.succeed(f"journalctl -u vss-{net}-postgresql | grep -q 'specs/architecture.md'")
+            migrate.fail(f"test -e /var/lib/vss-{net}-postgresql/18/PG_VERSION")
+            migrate.fail(f"test -e /var/backups/vss-{net}")
+            assert migrate.succeed(f"ss -Hltn 'sport = :{port}'").strip() == ""
+
+        migrate.succeed(
+            "systemctl stop vss-server-testnet4.service vss-testnet4-postgresql.service "
+            "vss-testnet4-postgresql-backup.timer vss-testnet4-postgresql-backup-check.timer "
+            "vss-server-signet.service vss-signet-postgresql.service "
+            "vss-signet-postgresql-backup.timer vss-signet-postgresql-backup-check.timer && "
+            "mv /var/lib/vss-postgresql /root/vss-postgresql.multi.bak"
+        )
+        for net in ["testnet4", "signet"]:
+            migrate.succeed(
+                f"systemctl reset-failed vss-{net}-postgresql.service vss-server-{net}.service && "
+                f"systemctl start vss-{net}-postgresql.service"
+            )
+            restore_net(net)
+
+        for net in ["testnet4", "signet"]:
+            assert migrate.succeed(f"systemctl is-active vss-server-{net}.service || true").strip() == "inactive", net
+
+        for net, port in [("testnet4", 48080), ("signet", 58080)]:
+            migrate.succeed(
+                f"systemctl start vss-server-{net}.service "
+                f"vss-{net}-postgresql-backup.timer vss-{net}-postgresql-backup-check.timer"
+            )
+            migrate.wait_for_open_port(port)
+            assert call(migrate, port, "getObject", "${get1}") == (200, "${stored1}")
+            assert call(migrate, port, "getObject", "${get2}") == (200, "${stored2}")
+            migrate.succeed(f"systemctl start vss-{net}-postgresql-backup-check.service")
+            net_info = backup_info(net)
+            assert net_info["status"]["code"] == 0 and [b["type"] for b in net_info["backup"]] == ["full"], (net, net_info)
+
+        assert call(migrate, 48080, "putObjects", "${put3}")[0] == 200
+        assert call(migrate, 48080, "getObject", "${get3}") == (200, "${stored3}")
+        assert call(migrate, 58080, "getObject", "${get3}")[0] == 404
         assert migrate.succeed("stat -c '%u:%g' /var/backups/vss-legacy").strip() == orig_owner
         migrate.succeed("test -e /var/backups/vss-legacy/marker")
   '';

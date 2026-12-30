@@ -324,14 +324,14 @@ only at step 4:
    `systemctl start vss-<net>-postgresql-backup-check.service` before retiring
    old backups.
 
-Interrupted or multi-network migration recovery (inferred and untested): if
-legacy `vss-server` restarted before step 4, stop it and repeat from step 2. If
-a reboot or rebuild happens after step 5 and **before step 6 finishes**, stop
-the new units and backup timers, remove the empty `/var/lib/vss-<net>-postgresql`,
-move the fresh backup directory contents aside (never the legacy repository),
-and resume at step 5's `reset-failed`. Never delete `/var/lib/vss-<net>-postgresql`
-once step 6 has finished, because the restored cluster may already hold newer
-client writes. For multiple networks, stop all new units, move
+Interrupted or multi-network migration recovery: if legacy `vss-server`
+restarted before step 4, stop it and repeat from step 2. If a reboot or rebuild
+happens after step 5 and **before step 6 finishes**, stop the new units and
+backup timers, remove the empty `/var/lib/vss-<net>-postgresql`, move the fresh
+backup directory contents aside (never the legacy repository), and resume at
+step 5's `reset-failed`. Never delete `/var/lib/vss-<net>-postgresql` once step
+6 has finished, because the restored cluster may already hold newer client
+writes. For multiple networks, stop all new units, move
 `/var/lib/vss-postgresql` aside once, and finish steps 5 and 6 for every
 network before starting any `vss-server-<net>`.
 
