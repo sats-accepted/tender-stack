@@ -51,6 +51,7 @@
       ldk-server-upstream,
       rgs,
       vss-server,
+      vss-server-previous,
       ...
     }:
     let
@@ -109,6 +110,12 @@
             homepage = "https://github.com/amackillop/ldk-server";
             lsps2Service = true;
             lsps2Splice = true;
+          };
+          vssServerPrevious = pkgs.callPackage ./nix/vss-server/package.nix {
+            src = vss-server-previous;
+            version = "0.1.0-alpha.0-unstable-2026-10-14";
+            cargoHash = "sha256-RAXVVZa1xYjHC7aRyjl/Xbg/GNbHfJN6HZmLiuL0m+c=";
+            homepage = "https://github.com/lightningdevkit/vss-server";
           };
         in
         {
@@ -595,6 +602,14 @@
           );
 
           vss-server = runVMTest (import ./tests/vss-server.nix { module = self.nixosModules.vss-server; });
+
+          vss-server-lease = runVMTest (
+            import ./tests/vss-server-lease.nix {
+              module = self.nixosModules.vss-server;
+              package = self.packages.${system}.vss-server;
+              previous = vssServerPrevious;
+            }
+          );
 
           vss-server-backup = runVMTest (
             import ./tests/vss-server-backup.nix { module = self.nixosModules.vss-server; }

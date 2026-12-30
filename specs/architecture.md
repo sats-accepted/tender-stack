@@ -353,8 +353,7 @@ network before starting any `vss-server-<net>`.
   `vss_store_leases` and `vss_key_fences`) is forward-only: downgrading
   `vss-server` panics (`panic = "abort"`) whenever `db_version > 7`,
   exhausting `Restart=on-failure` (5 starts in 60 s) and leaving
-  `vss-server-<net>` failed (inferred from source and unit settings); resetting
-  `db_version` to `7` by hand is unsafe
+  `vss-server-<net>` failed; resetting `db_version` to `7` by hand is unsafe
   because the older binary accepts unfenced writes and `CREATE TABLE IF NOT
   EXISTS` later revives stale lease rows. Within a single lease epoch,
   `vss_key_fences` grows without bound because stale fence rows are pruned
