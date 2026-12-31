@@ -707,6 +707,10 @@
             }
           );
 
+          relay-https = runVMTest (import ./tests/relay-https.nix { module = self.nixosModules.default; });
+
+          relay-p2p = runVMTest (import ./tests/relay-p2p.nix { module = self.nixosModules.default; });
+
           profiles = runVMTest (import ./tests/profiles.nix { module = self.nixosModules.profiles; });
 
           status = runVMTest (import ./tests/status.nix { module = self.nixosModules.profiles; });
