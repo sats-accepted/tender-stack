@@ -28,6 +28,8 @@ let
     self.nixosModules.metrics
     self.nixosModules.profiles
     self.nixosModules.proxy
+    self.nixosModules.relay
+    self.nixosModules.relay-client
     self.nixosModules.rgs
     self.nixosModules.regtest
     self.nixosModules.security
@@ -332,6 +334,8 @@ let
     in
     [
       stack.regtest.enable
+      stack.relay.enable
+      stack.relay-client.enable
       stack.security.dbusHideProcessInformation
       stack.status.enable
       stack.metrics.enable
@@ -604,6 +608,28 @@ let
             trustedProxies = explicitPp.services.tender-stack.proxy.proxyProtocol.trustedProxies;
             certCheckGraceSeconds = explicitPp.services.tender-stack.proxy.acme.certCheckGraceSeconds;
           };
+        relayClientVm =
+          let
+            cfg =
+              (nixpkgs.lib.nixosSystem {
+                inherit system;
+                modules = [
+                  template.nixosModules.node
+                  {
+                    services.tender-stack.relay-client = {
+                      enable = true;
+                      endpoint = "198.51.100.1:51820";
+                      serverPublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+                      allowedTCPPorts = [ 443 ];
+                    };
+                  }
+                ];
+              }).config.virtualisation.vmVariant;
+          in
+          {
+            failed = lib.filter (a: !a.assertion) cfg.assertions;
+            relayClientEnable = cfg.services.tender-stack.relay-client.enable;
+          };
       };
       expected = {
         default = [
@@ -662,6 +688,10 @@ let
           trustedProxies = [ ];
           certCheckGraceSeconds = 365 * 86400;
         };
+        relayClientVm = {
+          failed = [ ];
+          relayClientEnable = false;
+        };
       };
     };
     testTenderStackIsTheOneToolPackage = {
@@ -679,6 +709,70 @@ let
         standalone = [ ];
       };
     };
+    testRelayInterfaceCollision = {
+      expr =
+        let
+          cfg =
+            (pkgs.nixos [
+              self.nixosModules.default
+              {
+                boot.loader.grub.enable = false;
+                fileSystems."/" = {
+                  device = "/dev/null";
+                  fsType = "ext4";
+                };
+                system.stateVersion = lib.trivial.release;
+                services.tender-stack = {
+                  relay.enable = true;
+                  relay-client = {
+                    enable = true;
+                    endpoint = "198.51.100.1:51820";
+                    serverPublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+                  };
+                };
+              }
+            ]).config;
+        in
+        map (a: a.message) (lib.filter (a: !a.assertion) cfg.assertions);
+      expected = [
+        "services.tender-stack.relay.tunnel.interface (wg-relay) collides with services.tender-stack.relay-client.interface: assign distinct WireGuard interface names."
+      ];
+    };
+    testRelayAndProxyCollision = {
+      expr =
+        let
+          cfg =
+            (pkgs.nixos [
+              self.nixosModules.default
+              {
+                boot.loader.grub.enable = false;
+                fileSystems."/" = {
+                  device = "/dev/null";
+                  fsType = "ext4";
+                };
+                system.stateVersion = lib.trivial.release;
+                services.tender-stack = {
+                  relay.enable = true;
+                  esplora.regtest.enable = true;
+                  proxy = {
+                    enable = true;
+                    acme.enable = false;
+                    esplora.regtest = {
+                      enable = true;
+                      domain = "esplora.example.test";
+                      sslCertificate = "/etc/ssl/certs/esplora.crt";
+                      sslCertificateKey = "/run/secrets/esplora.key";
+                    };
+                  };
+                };
+              }
+            ]).config;
+        in
+        map (a: a.message) (lib.filter (a: !a.assertion) cfg.assertions);
+      expected = [
+        "services.tender-stack.relay cannot be enabled on the same host as services.tender-stack.proxy (both bind port 443): run relay on the VPS and proxy on the origin."
+      ];
+    };
     testCombinedOptionsExist = {
       expr = lib.all (name: combined.options.services.tender-stack ? ${name}) [
         "bitcoind"
@@ -688,6 +782,9 @@ let
         "ldk-server"
         "metrics"
         "profiles"
+        "proxy"
+        "relay"
+        "relay-client"
         "rgs"
         "regtest"
         "security"
@@ -986,6 +1083,40 @@ let
           };
           vmagent = vssIn "/var/lib/tender-stack-vmagent" vmagentOn;
           vmagentPrivate = vssIn "/var/lib/private/tender-stack-vmagent" vmagentOn;
+          relayAutoKey = vssIn "/var/lib/tender-stack-relay" {
+            services.tender-stack.relay.enable = true;
+          };
+          relayAutoKeyPrivate = vssIn "/var/lib/private/tender-stack-relay" {
+            services.tender-stack.relay.enable = true;
+          };
+          relayManualKeyAllowed = vssIn "/var/lib/tender-stack-relay" {
+            services.tender-stack.relay = {
+              enable = true;
+              tunnel.privateKeyFile = "/run/secrets/relay.key";
+            };
+          };
+          relayClientAutoKey = vssIn "/var/lib/tender-stack-relay-client" {
+            services.tender-stack.relay-client = {
+              enable = true;
+              endpoint = "198.51.100.1:51820";
+              serverPublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+            };
+          };
+          relayClientAutoKeyPrivate = vssIn "/var/lib/private/tender-stack-relay-client" {
+            services.tender-stack.relay-client = {
+              enable = true;
+              endpoint = "198.51.100.1:51820";
+              serverPublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+            };
+          };
+          relayClientManualKeyAllowed = vssIn "/var/lib/tender-stack-relay-client" {
+            services.tender-stack.relay-client = {
+              enable = true;
+              endpoint = "198.51.100.1:51820";
+              serverPublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+              privateKeyFile = "/run/secrets/relay-client.key";
+            };
+          };
           s3SkipsOverlap = overlapMsgs {
             services.tender-stack = {
               regtest.enable = true;
@@ -1069,6 +1200,20 @@ let
         vmagentPrivate = [
           "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/private/tender-stack-vmagent: /var/lib/private/tender-stack-vmagent must be outside it, ideally on another disk."
         ];
+        relayAutoKey = [
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/tender-stack-relay: /var/lib/tender-stack-relay must be outside it, ideally on another disk."
+        ];
+        relayAutoKeyPrivate = [
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/private/tender-stack-relay: /var/lib/private/tender-stack-relay must be outside it, ideally on another disk."
+        ];
+        relayManualKeyAllowed = [ ];
+        relayClientAutoKey = [
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/tender-stack-relay-client: /var/lib/tender-stack-relay-client must be outside it, ideally on another disk."
+        ];
+        relayClientAutoKeyPrivate = [
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/private/tender-stack-relay-client: /var/lib/private/tender-stack-relay-client must be outside it, ideally on another disk."
+        ];
+        relayClientManualKeyAllowed = [ ];
         s3SkipsOverlap = [ ];
       };
     };

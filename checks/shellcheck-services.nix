@@ -122,6 +122,32 @@ let
               domain = "vss.example.test";
             };
           };
+          relay = {
+            enable = true;
+            tunnels.origin = {
+              publicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+              address = "198.51.100.2";
+              sniNames = [ "vss.example.test" ];
+              tcpForwards = [
+                {
+                  listenPort = 39735;
+                  targetPort = 39735;
+                }
+              ];
+            };
+          };
+          relay-client = {
+            enable = true;
+            interface = "wg-relay-cli";
+            endpoint = "relay.example.test:51820";
+            serverPublicKey = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=";
+            serverAddress = "198.51.100.1";
+            address = "198.51.100.3";
+            allowedTCPPorts = [
+              443
+              39735
+            ];
+          };
         };
         nscd = {
           enable = true;
@@ -170,6 +196,7 @@ let
     || lib.hasPrefix "psql-" name
     || lib.hasPrefix "ldk-server-cli-" name
     || lib.hasPrefix "ldk-server-export-seed-" name
+    || lib.hasPrefix "tender-stack-relay-" name
   ) eval.config.environment.systemPackages;
 
   execFile = pkgs.writeText "shellcheck-service-execs" (lib.concatStringsSep "\n" execLines);
@@ -258,6 +285,16 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-unit-script-regtest-payer-pre-start/bin/regtest-payer-pre-start'
     '*-proxy-await-binds'
     '*-tender-stack-proxy-cert-check'
+    '*-tender-stack-relay-key'
+    '*-tender-stack-relay-wg-up'
+    '*-tender-stack-relay-wg-down'
+    '*/bin/tender-stack-relay-pubkey'
+    '*-tender-stack-relay-client-key'
+    '*-tender-stack-relay-client-wg-up'
+    '*-tender-stack-relay-client-wg-down'
+    '*-tender-stack-relay-client-endpoint'
+    '*-tender-stack-relay-client-check'
+    '*/bin/tender-stack-relay-client-pubkey'
     '*-tender-stack-metrics-collect'
   )
 

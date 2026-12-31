@@ -87,7 +87,10 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
 
 - **Listener and firewall invariants (`nix/listener.nix`, `nix/address.nix`).**
   Every service binds loopback by default and opens zero firewall ports unless
-  `firewall.interfaces` names them. `bindAddress` (not `firewall.interfaces`)
+  `firewall.interfaces` names them, with one exception: `services.tender-stack.relay`
+  (when enabled) binds `0.0.0.0:443` and optional `[::]:443` for public SNI
+  passthrough while keeping `firewall.interfaces = [ ]` closed by default.
+  `bindAddress` (not `firewall.interfaces`)
   decides what a service binds. Address options accept IPv4 and non-link-local
   IPv6, rejecting IPv4-mapped IPv6 (`::ffff:0:0/96`) and unscoped link-local
   (`fe80::/10`). Under `firewall.managed = true` (default), binding beyond
@@ -128,7 +131,7 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
   (typically under `/run/secrets` via `sops-nix`) and never enter `/nix/store`,
   unit files, CLI arguments, scrape configs, or logs. Every secret path loaded
   via `LoadCredential=` (types in `nix/postgresql.nix`, `nix/proxy/module.nix`,
-  `nix/metrics/module.nix`, `nix/remote-bitcoind.nix`, and
+  `nix/metrics/module.nix`, `nix/remote-bitcoind.nix`, `nix/wireguard.nix`, and
   `nix/ldk-server/module.nix`) also rejects `%` characters to prevent systemd
   specifier expansion; `nix/bitcoind/module.nix` (which reads `passwordFile`
   in `ExecStartPre` rather than `LoadCredential=`) enforces paths outside
@@ -201,6 +204,76 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
   hourly `tender-stack-proxy-cert-check` unit (watched by `tender-stack status`)
   checks each ACME vhost's `cert.pem` against `minica` placeholders past grace
   and minimum remaining validity.
+- **VPS ingress relay and origin tunnel (`nix/relay/module.nix`,
+  `nix/relay-client/module.nix`, `nix/wireguard.nix`).** Both modules stay off
+  by default and manage their own WireGuard interface via dedicated
+  `DynamicUser` units with `CAP_NET_ADMIN` and atomic `0700`/`0600` key
+  generation (or an operator-supplied `privateKeyFile` loaded via
+  `LoadCredential=`), adding the interface to `networking.dhcpcd.denyInterfaces`
+  and emitting `systemd.network.networks` `Unmanaged = true`
+  when `networking.useNetworkd` or `systemd.network.enable` is enabled so
+  neither `dhcpcd` nor `systemd-networkd` touches tunnel addresses or routes. Each module installs a
+  pubkey helper (`tender-stack-relay-pubkey` and
+  `tender-stack-relay-client-pubkey`). Default tunnel MTU is `1280` bytes
+  (range `1280` to `1420`) to clear PPPoE and LTE/CGNAT paths without PMTUD
+  stalls.
+  - **Relay trust model and routing.** The relay terminates no TLS and holds
+    only its own WireGuard key. HAProxy inspects only cleartext TLS ClientHello
+    SNI on separate IPv4 (`0.0.0.0:443`) and optional IPv6 (`[::]:443 v6only`,
+    never dual-stack `v4v6`) frontends using one shared map file so SNI
+    rejection and routing cannot drift, rejecting unknown SNI, bare-IP TLS, and
+    non-TLS connections at the relay without crossing the tunnel. Matched HTTPS
+    streams forward over WireGuard with `send-proxy-v2` and `source
+    <tunnel.address>`. Raw `tcpForwards` forward without PROXY protocol (for
+    BOLT #8 Lightning P2P, which mutually authenticates the origin's static
+    `secp256k1` node key end-to-end) and default to IPv4-only (`enableIPv6 =
+    false`) with per-`/32` caps to defend LDK's 250 unchanneled peer cap; when
+    IPv6 is explicitly enabled on a raw TCP forward, a separate `v6only`
+    frontend layers per-`/64`, per-`/48`, and aggregate `ipv6MaxConns` caps.
+    Because DNS `A`/`AAAA` records point at the relay, passive relay privacy
+    stops an observer from reading TLS payloads, while active relay MITM via
+    HTTP-01 or TLS-ALPN-01 must be closed in DNS by publishing RFC 8657 CAA
+    records (`validationmethods=dns-01`, pinned to the origin's `accounturi`)
+    before pointing `A`/`AAAA` at the relay. Outbound connections initiated by
+    the origin still leave via the origin's own WAN IP.
+  - **Bidirectional `nftables` isolation and no-logging posture.** Both modules
+    require `networking.nftables.enable = true`. On the relay,
+    `inet tender-stack-relay` at `priority filter - 10` admits only
+    `established,related` input from the tunnel interface, sets `forward`
+    policy `drop`, and drops any output packet destined for a peer tunnel IP
+    leaving any interface other than the tunnel (preventing PROXY v2 client-IP
+    leaks off-tunnel when WireGuard is down); the relay also requires
+    `networking.firewall.logRefusedConnections`, `logRefusedPackets`, and
+    `logReversePathDrops` to stay `false`, omits HAProxy access logs, sets
+    `hard-stop-after 30s` so old HAProxy workers do not outlive reloads on
+    long-lived P2P sockets, opens public ports only on `firewall.interfaces`,
+    and enables `net.ipv4.tcp_syncookies = 1`. On the origin, `inet tender-stack-relay-client`
+    at `priority filter - 10` admits only `established,related` and declared
+    `allowedTCPPorts` from `serverAddress` to the origin's tunnel `address` on
+    the tunnel interface (dropping SSH, traffic addressed to LAN IPs, and any
+    globally opened ports), and drops all forwarding to or from the tunnel
+    interface even when `ip_forward = 1`; packets accepted there still traverse
+    NixOS's `nixos-fw`, so services must still name the tunnel interface in
+    `firewall.interfaces`. Evaluation rejects WireGuard UDP `tunnel.port`
+    collisions with declared `networking.wireguard.interfaces`,
+    `networking.wg-quick.interfaces`, or `systemd.network.netdevs` listeners,
+    and rejects relay TCP ports colliding with `services.openssh`.
+  - **Liveness checking.** Because the WireGuard setup unit uses
+    `RemainAfterExit = true`, `relay-client` installs a per-minute
+    `tender-stack-relay-client-check` timer and unit (watched by
+    `tender-stack status` alongside the WireGuard and HAProxy helper units)
+    that queries `wg show <iface> latest-handshakes` in the host network
+    namespace with `CAP_NET_ADMIN` and `AF_NETLINK`, failing once no handshake
+    occurs past `healthCheck.graceSeconds` (default `90` s, measured from a
+    stamp file written in `/run/tender-stack-relay-client-wg/created_at` when
+    the WireGuard unit starts) or the latest handshake ages past
+    `healthCheck.maxHandshakeAge` (default `300` s, required to exceed
+    `180 + persistentKeepalive`, WireGuard's `REJECT_AFTER_TIME` plus keepalive
+    interval). Both WireGuard units require `nftables.service` (not merely
+    want) and verify via `nft list table` that their isolation table referencing
+    the tunnel interface is loaded before bringing up the link, so neither a
+    failed start nor a failed `nftables.service` reload brings up an unfiltered
+    tunnel.
 - **Unit sandboxing and resolver masking (`nix/hardening.nix`,
   `nix/resolver-mask.nix`).** Service units inherit `nix/hardening.nix`
   (`ProtectSystem=strict`, `ProtectProc=invisible`, `ProcSubset=pid`,
@@ -210,7 +283,12 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
   exceptions: `tender-stack-node-exporter` sets `ProcSubset=all`, `rgs-<net>` sets
   `UMask=0027`, `regtest-export` sets `UMask=0022`, `tender-stack-metrics-collect` runs
   as root with `PrivateTmp`, `ProtectHome`, and `ProtectSystem=full`, and
-  `proxy` uses nixpkgs' `services.nginx` unit. Privileged `+` `ExecStartPre`
+  `proxy` uses nixpkgs' `services.nginx` unit. Relay `haproxy.service` merges
+  `nix/hardening.nix` while keeping `CAP_NET_BIND_SERVICE` and `AF_UNIX`, and
+  the WireGuard interface, endpoint-refresh, and handshake-check units run as
+  `DynamicUser` in the host network namespace with `CAP_NET_ADMIN` and
+  `AF_NETLINK` (plus `AF_INET`, `AF_INET6`, and `AF_UNIX` where endpoint DNS
+  resolution runs). Privileged `+` `ExecStartPre`
   commands export `HOME=/var/empty`, and PostgreSQL forces
   `dynamic_shared_memory_type = sysv` because `/dev/shm` is read-only. While
   any VSS or RGS network is enabled, `nix/resolver-mask.nix` masks `/run/nscd`,
@@ -295,7 +373,8 @@ drop-in, and point-in-time restores with `--type=time` need
 - **Non-overlapping repositories (`nix/backups.nix`).** POSIX `backup.directory`
   forbids `.` and `..` and fails evaluation if it overlaps `/tmp`, `/var/tmp`,
   `/run`, another cluster's repository, or any enabled service's state or blocks
-  directory (including `/var/lib/private/*`, `tender-stack-vmagent`, and auto-generated
+  directory (including `/var/lib/private/*`, `tender-stack-vmagent`,
+  auto-generated `relay` and `relay-client` key directories, and auto-generated
   `ldk-server` RPC password paths).
 - **WAL conversion and disk mounts.** To convert a cluster made with another
   WAL segment size, stop PostgreSQL cleanly, run `pg_resetwal --wal-segsize=1`,
@@ -467,6 +546,37 @@ network before starting any `vss-server-<net>`.
   `acme-order-renew-<domain>.service` is not watched by `tender-stack status`)
   and failed renewals (which `acme-order-renew-<domain>.service` masks via
   `is_expiration_skippable` until expiry approaches).
+- **VPS relay and origin tunnel (`nix/relay/module.nix`,
+  `nix/relay-client/module.nix`).** After a relay reboot, the relay has no peer
+  endpoint until the origin initiates the next WireGuard handshake (up to
+  WireGuard's key-expiry plus `persistentKeepalive` window, bounded under
+  `maxHandshakeAge = 300` s; restarting `tender-stack-relay-client-wg`
+  reconnects immediately). Updating `services.tender-stack.relay.tunnels`
+  restarts `tender-stack-relay-wg.service` (recreating the WireGuard link and
+  dropping learned origin endpoints) and reloads `haproxy.service`
+  (`hard-stop-after 30s`), leaving active origins disconnected until their next
+  handshake (up to 180 s plus `persistentKeepalive`, or immediately on
+  restarting `tender-stack-relay-client-wg`). Interface options require a `wg`
+  prefix, setup and teardown refuse to replace a pre-existing link without the
+  unit's interface alias, and evaluation rejects naming a relay
+  `firewall.interfaces` NIC, an existing `networking.interfaces`,
+  `networking.wireguard.interfaces`, `networking.wg-quick.interfaces`, or
+  `systemd.network.netdevs` entry, an origin `endpoint` matching inner tunnel
+  addresses, any relay TCP port (`443` or `tcpForwards`) colliding with
+  `services.openssh` (`ports` or `listenAddresses`), or enabling `relay`
+  alongside `proxy` on the same host. Relay host `sshd` still logs admin connections and
+  should be restricted to an admin interface or allowlist. `ldk-server` aborts
+  startup if its bind address is missing, so origins behind `relay-client` must
+  keep `ldk-server` bound to `0.0.0.0` (filtering via `firewall.interfaces`)
+  rather than binding the tunnel IP directly. On origins whose `endpoint` uses
+  a DNS hostname, `tender-stack-relay-client-wg` brings up the interface and
+  peer immediately without blocking boot or switches, while a separate
+  `Type=simple` `tender-stack-relay-client-endpoint` unit resolves the hostname
+  after `network-online.target` and retries indefinitely via systemd
+  (`RestartSec=30`, `StartLimitIntervalSec=0`) on both transient and permanent
+  DNS failures (since `wg`'s `WG_ENDPOINT_RESOLUTION_RETRIES` stops on
+  `EAI_NONAME`, `EAI_FAIL`, and `EAI_NODATA`), re-resolving every
+  `endpointRefreshSeconds` when positive.
 - **Status and metrics (`nix/metrics/module.nix`).** `tender-stack-node-exporter`
   disables `timex` because `adjtimex` sits in `@clock` (`@privileged`).
   `tender-stack-vmagent` raises `maxDiskUsagePerUrl` below 512 MiB to its 512 MiB floor
@@ -500,6 +610,7 @@ network before starting any `vss-server-<net>`.
 | RGS | v1-only snapshots, `static-web-server`, host web server inside RGS, `testnet4` | v1 lacks BOLT 12 node details. nginx `try_files` rewrites `/<timestamp>` cleanly. Using the host web server inside RGS would mutate another service's config and make every host repeat the rewrite (solved opt-in by `nixosModules.proxy`). Pinned RGS panics on `testnet4`. |
 | Regtest | Named `ldk-server` instances for payer, mining to payer | Named instances complicate all `ldk-server` options for one test node. Clients fund via `bitcoind` wallet RPCs. |
 | Proxy | Embedding nginx and ACME in service modules, shared port 80 and 443 blocks, disabling TLS or store TLS keys | Couples services, risks plaintext serving or Esplora URL logging, and exposes private keys. |
+| VPS ingress | VPS TLS termination, Cloudflare Tunnel, L3 `nftables` DNAT for Lightning P2P, `networking.wireguard` with `generatePrivateKeyFile` | VPS or CDN TLS termination exposes Esplora queries and 24-hour-replayable VSS auth headers, and Cloudflare Tunnel cannot carry raw TCP Lightning P2P. L3 DNAT weakens `forward policy drop` and needs origin policy routing while LDK applies no per-IP peer limit. NixOS `networking.wireguard` forbids `generatePrivateKeyFile` under `networking.useNetworkd = true` and creates `0755` parent directories non-atomically. |
 | Hardening | Mounting `/proc` with `hidepid` | Restricts the entire host, which is separate from unit sandboxing. |
 | Status and metrics | `OnFailure=` unit alerting, HTTP listener in `tender-stack status`, Prometheus server on the host | No local alert consumer exists. `node_exporter` textfile collector serves host and LSP metrics. Storing history on the monitored host fails with that host. |
 

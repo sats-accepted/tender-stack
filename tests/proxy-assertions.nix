@@ -585,10 +585,10 @@ let
           "services.tender-stack.proxy.proxyProtocol.bindAddresses cannot contain wildcard address(es) (0.0.0.0, ::): name explicit tunnel or interface address(es)."
         ];
         sameFamilyV4WildcardCollapse = [
-          "services.tender-stack.proxy.bindAddresses cannot contain IPv4 wildcard 0.0.0.0 while services.tender-stack.proxy.proxyProtocol.bindAddresses names IPv4 address(es): wildcard collapse would drop proxy_protocol."
+          "services.tender-stack.proxy.bindAddresses cannot contain IPv4 wildcard 0.0.0.0 while services.tender-stack.proxy.proxyProtocol.bindAddresses names IPv4 address(es) (wildcard collapse would drop proxy_protocol): list explicit LAN and tunnel IPv4 addresses in bindAddresses instead of 0.0.0.0."
         ];
         sameFamilyV6WildcardCollapse = [
-          "services.tender-stack.proxy.bindAddresses cannot contain IPv6 wildcard :: while services.tender-stack.proxy.proxyProtocol.bindAddresses names IPv6 address(es): wildcard collapse would drop proxy_protocol."
+          "services.tender-stack.proxy.bindAddresses cannot contain IPv6 wildcard :: while services.tender-stack.proxy.proxyProtocol.bindAddresses names IPv6 address(es) (wildcard collapse would drop proxy_protocol): list explicit LAN and tunnel IPv6 addresses in bindAddresses instead of ::."
         ];
         crossFamilyWildcardAllowed = [ ];
         wildcardTrustedProxy = [
@@ -1268,6 +1268,14 @@ pkgs.runCommand "proxy-assertions"
           echo "proxyProtocol listener unexpectedly opened port 80" >&2
           exit 1
         fi
+        grep -qF 'port 80 reachability for /.well-known/acme-challenge/' ${http01Cfg.systemd.services.tender-stack-proxy-cert-check.serviceConfig.ExecStart}
+        if grep -qF 'acme.environmentFile' ${http01Cfg.systemd.services.tender-stack-proxy-cert-check.serviceConfig.ExecStart}; then
+          echo "HTTP-01 cert-check unexpectedly referenced acme.environmentFile" >&2
+          exit 1
+        fi
+        grep -qF 'services.tender-stack.proxy.acme.environmentFile' ${dns01Cfg.systemd.services.tender-stack-proxy-cert-check.serviceConfig.ExecStart}
+        grep -qF 'then run systemctl start acme-order-renew-$domain.service' ${dns01Cfg.systemd.services.tender-stack-proxy-cert-check.serviceConfig.ExecStart}
+        grep -qF 'failed to parse certificate ($cert); inspect journalctl -u acme-order-renew-$domain.service and run systemctl start acme-order-renew-$domain.service' ${dns01Cfg.systemd.services.tender-stack-proxy-cert-check.serviceConfig.ExecStart}
         touch $out
       ''
     else

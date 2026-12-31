@@ -286,6 +286,12 @@ let
       minValidDays = cfg.acme.certCheckMinValidDays;
       minValidSeconds = minValidDays * 86400;
       graceSeconds = cfg.acme.certCheckGraceSeconds;
+      challengeHint =
+        if isDns01 then
+          "check DNS CAA records and services.tender-stack.proxy.acme.environmentFile"
+        else
+          "check port 80 reachability for /.well-known/acme-challenge/ and DNS CAA records";
+      renewHint = if isDns01 then "DNS-01 credentials or CAA" else "port 80 HTTP-01 reachability or CAA";
       certChecks = concatMapStringsSep "\n" (
         entry:
         "check_cert ${escapeShellArg entry.domain} ${escapeShellArg "${config.security.acme.certs.${entry.domain}.directory}/cert.pem"}"
@@ -298,6 +304,8 @@ let
       min_valid_days=${toString minValidDays}
       min_valid_seconds=${toString minValidSeconds}
       grace_seconds=${toString graceSeconds}
+      challenge_hint=${escapeShellArg challengeHint}
+      renew_hint=${escapeShellArg renewHint}
       now=$(${getExe' pkgs.coreutils "date"} +%s)
       failed=0
 
@@ -305,20 +313,20 @@ let
         local domain=$1 cert=$2 issuer mtime age enddate
 
         if [ ! -r "$cert" ] || [ ! -s "$cert" ]; then
-          echo "tender-stack-proxy-cert-check: $domain: certificate missing or unreadable ($cert)" >&2
+          echo "tender-stack-proxy-cert-check: $domain: certificate missing or unreadable ($cert); inspect journalctl -u acme-$domain.service and acme-order-renew-$domain.service, $challenge_hint, then run systemctl start acme-order-renew-$domain.service (or systemctl restart acme-$domain.service before first issuance)" >&2
           failed=1
           return
         fi
 
         if ! issuer=$("$openssl_bin" x509 -in "$cert" -noout -issuer); then
-          echo "tender-stack-proxy-cert-check: $domain: failed to parse certificate ($cert)" >&2
+          echo "tender-stack-proxy-cert-check: $domain: failed to parse certificate ($cert); inspect journalctl -u acme-order-renew-$domain.service and run systemctl start acme-order-renew-$domain.service (or systemctl restart acme-$domain.service for a bootstrap placeholder)" >&2
           failed=1
           return
         fi
 
         if [[ ''${issuer,,} == *minica* ]]; then
           if ! mtime=$(${getExe' pkgs.coreutils "stat"} -L -c %Y "$cert"); then
-            echo "tender-stack-proxy-cert-check: $domain: failed to stat placeholder certificate ($cert)" >&2
+            echo "tender-stack-proxy-cert-check: $domain: failed to stat placeholder certificate ($cert); inspect permissions on $(${getExe' pkgs.coreutils "dirname"} "$cert") and journalctl -u acme-$domain.service" >&2
             failed=1
             return
           fi
@@ -327,14 +335,14 @@ let
             echo "tender-stack-proxy-cert-check: $domain: minica placeholder within grace (''${age}s < ''${grace_seconds}s)"
             return
           fi
-          echo "tender-stack-proxy-cert-check: $domain: certificate is still a minica placeholder after ''${age}s (grace ''${grace_seconds}s)" >&2
+          echo "tender-stack-proxy-cert-check: $domain: certificate is still a minica placeholder (self-signed bootstrap cert) after ''${age}s (grace ''${grace_seconds}s); inspect journalctl -u acme-order-renew-$domain.service, $challenge_hint, and run systemctl start acme-order-renew-$domain.service once fixed" >&2
           failed=1
           return
         fi
 
         if ! "$openssl_bin" x509 -in "$cert" -noout -checkend "$min_valid_seconds" >/dev/null; then
           enddate=$("$openssl_bin" x509 -in "$cert" -noout -enddate || echo "unknown")
-          echo "tender-stack-proxy-cert-check: $domain: certificate expires within ''${min_valid_days}d ($enddate)" >&2
+          echo "tender-stack-proxy-cert-check: $domain: certificate expires within ''${min_valid_days}d ($enddate); inspect journalctl -u acme-order-renew-$domain.service and run systemctl start acme-order-renew-$domain.service after fixing $renew_hint" >&2
           failed=1
           return
         fi
@@ -769,11 +777,11 @@ in
       }
       {
         assertion = !cfg.proxyProtocol.enable || !(hasV4Wildcard && explicitProxyProtocolHasV4);
-        message = "services.tender-stack.proxy.bindAddresses cannot contain IPv4 wildcard 0.0.0.0 while services.tender-stack.proxy.proxyProtocol.bindAddresses names IPv4 address(es): wildcard collapse would drop proxy_protocol.";
+        message = "services.tender-stack.proxy.bindAddresses cannot contain IPv4 wildcard 0.0.0.0 while services.tender-stack.proxy.proxyProtocol.bindAddresses names IPv4 address(es) (wildcard collapse would drop proxy_protocol): list explicit LAN and tunnel IPv4 addresses in bindAddresses instead of 0.0.0.0.";
       }
       {
         assertion = !cfg.proxyProtocol.enable || !(hasV6Wildcard && explicitProxyProtocolHasV6);
-        message = "services.tender-stack.proxy.bindAddresses cannot contain IPv6 wildcard :: while services.tender-stack.proxy.proxyProtocol.bindAddresses names IPv6 address(es): wildcard collapse would drop proxy_protocol.";
+        message = "services.tender-stack.proxy.bindAddresses cannot contain IPv6 wildcard :: while services.tender-stack.proxy.proxyProtocol.bindAddresses names IPv6 address(es) (wildcard collapse would drop proxy_protocol): list explicit LAN and tunnel IPv6 addresses in bindAddresses instead of ::.";
       }
       {
         assertion = !cfg.proxyProtocol.enable || wildcardTrustedProxies == [ ];

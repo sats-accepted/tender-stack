@@ -176,9 +176,10 @@ writes `tender-stack.toml` alone (`-` for stdout).
   `virtualisation.vmVariant`, never `bitcoind` RPC, `ldk-server` gRPC, or
   metrics. `vm.nix` binds unproxied client services (and the proxy, when
   enabled) to `0.0.0.0`, opens `eth0`, disables `proxy.proxyProtocol` (clearing
-  `trustedProxies`), and raises `proxy.acme.certCheckGraceSeconds` to one year
-  in the VM variant (overriding host settings in the VM alone) so forwarded
-  traffic reaches them and offline `minica` placeholders do not stall
+  `trustedProxies`), disables `relay-client`, and raises
+  `proxy.acme.certCheckGraceSeconds` to one year in the VM variant (overriding
+  host settings in the VM alone) so forwarded traffic reaches them and offline
+  `minica` placeholders or unreachable remote relays do not stall
   `tender-stack bootstrap`.
 - **Files and git.** Written files are `0644`, created directories `0755`.
   Unless `--no-git` is set, runs `git init -b main` when `.git` is absent and

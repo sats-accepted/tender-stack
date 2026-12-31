@@ -15,6 +15,8 @@ desktop and a dedicated host run the same configuration.
 | Esplora | [Blockstream/electrs](https://github.com/Blockstream/electrs), new-index | `nixosModules.esplora` | [architecture](specs/architecture.md) | Esplora clients on the LAN (ldk-node) |
 | Regtest network | the modules above, on regtest | `nixosModules.regtest` | [architecture](specs/architecture.md) | a client's end-to-end tests |
 | Proxy | `nginx` + `security.acme` (nixpkgs) | `nixosModules.proxy` | [architecture](specs/architecture.md) | TLS clients reaching VSS, Esplora, or RGS |
+| VPS ingress relay | `haproxy` + `wireguard-tools` (nixpkgs) | `nixosModules.relay` | [architecture](specs/architecture.md) | external HTTPS and Lightning P2P clients reaching a tunnelled origin |
+| Origin relay client | `wireguard-tools` + `nftables` (nixpkgs) | `nixosModules.relay-client` | [architecture](specs/architecture.md) | origins behind NAT or CGNAT connecting outbound to `nixosModules.relay` |
 | Host hardening | `dbus-broker` policy (nixpkgs) | `nixosModules.security` | [architecture](specs/architecture.md) | hosts running the services |
 | Profiles | the modules above | `nixosModules.profiles` | [architecture](specs/architecture.md) | hosts running the services |
 | Status | `tender-stack status`, which reads systemd and the services | `nixosModules.status` | [deployment-and-bootstrap](specs/deployment-and-bootstrap.md) | operators and monitors |

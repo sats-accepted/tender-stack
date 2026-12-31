@@ -456,6 +456,16 @@
             module = self.nixosModules.proxy;
           };
 
+          relay-assertions = import ./tests/relay-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.relay;
+          };
+
+          relay-client-assertions = import ./tests/relay-client-assertions.nix {
+            inherit pkgs;
+            module = self.nixosModules.relay-client;
+          };
+
           security-assertions = import ./tests/security-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.security;
@@ -760,6 +770,8 @@
             self.nixosModules.metrics
             self.nixosModules.profiles
             self.nixosModules.proxy
+            self.nixosModules.relay
+            self.nixosModules.relay-client
             self.nixosModules.rgs
             self.nixosModules.regtest
             self.nixosModules.security
@@ -856,6 +868,18 @@
             self.nixosModules.vss-server
             ./nix/proxy/module.nix
           ];
+        };
+
+        relay = {
+          _file = ./nix/relay/module.nix;
+          key = "tender-stack#relay";
+          imports = [ ./nix/relay/module.nix ];
+        };
+
+        relay-client = {
+          _file = ./nix/relay-client/module.nix;
+          key = "tender-stack#relay-client";
+          imports = [ ./nix/relay-client/module.nix ];
         };
 
         rgs = {

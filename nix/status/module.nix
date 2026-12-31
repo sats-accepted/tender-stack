@@ -69,6 +69,9 @@ let
       net: _: [ (daemon "ldk-server" net "ldk-server-${net}" { cli = bin "ldk-server-cli-${net}"; }) ]
     )
     ++ optional (stack.proxy.enable or false) (helper "nginx")
+    ++ optional (stack.relay.enable or false) (helper "haproxy")
+    ++ optional (stack.relay.enable or false) (helper "tender-stack-relay-wg")
+    ++ optional (stack.relay-client.enable or false) (helper "tender-stack-relay-client-wg")
     # tender-stack-metrics-collect runs this report, so watching it would report its own failure as the host's.
     ++ optional (stack.metrics.enable or false) (helper "tender-stack-node-exporter")
     ++ optional ((stack.metrics.enable or false) && (stack.metrics.vmagent.enable or false)) (
@@ -94,7 +97,8 @@ let
     ++ perNetwork "rgs" (
       net: c: backupPairs "rgs-${net}-postgresql" c ++ [ (pair "rgs-${net}-freshness-check") ]
     )
-    ++ optional (proxyOn && (stack.proxy.acme.enable or false)) (pair "tender-stack-proxy-cert-check");
+    ++ optional (proxyOn && (stack.proxy.acme.enable or false)) (pair "tender-stack-proxy-cert-check")
+    ++ optional (stack.relay-client.enable or false) (pair "tender-stack-relay-client-check");
 
   pairingNetworks = lib.sort (a: b: a < b) (
     lib.unique (

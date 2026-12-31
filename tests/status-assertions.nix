@@ -128,6 +128,42 @@ let
         }).checks;
       expected = pairs [ "tender-stack-proxy-cert-check" ];
     };
+    testRelayAndRelayClientWatched = {
+      expr =
+        let
+          relayManifest = manifestOf {
+            services.tender-stack = {
+              status.enable = true;
+              relay.enable = true;
+            };
+          };
+          clientManifest = manifestOf {
+            services.tender-stack = {
+              status.enable = true;
+              relay-client = {
+                enable = true;
+                endpoint = "198.51.100.1:51820";
+                serverPublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+              };
+            };
+          };
+        in
+        {
+          relayDaemons = services (map (d: d.unit) relayManifest.daemons);
+          relayChecks = relayManifest.checks;
+          clientDaemons = services (map (d: d.unit) clientManifest.daemons);
+          clientChecks = clientManifest.checks;
+        };
+      expected = {
+        relayDaemons = [
+          "haproxy"
+          "tender-stack-relay-wg"
+        ];
+        relayChecks = [ ];
+        clientDaemons = [ "tender-stack-relay-client-wg" ];
+        clientChecks = pairs [ "tender-stack-relay-client-check" ];
+      };
+    };
     testOptionalUnitsLeftOut = {
       expr = {
         daemons = services (map (d: d.unit) bare.daemons);

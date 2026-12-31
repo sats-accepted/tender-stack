@@ -49,6 +49,7 @@ in
         };
         acme.certCheckGraceSeconds = lib.mkVMOverride (365 * 86400);
       };
+      relay-client.enable = lib.mkVMOverride false;
     };
   };
 }

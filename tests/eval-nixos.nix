@@ -45,12 +45,16 @@ let
       "services/networking/dhcpcd.nix"
       "services/networking/firewall.nix"
       "services/networking/firewalld/default.nix"
+      "services/networking/haproxy.nix"
       "services/networking/iwd.nix"
       "services/networking/modemmanager.nix"
       "services/networking/mstpd.nix"
       "services/networking/networkmanager.nix"
       "services/networking/nftables.nix"
       "services/networking/ssh/sshd.nix"
+      "services/networking/wg-quick.nix"
+      "services/networking/wireguard-networkd.nix"
+      "services/networking/wireguard.nix"
       "services/networking/wpa_supplicant.nix"
       "services/security/kanidm.nix"
       "services/system/dbus.nix"
@@ -60,6 +64,8 @@ let
       "services/web-servers/nginx/default.nix"
       "system/activation/activatable-system.nix"
       "system/activation/activation-script.nix"
+      "system/activation/bootspec.nix"
+      "system/activation/nixos-init.nix"
       "system/activation/pre-switch-check.nix"
       "system/activation/switchable-system.nix"
       "system/activation/top-level.nix"
@@ -85,7 +91,8 @@ let
     ++ [
       {
         _module.args.pkgs = pkgs;
-        # Override security/pam.nix mkDefault references to locker modules not imported here.
+        # Override security/pam.nix and programs/ssh.nix mkDefault references to modules not imported here.
+        programs.ssh.setXAuthLocation = false;
         security.pam.services = {
           i3lock.enable = false;
           i3lock-color.enable = false;
