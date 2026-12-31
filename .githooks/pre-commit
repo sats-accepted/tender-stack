@@ -11,7 +11,7 @@ repo_root=$(git rev-parse --show-toplevel)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/tools/target}/pre-commit"
 
 has_tools=1
-for tool in just nixfmt statix deadnix shellcheck cargo rustfmt cargo-clippy; do
+for tool in just nixfmt statix deadnix shellcheck cargo rustfmt cargo-clippy cargo-deny; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         has_tools=0
         break

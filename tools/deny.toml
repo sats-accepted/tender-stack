@@ -1,0 +1,27 @@
+# Advisories and yanked crates require network access; offline checks run bans, licenses, and sources.
+
+[graph]
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+]
+all-features = true
+
+[advisories]
+yanked = "deny"
+
+[bans]
+multiple-versions = "warn"
+
+[licenses]
+allow = [
+  "MIT",
+  "Apache-2.0",
+  # unicode-ident
+  "Unicode-3.0",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = []

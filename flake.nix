@@ -86,37 +86,6 @@
             root = ./.;
             fileset = lib.fileset.fileFilter (file: file.hasExt "nix") ./.;
           };
-          runVMTest =
-            test:
-            pkgs.testers.runNixOSTest {
-              imports = [
-                test
-                { defaults.virtualisation.cores = lib.mkDefault 4; }
-              ];
-            };
-          deploymentTests = import ./tests/deployment.nix {
-            module = self.nixosModules.default;
-            upstreamPackage = self.packages.${system}.ldk-server-upstream;
-          };
-          bootstrapTests = import ./tests/bootstrap.nix {
-            module = self.nixosModules.deployment;
-            ldkServer = self.nixosModules.ldk-server;
-          };
-          # tender-lsp-3 requires the fork's splice keys in [liquidity.lsps2_service].
-          ldkServerPrevious = pkgs.callPackage ./nix/ldk-server/package.nix {
-            src = ldk-server-previous;
-            version = "0.1.0-unstable-2026-12-15";
-            cargoHash = "sha256-plrq3f7noN/X41qrutSu3THVh/S3nypN5DeEg0rxP64=";
-            homepage = "https://github.com/amackillop/ldk-server";
-            lsps2Service = true;
-            lsps2Splice = true;
-          };
-          vssServerPrevious = pkgs.callPackage ./nix/vss-server/package.nix {
-            src = vss-server-previous;
-            version = "0.1.0-alpha.0-unstable-2026-10-14";
-            cargoHash = "sha256-RAXVVZa1xYjHC7aRyjl/Xbg/GNbHfJN6HZmLiuL0m+c=";
-            homepage = "https://github.com/lightningdevkit/vss-server";
-          };
         in
         {
           address-tests = import ./checks/address-tests.nix { inherit pkgs; };
@@ -139,12 +108,6 @@
             inherit pkgs;
             module = self.nixosModules.metrics;
           };
-
-          metrics = runVMTest (import ./tests/metrics.nix { module = self.nixosModules.default; });
-
-          ipv6-listeners = runVMTest (
-            import ./tests/ipv6-listeners.nix { module = self.nixosModules.default; }
-          );
 
           # Builds the patched bitcoind, which flake check alone only evaluates; stock Core refuses its flag.
           bitcoind-mutinynet =
@@ -195,8 +158,6 @@
                 touch $out
               '';
 
-          bitcoind = runVMTest (import ./tests/bitcoind.nix { module = self.nixosModules.bitcoind; });
-
           # A database written under one RocksDB may fail late under another.
           blockstream-electrs =
             pkgs.runCommand "blockstream-electrs-rocksdb"
@@ -220,20 +181,6 @@
                 touch $out
               '';
 
-          deployment-private = runVMTest deploymentTests.private;
-
-          deployment-routing = runVMTest deploymentTests.routing;
-
-          deployment-wallet = runVMTest deploymentTests.wallet;
-
-          deployment-full-lsp = runVMTest deploymentTests.full-lsp;
-
-          bootstrap-full-lsp = runVMTest bootstrapTests.full-lsp;
-
-          bootstrap-edge = runVMTest bootstrapTests.edge;
-
-          bootstrap-wallet = runVMTest bootstrapTests.wallet;
-
           deployment-assertions = import ./tests/deployment-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.deployment;
@@ -251,10 +198,6 @@
           shellcheck-services = import ./checks/shellcheck-services.nix {
             inherit self pkgs;
           };
-
-          esplora-regtest = runVMTest (
-            import ./tests/esplora-regtest.nix { module = self.nixosModules.esplora; }
-          );
 
           # Checks that nixpkgs' Fulcrum speaks the protocol range specs/upstream-evidence.md records.
           fulcrum =
@@ -344,49 +287,10 @@
                 touch $out
               '';
 
-          ldk-server-regtest = runVMTest (
-            import ./tests/ldk-server.nix { module = self.nixosModules.ldk-server; }
-          );
-
-          ldk-server-lsps2 = runVMTest (
-            import ./tests/ldk-server-lsps2.nix {
-              module = self.nixosModules.ldk-server;
-              package = self.packages.${system}.ldk-server;
-            }
-          );
-
-          ldk-server-upstream-regtest = runVMTest (
-            import ./tests/ldk-server-upstream.nix {
-              module = self.nixosModules.ldk-server;
-              package = self.packages.${system}.ldk-server-upstream;
-            }
-          );
-
-          ldk-server-upgrade = runVMTest (
-            import ./tests/ldk-server-upgrade.nix {
-              module = self.nixosModules.ldk-server;
-              package = self.packages.${system}.ldk-server;
-              previous = ldkServerPrevious;
-            }
-          );
-
-          ldk-server-compat = runVMTest (
-            import ./tests/ldk-server-compat.nix {
-              bitcoindModule = self.nixosModules.bitcoind;
-              fork = self.packages.${system}.ldk-server;
-              upstream = self.packages.${system}.ldk-server-upstream;
-              previous = ldkServerPrevious;
-            }
-          );
-
           ldk-server-assertions = import ./tests/ldk-server-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.ldk-server;
           };
-
-          ldk-server-lan = runVMTest (
-            import ./tests/ldk-server-lan.nix { module = self.nixosModules.ldk-server; }
-          );
 
           # Builds RGS; an unknown network is its first panic, before any connection.
           rapid-gossip-sync-server =
@@ -404,26 +308,10 @@
             module = self.nixosModules.bitcoind;
           };
 
-          bitcoind-lan = runVMTest (import ./tests/bitcoind-lan.nix { module = self.nixosModules.bitcoind; });
-
           fulcrum-assertions = import ./tests/fulcrum-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.fulcrum;
           };
-
-          fulcrum-lan = runVMTest (import ./tests/fulcrum-lan.nix { module = self.nixosModules.fulcrum; });
-
-          fulcrum-mainnet = runVMTest (
-            import ./tests/fulcrum-mainnet.nix { module = self.nixosModules.fulcrum; }
-          );
-
-          fulcrum-regtest = runVMTest (
-            import ./tests/fulcrum-regtest.nix { module = self.nixosModules.fulcrum; }
-          );
-
-          rgs = runVMTest (import ./tests/rgs.nix { module = self.nixosModules.rgs; });
-
-          regtest = runVMTest (import ./tests/regtest.nix { module = self.nixosModules.regtest; });
 
           regtest-vm-ports =
             pkgs.runCommand "regtest-vm-ports"
@@ -567,13 +455,6 @@
             module = self.nixosModules.proxy;
           };
 
-          proxy = runVMTest (
-            import ./tests/proxy.nix {
-              module = self.nixosModules.proxy;
-              statusModule = self.nixosModules.status;
-            }
-          );
-
           security-assertions = import ./tests/security-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.security;
@@ -585,16 +466,10 @@
             profiles = self.nixosModules.profiles;
           };
 
-          profiles = runVMTest (import ./tests/profiles.nix { module = self.nixosModules.profiles; });
-
           status-assertions = import ./tests/status-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.default;
           };
-
-          status = runVMTest (import ./tests/status.nix { module = self.nixosModules.profiles; });
-
-          security = runVMTest (import ./tests/security.nix { module = self.nixosModules.security; });
 
           regtest-assertions = import ./tests/regtest-assertions.nix {
             inherit pkgs;
@@ -607,43 +482,34 @@
             vss = self.nixosModules.vss-server;
           };
 
-          rgs-lan = runVMTest (import ./tests/rgs-lan.nix { module = self.nixosModules.rgs; });
-
-          remote-bitcoind = runVMTest (
-            import ./tests/remote-bitcoind.nix { module = self.nixosModules.default; }
-          );
-
-          vss-server = runVMTest (import ./tests/vss-server.nix { module = self.nixosModules.vss-server; });
-
-          vss-server-lease = runVMTest (
-            import ./tests/vss-server-lease.nix {
-              module = self.nixosModules.vss-server;
-              package = self.packages.${system}.vss-server;
-              previous = vssServerPrevious;
-            }
-          );
-
-          vss-server-backup = runVMTest (
-            import ./tests/vss-server-backup.nix { module = self.nixosModules.vss-server; }
-          );
-
-          vss-server-backup-s3 = runVMTest (
-            import ./tests/vss-server-backup-s3.nix { module = self.nixosModules.vss-server; }
-          );
-
           vss-server-assertions = import ./tests/vss-server-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.vss-server;
           };
 
-          vss-server-lan = runVMTest (
-            import ./tests/vss-server-lan.nix { module = self.nixosModules.vss-server; }
-          );
-
           init-roundtrip = import ./checks/init-roundtrip.nix {
             inherit pkgs;
             inherit (self.packages.${system}) tender-stack;
           };
+
+          # Offline check only: advisories require network access.
+          tender-stack-deny =
+            let
+              craneLib = crane.mkLib pkgs;
+              inherit (self.packages.${system}.tender-stack.passthru) cargoVendorDir;
+            in
+            craneLib.cargoDeny {
+              pname = "tender-stack";
+              inherit (self.packages.${system}.tender-stack) version;
+              inherit cargoVendorDir;
+              src = lib.fileset.toSource {
+                root = ./tools;
+                fileset = lib.fileset.unions [
+                  (craneLib.fileset.commonCargoSources ./tools)
+                  ./tools/deny.toml
+                ];
+              };
+            };
 
           tender-stack-lint =
             let
@@ -701,6 +567,167 @@
           # Evaluates the scanned host, assertions included, without building it.
           cve-scan-eval = pkgs.writeText "cve-scan-eval" (
             builtins.unsafeDiscardStringContext self.nixosConfigurations.cve-scan.config.system.build.toplevel.drvPath
+          );
+        }
+      );
+
+      nixosTests = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          runVMTest =
+            test:
+            pkgs.testers.runNixOSTest {
+              imports = [
+                test
+                { defaults.virtualisation.cores = lib.mkDefault 4; }
+              ];
+            };
+          deploymentTests = import ./tests/deployment.nix {
+            module = self.nixosModules.default;
+            upstreamPackage = self.packages.${system}.ldk-server-upstream;
+          };
+          bootstrapTests = import ./tests/bootstrap.nix {
+            module = self.nixosModules.deployment;
+            ldkServer = self.nixosModules.ldk-server;
+          };
+          # tender-lsp-3 requires the fork's splice keys in [liquidity.lsps2_service].
+          ldkServerPrevious = pkgs.callPackage ./nix/ldk-server/package.nix {
+            src = ldk-server-previous;
+            version = "0.1.0-unstable-2026-12-15";
+            cargoHash = "sha256-plrq3f7noN/X41qrutSu3THVh/S3nypN5DeEg0rxP64=";
+            homepage = "https://github.com/amackillop/ldk-server";
+            lsps2Service = true;
+            lsps2Splice = true;
+          };
+          vssServerPrevious = pkgs.callPackage ./nix/vss-server/package.nix {
+            src = vss-server-previous;
+            version = "0.1.0-alpha.0-unstable-2026-10-14";
+            cargoHash = "sha256-RAXVVZa1xYjHC7aRyjl/Xbg/GNbHfJN6HZmLiuL0m+c=";
+            homepage = "https://github.com/lightningdevkit/vss-server";
+          };
+        in
+        {
+          metrics = runVMTest (import ./tests/metrics.nix { module = self.nixosModules.default; });
+
+          ipv6-listeners = runVMTest (
+            import ./tests/ipv6-listeners.nix { module = self.nixosModules.default; }
+          );
+
+          bitcoind = runVMTest (import ./tests/bitcoind.nix { module = self.nixosModules.bitcoind; });
+
+          deployment-private = runVMTest deploymentTests.private;
+
+          deployment-routing = runVMTest deploymentTests.routing;
+
+          deployment-wallet = runVMTest deploymentTests.wallet;
+
+          deployment-full-lsp = runVMTest deploymentTests.full-lsp;
+
+          bootstrap-full-lsp = runVMTest bootstrapTests.full-lsp;
+
+          bootstrap-edge = runVMTest bootstrapTests.edge;
+
+          bootstrap-wallet = runVMTest bootstrapTests.wallet;
+
+          esplora-regtest = runVMTest (
+            import ./tests/esplora-regtest.nix { module = self.nixosModules.esplora; }
+          );
+
+          ldk-server-regtest = runVMTest (
+            import ./tests/ldk-server.nix { module = self.nixosModules.ldk-server; }
+          );
+
+          ldk-server-lsps2 = runVMTest (
+            import ./tests/ldk-server-lsps2.nix {
+              module = self.nixosModules.ldk-server;
+              package = self.packages.${system}.ldk-server;
+            }
+          );
+
+          ldk-server-upstream-regtest = runVMTest (
+            import ./tests/ldk-server-upstream.nix {
+              module = self.nixosModules.ldk-server;
+              package = self.packages.${system}.ldk-server-upstream;
+            }
+          );
+
+          ldk-server-upgrade = runVMTest (
+            import ./tests/ldk-server-upgrade.nix {
+              module = self.nixosModules.ldk-server;
+              package = self.packages.${system}.ldk-server;
+              previous = ldkServerPrevious;
+            }
+          );
+
+          ldk-server-compat = runVMTest (
+            import ./tests/ldk-server-compat.nix {
+              bitcoindModule = self.nixosModules.bitcoind;
+              fork = self.packages.${system}.ldk-server;
+              upstream = self.packages.${system}.ldk-server-upstream;
+              previous = ldkServerPrevious;
+            }
+          );
+
+          ldk-server-lan = runVMTest (
+            import ./tests/ldk-server-lan.nix { module = self.nixosModules.ldk-server; }
+          );
+
+          bitcoind-lan = runVMTest (import ./tests/bitcoind-lan.nix { module = self.nixosModules.bitcoind; });
+
+          fulcrum-lan = runVMTest (import ./tests/fulcrum-lan.nix { module = self.nixosModules.fulcrum; });
+
+          fulcrum-mainnet = runVMTest (
+            import ./tests/fulcrum-mainnet.nix { module = self.nixosModules.fulcrum; }
+          );
+
+          fulcrum-regtest = runVMTest (
+            import ./tests/fulcrum-regtest.nix { module = self.nixosModules.fulcrum; }
+          );
+
+          rgs = runVMTest (import ./tests/rgs.nix { module = self.nixosModules.rgs; });
+
+          regtest = runVMTest (import ./tests/regtest.nix { module = self.nixosModules.regtest; });
+
+          proxy = runVMTest (
+            import ./tests/proxy.nix {
+              module = self.nixosModules.proxy;
+              statusModule = self.nixosModules.status;
+            }
+          );
+
+          profiles = runVMTest (import ./tests/profiles.nix { module = self.nixosModules.profiles; });
+
+          status = runVMTest (import ./tests/status.nix { module = self.nixosModules.profiles; });
+
+          security = runVMTest (import ./tests/security.nix { module = self.nixosModules.security; });
+
+          rgs-lan = runVMTest (import ./tests/rgs-lan.nix { module = self.nixosModules.rgs; });
+
+          remote-bitcoind = runVMTest (
+            import ./tests/remote-bitcoind.nix { module = self.nixosModules.default; }
+          );
+
+          vss-server = runVMTest (import ./tests/vss-server.nix { module = self.nixosModules.vss-server; });
+
+          vss-server-lease = runVMTest (
+            import ./tests/vss-server-lease.nix {
+              module = self.nixosModules.vss-server;
+              package = self.packages.${system}.vss-server;
+              previous = vssServerPrevious;
+            }
+          );
+
+          vss-server-backup = runVMTest (
+            import ./tests/vss-server-backup.nix { module = self.nixosModules.vss-server; }
+          );
+
+          vss-server-backup-s3 = runVMTest (
+            import ./tests/vss-server-backup-s3.nix { module = self.nixosModules.vss-server; }
+          );
+
+          vss-server-lan = runVMTest (
+            import ./tests/vss-server-lan.nix { module = self.nixosModules.vss-server; }
           );
         }
       );
@@ -929,6 +956,7 @@
 
             cargo
             cargo-audit
+            cargo-deny
             clippy
             rustc
             rustfmt

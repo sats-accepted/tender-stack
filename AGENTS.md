@@ -55,14 +55,16 @@ never force-pushed, and pushes are the maintainer's.
 
 ## Commands
 `just` lists all recipes. `just pre-commit` is the fast commit gate
-(style, hygiene, shellcheck, and local `tools/` Rust checks; runs without
-Nix evaluation, package builds, or NixOS VM tests), run by
-`.githooks/pre-commit` (installed when entering the dev shell; falls back
-to `nix develop` if a required tool is missing from `PATH`). `just check`
-is the full validation (every flake check, package, and devShell for the
-current system, including Nix assertions, builds, and VM tests, run in
-parallel via `nix-fast-build` with bounded memory and concurrency; extra
-flags forward to `nix-fast-build`) and merge gate. `just cve-scan` scans a
+(style, hygiene, shellcheck, and local `tools/` Rust and offline
+`cargo-deny` checks; runs without Nix evaluation, package builds, or
+NixOS VM tests), run by `.githooks/pre-commit` (installed when entering
+the dev shell; falls back to `nix develop` if a required tool is missing
+from `PATH`). `nix flake check` runs fast non-VM checks
+(`checks.<system>.*`), while NixOS VM tests live under
+`nixosTests.<system>.*`. `just check` is the full validation (every
+flake check, NixOS VM test, package, and devShell for the current
+system, run in parallel via `nix-fast-build` with bounded memory and
+concurrency; extra flags forward to `nix-fast-build`) and merge gate. `just cve-scan` scans a
 representative host closure with `vulnix`, and `just cargo-audit` audits
 `tools/Cargo.lock` and every shipped Rust service `Cargo.lock` with
 `cargo-audit`. Use `nix develop -c <command>` if not already in the dev shell.

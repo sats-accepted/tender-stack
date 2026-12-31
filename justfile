@@ -34,8 +34,9 @@ pre-commit:
     cargo fmt --manifest-path tools/Cargo.toml --all --check
     cargo clippy --manifest-path tools/Cargo.toml --workspace --locked --all-targets -- -D warnings
     cargo test --manifest-path tools/Cargo.toml --workspace --locked
+    cargo deny --manifest-path tools/Cargo.toml --config tools/deny.toml --locked --offline check bans licenses sources
 
-# Every flake check, package, and devShell; full validation and merge gate; flags go to nix-fast-build
+# Every flake check, NixOS VM test, package, and devShell; full validation and merge gate; flags go to nix-fast-build
 [positional-arguments]
 check *args:
     #!/usr/bin/env bash
@@ -58,9 +59,9 @@ check *args:
         target_args+=(--flake .)
         if ! "$has_select"; then
             if "$has_systems"; then
-                target_args+=(--select 'f: { inherit (f.outputs) checks packages devShells; }')
+                target_args+=(--select 'f: { inherit (f.outputs) checks nixosTests packages devShells; }')
             else
-                target_args+=(--select "f: { checks = f.outputs.checks.\"${system}\"; packages = f.outputs.packages.\"${system}\"; devShells = f.outputs.devShells.\"${system}\"; }")
+                target_args+=(--select "f: { checks = f.outputs.checks.\"${system}\"; nixosTests = f.outputs.nixosTests.\"${system}\"; packages = f.outputs.packages.\"${system}\"; devShells = f.outputs.devShells.\"${system}\"; }")
             fi
         fi
     fi
