@@ -115,7 +115,8 @@
               { nativeBuildInputs = [ self.packages.${system}.bitcoind-mutinynet ]; }
               ''
                 export HOME=$TMPDIR
-                bitcoind -help | grep -q -- -signetblocktime
+                bitcoind -help > help
+                grep -q -- -signetblocktime help
                 if bitcoind -signet -signetblocktime=30 2> err; then exit 1; fi
                 grep -q 'signetblocktime cannot be set without -signetchallenge' err
                 if ${
