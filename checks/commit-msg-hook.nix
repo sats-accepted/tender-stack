@@ -34,6 +34,7 @@ let
     "rejected text below scissors" =
       "Add a hook\\n${scissors}\\ndiff ${emDash}\\n+Co-Authored-By: Claude\\n+Generated with\\n";
     "human co-author" = "Add a hook\\n\\nCo-Authored-By: Alice <alice@example.com>\\n";
+    "prose generated with" = "Add a hook\\n\\nKeys are generated with a hardware RNG.\\n";
     "exempt fixup with prefix" = "fixup! feat: add a hook.\\n";
     "exempt squash with prefix" = "squash! fix(cli): add a hook.\\n";
     "exempt amend with prefix" = "amend! feat: add a hook.\\n";
@@ -163,6 +164,10 @@ let
       message = "Add a hook\\n\\ngenerated WITH a tool\\n";
       rules = [ generated ];
     };
+    "generated with emoji" = {
+      message = "Add a hook\\n\\n\\xf0\\x9f\\xa4\\x96 Generated with Claude\\n";
+      rules = [ generated ];
+    };
     "fixup keeps the other rules" = {
       message = "fixup! Add ${emDash} hook\\nGenerated with x\\nCo-Authored-By: Claude\\n";
       rules = [
@@ -200,6 +205,7 @@ let
         "OpenAI"
         "Codex"
         "Cursor"
+        "Copilot"
         "noreply@anthropic.com"
       ]
   );
@@ -213,10 +219,34 @@ let
     ++ lib.mapAttrsToList (
       name: case: run name case.message 1 (lib.concatMapStrings (r: "commit-msg: ${r}\n") case.rules)
     ) refused;
+
+  nonInteractiveAccepted = {
+    "non-interactive hash in body" = "Add a hook\\n\\n# heading in body\\n";
+  };
+  nonInteractiveRefused = {
+    "non-interactive hash on line 2" = {
+      message = "Add a hook\\n# heading\\n";
+      rules = [ line2 ];
+    };
+    "non-interactive hash em dash" = {
+      message = "Add a hook\\n\\n# ${emDash}\\n";
+      rules = [ dash ];
+    };
+    "non-interactive scissors kept" = {
+      message = "Add a hook\\n\\n${scissors}\\n${emDash}\\n";
+      rules = [ dash ];
+    };
+  };
+  nonInteractiveCases =
+    lib.mapAttrsToList (name: message: run name message 0 "") nonInteractiveAccepted
+    ++ lib.mapAttrsToList (
+      name: case: run name case.message 1 (lib.concatMapStrings (r: "commit-msg: ${r}\n") case.rules)
+    ) nonInteractiveRefused;
 in
 pkgs.runCommand "commit-msg-hook" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
   [ -x ${hook} ]
   shellcheck ${hook}
+  unset GIT_EDITOR
 
   # The sandbox has no /usr/bin/env, so the hook runs through bash.
   check() {
@@ -232,6 +262,10 @@ pkgs.runCommand "commit-msg-hook" { nativeBuildInputs = [ pkgs.shellcheck ]; } '
   for locale in C C.UTF-8; do
     export LC_ALL=$locale
     ${lib.concatStrings cases}
+    (
+      export GIT_EDITOR=:
+      ${lib.concatStrings nonInteractiveCases}
+    )
   done
 
   check "no argument" 1 $'commit-msg: usage: commit-msg <message-file>\n'
