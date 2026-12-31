@@ -10,7 +10,7 @@ const FULL: &str = r#"{
     {"unit": "fulcrum-regtest.service", "kind": "fulcrum", "network": "regtest"},
     {"unit": "vss-server-regtest.service", "kind": "vss-server", "network": "regtest", "pgbackrest": null},
     {"unit": "rgs-regtest.service", "kind": "rgs", "network": "regtest", "update_time": "/r/t"},
-    {"unit": "ldk-server-regtest.service", "kind": "ldk-server", "network": "regtest", "cli": "/l/cli"},
+    {"unit": "ldk-server-regtest.service", "kind": "ldk-server", "network": "regtest", "cli": "/l/cli", "funding_coins": true},
     {"unit": "nginx.service"}
   ],
   "checks": [{"service": "a.service", "timer": "a.timer"}],
@@ -62,6 +62,7 @@ fn every_kind_of_entry_is_read() {
                 "ldk-server-regtest.service",
                 Kind::LdkServer {
                     cli: "/l/cli".into(),
+                    funding_coins: true,
                 },
             ),
             Daemon {
@@ -136,6 +137,10 @@ fn a_missing_or_mistyped_member_is_named() {
         (
             r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[{"unit":"u","kind":"vss-server","network":"n"}],"checks":[]}"#,
             "daemons[0].pgbackrest",
+        ),
+        (
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[{"unit":"u","kind":"ldk-server","network":"n","cli":"/l/cli","funding_coins":"yes"}],"checks":[],"pairing":[]}"#,
+            "daemons[0].funding_coins",
         ),
         (
             r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[],"checks":[{"service":"s","timer":1}],"pairing":[]}"#,

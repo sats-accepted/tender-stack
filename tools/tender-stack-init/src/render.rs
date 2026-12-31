@@ -420,6 +420,10 @@ fn wallet_stack(out: &mut Toml, network: Network, stack: &WalletStack) {
             out.string("uri_style", s3.uri_style.as_str());
             out.string("path_prefix", &s3.path_prefix);
         }
+        Some(BackupConfig::AcknowledgedNone) => {
+            out.table("backup");
+            out.value("acknowledge_no_backup", true);
+        }
     }
     match &stack.proxy {
         Some(p) => proxy(out, p),

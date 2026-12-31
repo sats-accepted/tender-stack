@@ -166,20 +166,10 @@ in
         server.wait_until_succeeds("journalctl -u ldk-client -o cat | grep -F 'LSP protocols discovery complete.'")
         client_log(f"Discovered protocols for LSP {lsp_id}: [2]")
 
-    with subtest("a payment below the schedule's minimum gets no invoice"):
-        status, out = server.execute("ldk-client bolt11-receive-via-jit-channel 1010101msat 2>&1")
+    with subtest("an unfunded LSP offers no JIT invoice"):
+        assert call(lsp, "get-funding-coins")["confirmed_unlocked_count"] == 0
+        status, out = server.execute("ldk-client bolt11-receive-via-jit-channel 1010102msat 2>&1")
         assert status != 0 and "Failed to request inbound liquidity." in out, out
-        client_log(f"Skipping LSP {lsp_id}'s JIT offer as the payment of 1010101msat doesn't meet LSP limits (min: 1010102msat, max: 250000000msat)")
-
-    with subtest("at the minimum, a JIT invoice through the LSP, at 1% of the payment"):
-        invoice = call("ldk-client", "bolt11-receive-via-jit-channel 1010102msat")["invoice"]
-        decoded = call("ldk-client", f"decode-invoice {invoice}")
-        client_id = call("ldk-client", "get-node-info")["node_id"]
-        assert decoded["destination"] == client_id, decoded
-        assert decoded["amount_msat"] == 1010102, decoded
-        hops = [h for r in decoded["route_hints"] for h in r["hop_hints"]]
-        assert [h["node_id"] for h in hops] == [lsp_id], hops
-        client_log(f"Choosing liquidity offer from LSP {lsp_id}, will pay 10102msat in total LSP fees")
 
     def mine(n, address=None):
         target = f"generatetoaddress {n} {address}" if address else f"generatetodescriptor {n} 'raw(51)'"
@@ -315,6 +305,22 @@ in
         mine_with(opened["funding_txo"]["txid"], 6)
         server.wait_until_succeeds("ldk-payer list-channels | grep -q '\"is_usable\": true'", timeout=120)
 
+    with subtest("a payment below the schedule's minimum gets no invoice"):
+        status, out = server.execute("ldk-client bolt11-receive-via-jit-channel 1010101msat 2>&1")
+        assert status != 0 and "Failed to request inbound liquidity." in out, out
+        client_log(f"Skipping LSP {lsp_id}'s JIT offer as the payment of 1010101msat doesn't meet LSP limits (min: 1010102msat, max: 250000000msat)")
+
+    with subtest("at the minimum, a JIT invoice through the LSP, at 1% of the payment"):
+        invoice = call("ldk-client", "bolt11-receive-via-jit-channel 1010102msat")["invoice"]
+        decoded = call("ldk-client", f"decode-invoice {invoice}")
+        client_id = call("ldk-client", "get-node-info")["node_id"]
+        assert decoded["destination"] == client_id, decoded
+        assert decoded["amount_msat"] == 1010102, decoded
+        hops = [h for r in decoded["route_hints"] for h in r["hop_hints"]]
+        assert [h["node_id"] for h in hops] == [lsp_id], hops
+        client_log(f"Choosing liquidity offer from LSP {lsp_id}, will pay 10102msat in total LSP fees")
+        assert call(lsp, "get-funding-coins")["active_lsps2_buy_reservations_count"] == 1
+
     with subtest("first receive, at the minimum: a zero-conf zero-fee channel"):
         assert outcome(pay(1010102)) == "SUCCEEDED"
         wait_log_re(
@@ -333,13 +339,11 @@ in
         assert received["amount_msat"] == 1000000, received
         assert received["kind"]["kind"]["bolt11"]["counterparty_skimmed_fee_msat"] == 10102, received
 
-    with subtest("a buy before the LSP's change confirms: no confirmed coin to splice with"):
-        assert outcome(pay(1010102)) == "FAILED"
-        wait_log("ldk-server-regtest", "Failed to select confirmed UTXOs: Insufficient funds")
-        wait_log_re(
-            "ldk-server-regtest",
-            r"INFO .*LSPS2 buy [0-9]+ failed for coins \(splice\): needed=2000sats, confirmed_unlocked=0sats \(count=0, largest=0sats\), unconfirmed_change=[1-9][0-9]*sats, anchor_reserve=50000sats$",
-        )
+    with subtest("a buy before the LSP's change confirms: rejected before invoice creation"):
+        coins = call(lsp, "get-funding-coins")
+        assert coins["confirmed_unlocked_count"] == 0 and coins["unconfirmed_change_sats"] > 0, coins
+        status, out = server.execute("ldk-client bolt11-receive-via-jit-channel 1010102msat 2>&1")
+        assert status != 0 and "Failed to request inbound liquidity." in out, out
         assert the_channel()["channel_value_sats"] == 2000
 
     with subtest("a second receive splices in; both lock at once and the payment completes unconfirmed"):
@@ -480,23 +484,29 @@ in
     client2_id = call("ldk-client2", "get-node-info")["node_id"]
     seen_splices = set(splice_txids())
 
-    with subtest("a buy when the LSP holds only its anchor reserve: no spendable coin to open with"):
+    with subtest("a buy when the LSP holds only its anchor reserve: rejected at quote time and pre-drain invoice fails back on paid promotion"):
+        pre_drain_invoice = call("ldk-client2", "bolt11-receive-via-jit-channel 1010102msat")["invoice"]
         drain_addr = call("ldk-client2", "onchain-receive")["address"]
         drain_txid = call(lsp, f"onchain-send {drain_addr} all")["txid"]
         mine_with(drain_txid, 1)
         lsp_wallet_synced()
         server.wait_until_succeeds("ldk-client2 get-balances | grep -q '\"spendable_onchain_balance_sats\": [1-9]'", timeout=120)
         assert call(lsp, "get-balances")["spendable_onchain_balance_sats"] == 0
-        assert outcome(pay(1010102, "ldk-client2")) == "FAILED"
-        # BDK's coin selection may leave the 4,883 sat sweep output unspent.
+        coins = call(lsp, "get-funding-coins")
+        assert coins["confirmed_unlocked_sats"] == 25000 and coins["unconfirmed_change_sats"] == 0, coins
+        status, out = server.execute("ldk-client2 bolt11-receive-via-jit-channel 1010102msat 2>&1")
+        assert status != 0 and "Failed to request inbound liquidity." in out, out
+        assert outcome(call("ldk-payer", f"bolt11-send {pre_drain_invoice}")["payment_id"]) == "FAILED"
         wait_log_re(
             "ldk-server-regtest",
-            r"INFO .*LSPS2 buy [0-9]+ failed for coins \(open\): needed=2000sats, confirmed_unlocked=25000sats \((count=1, largest=25000sats|count=2, largest=20117sats)\), unconfirmed_change=0sats, anchor_reserve=50000sats$",
+            rf"INFO .*Failing LSPS2 buy [0-9]+ of {client2_id} back on paid promotion: InsufficientSpendableReserve$",
         )
         assert channels("ldk-client2") == []
 
     with subtest("depth-0 LSP-only splice refuses RBF on both sides"):
-        fund(lsp)
+        # Four confirmed coins keep n_total / 4 >= 1 for ldk-client's reopen while ldk-client2 is established (ldk-node src/liquidity/service/reservations.rs:786).
+        for _ in range(4):
+            fund(lsp)
         mine(101)
         server.wait_until_succeeds(f"{lsp} get-balances | grep -q '\"spendable_onchain_balance_sats\": [1-9]'", timeout=120)
         lsp_wallet_synced()

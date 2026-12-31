@@ -175,7 +175,10 @@ let
           };
         };
         vss-server = {
-          mainnet.enable = true;
+          mainnet = {
+            enable = true;
+            acknowledgeNoBackup = true;
+          };
           regtest.enable = true;
           mutinynet.enable = true;
           testnet4.enable = true;

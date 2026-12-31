@@ -187,7 +187,7 @@ let
         lib.concatMap (
           d:
           map (key: lib.nameValuePair "${d.kind}.${key}" d.${key}) (
-            lib.intersectLists [ "cli" "url" "pgbackrest" "update_time" ] (lib.attrNames d)
+            lib.intersectLists [ "cli" "url" "pgbackrest" "update_time" "funding_coins" ] (lib.attrNames d)
           )
         ) (lib.filter (d: d ? kind) everything.daemons)
       );
@@ -199,7 +199,31 @@ let
         "vss-server.pgbackrest" = "/run/current-system/sw/bin/pgbackrest-vss-mutinynet-postgresql";
         "rgs.update_time" = "/var/lib/rgs-mutinynet/symlinks/update_time.txt";
         "ldk-server.cli" = "/run/current-system/sw/bin/ldk-server-cli-mutinynet";
+        "ldk-server.funding_coins" = false;
       };
+    };
+    testFundingCoinsCapability = {
+      expr =
+        let
+          m = manifestOf {
+            services.tender-stack = {
+              status.enable = true;
+              ldk-server.regtest = {
+                enable = true;
+                lsps2 = {
+                  enable = true;
+                  openingFeePpm = 10000;
+                  minOpeningFeeMsat = 0;
+                  minPaymentSizeMsat = 1010102;
+                  maxPaymentSizeMsat = 250000000;
+                  overProvisioningPpm = 1000000;
+                };
+              };
+            };
+          };
+        in
+        (lib.findFirst (d: d.kind or null == "ldk-server") null m.daemons).funding_coins;
+      expected = true;
     };
     testOffByDefault = {
       expr =

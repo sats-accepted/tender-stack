@@ -61,6 +61,7 @@ in
 
             db_path, ready_path = sys.argv[1], sys.argv[2]
             conn = sqlite3.connect(db_path, isolation_level=None)
+            conn.execute("PRAGMA locking_mode = EXCLUSIVE")
             conn.execute("BEGIN EXCLUSIVE")
             tmp_path = f"{ready_path}.tmp"
             with open(tmp_path, "w") as f:
@@ -329,7 +330,7 @@ in
                   f"journalctl -u {unit} --after-cursor='{cursor}' -o cat"
               )
               assert "database is locked (code 5)" in lock_journal, lock_journal
-              assert "Failed to start up LDK Node: Failed to persist data." in lock_journal, lock_journal
+              assert "Failed to build LDK Node: Failed to setup KVStore." in lock_journal, lock_journal
           finally:
               server.execute(f"kill -TERM {holder_pid}")
               server.wait_until_succeeds(f"! kill -0 {holder_pid} 2>/dev/null", timeout=10)

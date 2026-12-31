@@ -29,6 +29,7 @@ let
   };
   hostVss.services.tender-stack.vss-server.mainnet = {
     enable = true;
+    acknowledgeNoBackup = true;
     bindAddress = "192.0.2.7";
     firewall.interfaces = [ "wan0" ];
   };

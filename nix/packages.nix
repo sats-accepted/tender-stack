@@ -26,11 +26,13 @@ in
   tender-stack = pkgs.callPackage ./cli/package.nix { inherit craneLib; };
   ldk-server = pkgs.callPackage ./ldk-server/package.nix {
     src = sources.ldk-server;
-    version = "0.1.0-unstable-2026-12-25";
-    cargoHash = "sha256-kPEO8AKzXtOT9RTmegP1Z4j+ljx7BGBw+KGbmnwvpqI=";
+    version = "0.1.0-unstable-2026-12-31";
+    cargoHash = "sha256-11aoHCvco3APc3b0PM/WgsKk/3FEiiceBGbPTlpYsmo=";
     homepage = "https://github.com/amackillop/ldk-server";
     lsps2Service = true;
     lsps2Splice = true;
+    lsps2FundingCoins = true;
+    lsps2RequireToken = true;
   };
   ldk-server-upstream = pkgs.callPackage ./ldk-server/package.nix {
     src = sources.ldk-server-upstream;
@@ -39,6 +41,8 @@ in
     homepage = "https://github.com/lightningdevkit/ldk-server";
     lsps2Service = false;
     lsps2Splice = false;
+    lsps2FundingCoins = false;
+    lsps2RequireToken = false;
   };
   rapid-gossip-sync-server = pkgs.callPackage ./rgs/package.nix { src = sources.rgs; };
   vss-server = pkgs.callPackage ./vss-server/package.nix { src = sources.vss-server; };

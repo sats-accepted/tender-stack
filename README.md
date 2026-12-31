@@ -11,7 +11,7 @@ desktop and a dedicated host run the same configuration.
 | bitcoind | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin), with [a signet block-time patch](https://github.com/amackillop/bitcoin/commit/98946bed9e20b860f89aef39133563d1d863bfc4) for mutinynet | `nixosModules.bitcoind` | [architecture](specs/architecture.md) | local and remote chain clients |
 | Fulcrum | [cculianu/Fulcrum](https://github.com/cculianu/Fulcrum) | `nixosModules.fulcrum` | [architecture](specs/architecture.md) | Electrum clients on the LAN |
 | RGS | [lightningdevkit/rapid-gossip-sync-server](https://github.com/lightningdevkit/rapid-gossip-sync-server), from [our fork's branch `lsp`](https://github.com/amackillop/rapid-gossip-sync-server/tree/lsp) with [a v2 reference-timestamp fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e) and [a cached-graph restart fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/79588567ef50b50bbe69a6e6480f857fd47685e5) | `nixosModules.rgs` | [architecture](specs/architecture.md) | ldk-node clients whose chain source cannot verify gossip |
-| LSP node | [lightningdevkit/ldk-server](https://github.com/lightningdevkit/ldk-server) (default); with `lsps2.enable = true`, [our fork's tag `tender-lsp-5`](https://github.com/amackillop/ldk-server/tree/tender-lsp-5) with LSPS2 splice-in | `nixosModules.ldk-server` | [ldk-server-fork](specs/ldk-server-fork.md) | ldk-node clients using LSPS2 |
+| LSP node | [lightningdevkit/ldk-server](https://github.com/lightningdevkit/ldk-server) (default); with `lsps2.enable = true`, [our fork's tag `tender-lsp-6-coins-2`](https://github.com/amackillop/ldk-server/tree/tender-lsp-6-coins-2) with LSPS2 splice-in and funding-coin pools | `nixosModules.ldk-server` | [ldk-server-fork](specs/ldk-server-fork.md) | ldk-node clients using LSPS2 |
 | Esplora | [Blockstream/electrs](https://github.com/Blockstream/electrs), new-index | `nixosModules.esplora` | [architecture](specs/architecture.md) | Esplora clients on the LAN (ldk-node) |
 | Regtest network | the modules above, on regtest | `nixosModules.regtest` | [architecture](specs/architecture.md) | a client's end-to-end tests |
 | Proxy | `nginx` + `security.acme` (nixpkgs) | `nixosModules.proxy` | [architecture](specs/architecture.md) | TLS clients reaching VSS, Esplora, or RGS |
@@ -75,9 +75,10 @@ Decide these before you run `tender-stack init`:
 - RGS peers, if you want RGS on `signet` or `regtest`.
 - Channel peers, if any, on a node profile: the node id, address and
   capacity of each.
-- Backups, if any: a directory on another disk, or S3 (bucket, endpoint,
-  region, path prefix, and the host paths of the access key, secret key
-  and encryption passphrase files).
+- Backups (required on `mainnet` for `wallet-backend` to protect client VSS
+  state; optional on test networks): a directory on another disk, or S3
+  (bucket, endpoint, region, path prefix, and the host paths of the access
+  key, secret key and encryption passphrase files).
 - TLS proxy, if any: the domain names, and either an ACME email (with a
   DNS provider for DNS-01) or certificate and key paths.
 

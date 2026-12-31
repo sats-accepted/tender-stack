@@ -345,6 +345,33 @@ pub fn ldk_balances(info: &JsonValue) -> Result<JsonValue, ProbeError> {
     .map(JsonValue::Object)
 }
 
+pub fn ldk_funding_coins(info: &JsonValue) -> Result<JsonValue, ProbeError> {
+    let mut members: Vec<(String, JsonValue)> = [
+        "confirmed_unlocked_sats",
+        "confirmed_unlocked_count",
+        "confirmed_unlocked_largest_sats",
+        "unconfirmed_change_sats",
+        "total_anchor_channels_reserve_sats",
+        "active_lsps2_buy_reservations_count",
+        "active_lsps2_buy_reservations_sats",
+        "onchain_payment_fee_rate_sat_per_kwu",
+        "rolling_24h_split_fees_sats",
+    ]
+    .into_iter()
+    .map(|key| Ok((key.to_owned(), field(info, key)?)))
+    .collect::<Result<_, _>>()?;
+    for key in [
+        "pending_self_split_txid",
+        "pending_self_split_age_blocks",
+        "pending_self_split_age_secs",
+        "oldest_signed_unnegotiated_splice_age_secs",
+    ] {
+        let value = info.get(key).cloned().unwrap_or(JsonValue::Null);
+        members.push((key.to_owned(), value));
+    }
+    Ok(JsonValue::Object(members))
+}
+
 fn optional(text: Option<&String>) -> JsonValue {
     text.map_or(JsonValue::Null, string)
 }

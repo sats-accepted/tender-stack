@@ -25,6 +25,7 @@ let
 
   # The running system's wrappers, which each service installs.
   bin = name: "/run/current-system/sw/bin/${name}";
+  hasLdkServerCap = c: cap: c.package.tender-stack.${cap} or false == true;
 
   daemon =
     kind: network: unit: extra:
@@ -66,7 +67,12 @@ let
       ++ optional c.http.enable (helper "rgs-${net}-http")
     )
     ++ perNetwork "ldk-server" (
-      net: _: [ (daemon "ldk-server" net "ldk-server-${net}" { cli = bin "ldk-server-cli-${net}"; }) ]
+      net: c: [
+        (daemon "ldk-server" net "ldk-server-${net}" {
+          cli = bin "ldk-server-cli-${net}";
+          funding_coins = hasLdkServerCap c "lsps2FundingCoins";
+        })
+      ]
     )
     ++ optional (stack.proxy.enable or false) (helper "nginx")
     ++ optional (stack.relay.enable or false) (helper "haproxy")

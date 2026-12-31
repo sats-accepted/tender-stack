@@ -898,15 +898,66 @@ let
     testOtherNetworks = {
       expr = {
         mainnet = failing (evalToml (wallet "mainnet" + posix + encryption) { });
+        mainnetNoBackup = failing (evalToml (wallet "mainnet") { });
+        mainnetAckNoBackup = failing (
+          evalToml (wallet "mainnet" + "[backup]\nacknowledge_no_backup = true\n") { }
+        );
+        mainnetAckConflictS3 = failing (
+          evalToml (
+            wallet "mainnet" + "[backup]\ntype = \"s3\"\nacknowledge_no_backup = true\n" + encryption + s3Table
+          ) { }
+        );
+        mainnetAckConflictDirectory = failing (
+          evalToml (
+            wallet "mainnet" + "[backup]\nacknowledge_no_backup = true\ndirectory = \"/mnt/backup\"\n"
+          ) { }
+        );
+        mainnetAckConflictEncryption = failing (
+          evalToml (wallet "mainnet" + "[backup]\nacknowledge_no_backup = true\n" + encryption) { }
+        );
         testnet4 = failing (evalToml (wallet "testnet4" + posix + encryption) { });
         disabledProxy = failing (
           evalToml (wallet "testnet4" + "[proxy]\nenable = false\n" + vhost "rgs") { }
         );
       };
+      expected =
+        let
+          ackConflict = [
+            "tender-stack.toml: backup.acknowledge_no_backup = true cannot be combined with backup.type = \"s3\", backup.directory, [backup.s3], or backup.encryption (leaving it set would silence the mainnet backup guard if backups are later disabled): remove acknowledge_no_backup to keep backups enabled, or remove the backup keys only for a disposable setup."
+          ];
+        in
+        {
+          mainnet = [ ];
+          mainnetNoBackup = [
+            "tender-stack.toml: network = \"mainnet\" with profile = \"wallet-backend\" requires [backup] in tender-stack.toml because losing a mainnet VSS database loses every client's encrypted Lightning state: configure [backup] with directory (or type = \"s3\"), or set [backup] acknowledge_no_backup = true only for disposable test setups."
+          ];
+          mainnetAckNoBackup = [ ];
+          mainnetAckConflictS3 = ackConflict;
+          mainnetAckConflictDirectory = ackConflict;
+          mainnetAckConflictEncryption = ackConflict;
+          testnet4 = [ ];
+          disabledProxy = [ ];
+        };
+    };
+
+    testRequireTokenFile = {
+      expr =
+        let
+          c = evalToml (full "mutinynet" + "require_token_file = \"/run/secrets/lsps2-token\"\n") { };
+        in
+        {
+          failing = failing c;
+          requireTokenFile = c.services.tender-stack.ldk-server.mutinynet.lsps2.requireTokenFile;
+          storePathAccepted = accepts (
+            full "mutinynet" + "require_token_file = \"/nix/store/00000000000000000000000000000000-tok\"\n"
+          );
+          percentAccepted = accepts (full "mutinynet" + "require_token_file = \"/run/secrets/%n-tok\"\n");
+        };
       expected = {
-        mainnet = [ ];
-        testnet4 = [ ];
-        disabledProxy = [ ];
+        failing = [ ];
+        requireTokenFile = "/run/secrets/lsps2-token";
+        storePathAccepted = false;
+        percentAccepted = false;
       };
     };
 

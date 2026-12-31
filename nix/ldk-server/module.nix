@@ -221,6 +221,7 @@ let
     let
       c = cfg.${name};
       l = c.lsps2;
+      u = c.utxoPool;
     in
     toml.generate "${user name}.toml" (
       {
@@ -273,10 +274,25 @@ let
           map (k: nameValuePair k.key l.${k.option}) (filter (k: l.${k.option} != null) spliceKeys)
         );
       }
+      // optionalAttrs (u.enable && u.targetUtxoSats != null && u.maxFeeRateSatPerVb != null) {
+        wallet.utxo_split = {
+          enabled = true;
+          min_utxo_count = u.minUtxoCount;
+          target_utxo_count = u.targetUtxoCount;
+          target_utxo_sats = u.targetUtxoSats;
+          max_fee_rate_sat_per_vb = u.maxFeeRateSatPerVb;
+          max_total_fee_sats = u.maxTotalFeeSats;
+          max_daily_fee_sats = u.maxDailyFeeSats;
+          allow_split_last_confirmed_coin = u.allowSplitLastConfirmedCoin;
+        };
+      }
     );
 
   start =
     name: network:
+    let
+      c = cfg.${name};
+    in
     pkgs.writeShellScript "${user name}-start" ''
       set -euo pipefail
       LDK_SERVER_BITCOIND_RPC_PASSWORD=$(< "$CREDENTIALS_DIRECTORY/rpc-password")
@@ -285,7 +301,15 @@ let
         exit 1
       fi
       export LDK_SERVER_BITCOIND_RPC_PASSWORD
-      exec ${cfg.${name}.package}/bin/ldk-server ${configFile name network}
+      ${lib.optionalString (c.lsps2.enable && c.lsps2.requireTokenFile != null) ''
+        LDK_SERVER_LSPS2_REQUIRE_TOKEN=$(< "$CREDENTIALS_DIRECTORY/lsps2-require-token")
+        if [ -z "$LDK_SERVER_LSPS2_REQUIRE_TOKEN" ]; then
+          echo "${user name}: lsps2-require-token credential is empty" >&2
+          exit 1
+        fi
+        export LDK_SERVER_LSPS2_REQUIRE_TOKEN
+      ''}
+      exec ${c.package}/bin/ldk-server ${configFile name network}
     '';
 
   # Reads the admin macaroon and TLS certificate from the node's state, so it runs as the node's user.
@@ -332,6 +356,14 @@ let
 
   u32 = types.ints.u32;
   msat = types.ints.unsigned;
+  secretFileType =
+    types.addCheck (types.pathWith {
+      inStore = false;
+      absolute = true;
+    }) (p: !lib.hasInfix "%" (toString p))
+    // {
+      description = "absolute path outside /nix/store without '%'";
+    };
 
   # Null omits the key, leaving the build's own default.
   spliceOptions =
@@ -377,7 +409,7 @@ in
         else
           config.services.tender-stack.internal.packages.ldk-server-upstream;
       defaultText = literalMD "`packages.ldk-server` when `lsps2.enable` is true, else `packages.ldk-server-upstream` (or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false)";
-      description = "LDK Server for ${name}, run as its `bin/ldk-server` and `bin/ldk-server-cli`. Defaults to the LSPS2 fork build when `lsps2.enable` is true, and to `packages.ldk-server-upstream` otherwise. A build declares capabilities in `passthru.tender-stack.lsps2Service` and `passthru.tender-stack.lsps2Splice`; one without them counts as upstream's without LSPS2.";
+      description = "LDK Server for ${name}, run as its `bin/ldk-server` and `bin/ldk-server-cli`. Defaults to the LSPS2 fork build when `lsps2.enable` is true, and to `packages.ldk-server-upstream` otherwise. A build declares capabilities in `passthru.tender-stack` (`lsps2Service`, `lsps2Splice`, `lsps2FundingCoins`, `lsps2RequireToken`); one without them counts as upstream's without LSPS2.";
     };
 
     alias = mkOption {
@@ -435,15 +467,7 @@ in
 
     rpc = {
       passwordFile = mkOption {
-        type = types.nullOr (
-          types.addCheck (types.pathWith {
-            inStore = false;
-            absolute = true;
-          }) (p: !lib.hasInfix "%" (toString p))
-          // {
-            description = "absolute path outside /nix/store without '%'";
-          }
-        );
+        type = types.nullOr secretFileType;
         default = null;
         example = "/run/secrets/ldk-server-${name}-rpc-password";
         description = "File outside `/nix/store` without `%` holding the password of the node's bitcoind RPC user (`${user name}` locally, or `bitcoind.remote.user` when `bitcoind.remote` is set), readable by root; the unit loads it via `LoadCredential`. When `bitcoind.remote` is set, this option must be non-null and no generator unit is created. Otherwise, when null, `${passwordUnit name}.service` generates a 32-byte random hex password once at `/var/lib/${passwordUnit name}/password` (mode 0600 inside a 0700 state directory), and local bitcoind derives the user's HMAC from it.";
@@ -503,8 +527,55 @@ in
         default = true;
         description = "`disable_client_reserve`: let the client spend its whole balance.";
       };
+      requireTokenFile = mkOption {
+        type = types.nullOr secretFileType;
+        default = null;
+        example = "/run/secrets/ldk-server-${name}-lsps2-token";
+        description = "File outside `/nix/store` without `%` holding the LSPS2 client authentication token (`LDK_SERVER_LSPS2_REQUIRE_TOKEN`), readable by root; the unit loads it via `LoadCredential` and refuses to start if empty. Requires a package that declares `passthru.tender-stack.lsps2RequireToken`. Null leaves LSPS2 open without token authentication.";
+      };
     }
     // spliceOptions name;
+
+    utxoPool = {
+      enable = mkEnableOption "server-side `[wallet.utxo_split]` UTXO pool policy for ${name} LSPS2 funding coins (configures policy and mints `utxo-split.macaroon` only; splits run via `ldk-server-cli-${name} split-utxos`)";
+      minUtxoCount = mkOption {
+        type = types.ints.between 1 49;
+        default = 4;
+        description = "`[wallet.utxo_split].min_utxo_count`: minimum confirmed unlocked coins of at least `targetUtxoSats` before splitting (1 to 49).";
+      };
+      targetUtxoCount = mkOption {
+        type = types.ints.between 2 50;
+        default = 10;
+        description = "`[wallet.utxo_split].target_utxo_count`: target confirmed unlocked coin count (2 to 50; must exceed `minUtxoCount`).";
+      };
+      targetUtxoSats = mkOption {
+        type = types.nullOr (types.ints.between 10000 1000000000);
+        default = null;
+        example = 500000;
+        description = "`[wallet.utxo_split].target_utxo_sats`: target value per internal split output in satoshis (10,000 to 1,000,000,000). Required when `utxoPool.enable` is true.";
+      };
+      maxFeeRateSatPerVb = mkOption {
+        type = types.nullOr (types.ints.between 1 500);
+        default = null;
+        example = 25;
+        description = "`[wallet.utxo_split].max_fee_rate_sat_per_vb`: maximum fee rate in sat/vB for a self-split (1 to 500). Required when `utxoPool.enable` is true.";
+      };
+      maxTotalFeeSats = mkOption {
+        type = types.ints.between 500 10000000;
+        default = 50000;
+        description = "`[wallet.utxo_split].max_total_fee_sats`: maximum total fee in satoshis for a single self-split transaction (500 to 10,000,000).";
+      };
+      maxDailyFeeSats = mkOption {
+        type = types.ints.between 500 50000000;
+        default = 250000;
+        description = "`[wallet.utxo_split].max_daily_fee_sats`: persisted rolling 24-hour fee budget in satoshis across self-splits (500 to 50,000,000; must be at least `maxTotalFeeSats`).";
+      };
+      allowSplitLastConfirmedCoin = mkOption {
+        type = types.bool;
+        default = false;
+        description = "`[wallet.utxo_split].allow_split_last_confirmed_coin`: allow splitting when no separate confirmed coin remains for anchor reserves, accepting a bounded one-block confirmed-reserve gap for single-coin bootstrap. Keep false in steady state.";
+      };
+    };
   }) networks;
 
   config = {
@@ -520,7 +591,8 @@ in
       (mapAttrs' (
         name: network:
         let
-          isRemote = cfg.${name}.bitcoind.remote != null;
+          c = cfg.${name};
+          isRemote = c.bitcoind.remote != null;
         in
         nameValuePair (user name) {
           description = "The LSP's Lightning node on ${name}";
@@ -536,7 +608,12 @@ in
               Group = user name;
               StateDirectory = user name;
               StateDirectoryMode = "0700";
-              LoadCredential = "rpc-password:${passwordFile name}";
+              LoadCredential = [
+                "rpc-password:${passwordFile name}"
+              ]
+              ++ optionals (c.lsps2.enable && c.lsps2.requireTokenFile != null) [
+                "lsps2-require-token:${c.lsps2.requireTokenFile}"
+              ];
               Restart = "always";
               RestartSec = 30;
               PrivateUsers = true;
@@ -547,7 +624,7 @@ in
               ];
               SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
             }
-            // optionalAttrs (cfg.${name}.grpc.tlsHosts != [ ]) {
+            // optionalAttrs (c.grpc.tlsHosts != [ ]) {
               ExecStartPre = checkTls name;
             };
         }
@@ -602,7 +679,7 @@ in
         }
         {
           assertion = c.bitcoind.remote == null || !address.isIPv6 c.bitcoind.remote.address;
-          message = "services.tender-stack.ldk-server.${name}.bitcoind.remote.address does not support IPv6 (vendored bitreq 0.3.7 passes bracketed hosts to lookup_host and unbracketed hosts to Host): supply an IPv4 address.";
+          message = "services.tender-stack.ldk-server.${name}.bitcoind.remote.address does not support IPv6 (vendored bitreq 0.3.8 passes bracketed hosts to lookup_host and unbracketed hosts to Host): supply an IPv4 address.";
         }
         {
           assertion =
@@ -639,6 +716,34 @@ in
           assertion =
             !c.lsps2.enable || !c.lsps2.clientTrustsLsp || c.lsps2.existingClientBuys != "splice_or_fail";
           message = "services.tender-stack.ldk-server.${name}.lsps2.existingClientBuys is \"splice_or_fail\" with clientTrustsLsp on, which rules out every splice, so the build refuses it: set existingClientBuys to \"splice_or_open\" or \"open\", or turn clientTrustsLsp off.";
+        }
+        {
+          assertion = !c.lsps2.enable || c.lsps2.requireTokenFile == null || has name "lsps2RequireToken";
+          message = "services.tender-stack.ldk-server.${name}.lsps2.requireTokenFile is set, but package does not declare passthru.tender-stack.lsps2RequireToken, so the build ignores or rejects LDK_SERVER_LSPS2_REQUIRE_TOKEN: use packages.ldk-server (tag tender-lsp-6-coins-2 or newer), or unset requireTokenFile (warning: without a token, any peer can request LSPS2 liquidity and commit the LSP's confirmed coins).";
+        }
+        {
+          assertion = !c.utxoPool.enable || c.lsps2.enable;
+          message = "services.tender-stack.ldk-server.${name}.utxoPool.enable requires services.tender-stack.ldk-server.${name}.lsps2.enable = true: [wallet.utxo_split] configures server-side policy for `ldk-server-cli-${name} split-utxos` to split confirmed coins for LSPS2 opens and splices (it does not schedule automatic splits). Turn utxoPool.enable off, or set lsps2.enable = true only on a new node or an existing LSPS2 node (it switches package to packages.ldk-server; switching existing upstream state is unsupported, specs/ldk-server-fork.md).";
+        }
+        {
+          assertion = !c.lsps2.enable || !c.utxoPool.enable || has name "lsps2FundingCoins";
+          message = "services.tender-stack.ldk-server.${name}.utxoPool.enable is on, but package does not declare passthru.tender-stack.lsps2FundingCoins, so the build rejects [wallet.utxo_split]: use packages.ldk-server (tag tender-lsp-6-coins-2 or newer), or turn utxoPool.enable off.";
+        }
+        {
+          assertion = !c.utxoPool.enable || c.utxoPool.targetUtxoSats != null;
+          message = "services.tender-stack.ldk-server.${name}.utxoPool.targetUtxoSats is unset while utxoPool.enable is on (each split creates outputs of this size to fund concurrent LSPS2 buys): set targetUtxoSats (10000 to 1000000000 sat, e.g. 500000), or turn utxoPool.enable off.";
+        }
+        {
+          assertion = !c.utxoPool.enable || c.utxoPool.maxFeeRateSatPerVb != null;
+          message = "services.tender-stack.ldk-server.${name}.utxoPool.maxFeeRateSatPerVb is unset while utxoPool.enable is on (caps on-chain fee spending per split): set maxFeeRateSatPerVb (1 to 500 sat/vB, e.g. 25), or turn utxoPool.enable off.";
+        }
+        {
+          assertion = !c.utxoPool.enable || c.utxoPool.targetUtxoCount > c.utxoPool.minUtxoCount;
+          message = "services.tender-stack.ldk-server.${name}.utxoPool.targetUtxoCount (${toString c.utxoPool.targetUtxoCount}, range 2 to 50) must exceed minUtxoCount (${toString c.utxoPool.minUtxoCount}, range 1 to 49) so a split adds confirmed coins: raise targetUtxoCount or lower minUtxoCount.";
+        }
+        {
+          assertion = !c.utxoPool.enable || c.utxoPool.maxDailyFeeSats >= c.utxoPool.maxTotalFeeSats;
+          message = "services.tender-stack.ldk-server.${name}.utxoPool.maxDailyFeeSats (${toString c.utxoPool.maxDailyFeeSats}, range 500 to 50000000 sat) is below maxTotalFeeSats (${toString c.utxoPool.maxTotalFeeSats}, range 500 to 10000000 sat), so one split at the per-transaction cap would exceed the rolling 24-hour fee budget: raise maxDailyFeeSats or lower maxTotalFeeSats.";
         }
       ]
       ++ map (opt: {

@@ -16,13 +16,14 @@ By default (`lsps2.enable = false`), the module runs
 `packages.ldk-server-upstream` for a plain or routing node. That build omits
 `experimental-lsps2-support` and pins upstream `main` at commit `fa329db`
 because upstream publishes no tags. With `lsps2.enable = true`, the module
-runs our fork, `packages.ldk-server`, at tag `tender-lsp-5` (`7da514d` on
+runs our fork, `packages.ldk-server`, at tag `tender-lsp-6-coins-2` (`31df35a` on
 branch `wallet-0.3`, LDK 0.3), built with `experimental-lsps2-support`. The
 flake packages only tagged revisions of the fork.
 
-Both packages share one recipe and declare `passthru.tender-stack.lsps2Service` and
-`passthru.tender-stack.lsps2Splice`. A package without `passthru.tender-stack` counts as
-upstream (`lsps2Service = false` and `lsps2Splice = false`).
+Both packages share one recipe and declare `passthru.tender-stack`
+capabilities (`lsps2Service`, `lsps2Splice`, `lsps2FundingCoins`, and
+`lsps2RequireToken`). A package without `passthru.tender-stack` counts as
+upstream (all four `false`).
 
 - `lsps2.enable` must match `package.passthru.tender-stack.lsps2Service`. A build
   with LSPS2 refuses a configuration lacking `[liquidity.lsps2_service]`,
@@ -40,33 +41,80 @@ upstream (`lsps2Service = false` and `lsps2Splice = false`).
   A `null` `inboundSpliceMinDepth` omits the key (LDK default). A `null`
   `existingClientBuys` fails evaluation on a splice-capable package with
   `lsps2.enable = true`, because the fork requires `existing_client_buys`.
+- `lsps2.requireTokenFile` loads a non-empty authentication token through
+  `LoadCredential=` and exports `LDK_SERVER_LSPS2_REQUIRE_TOKEN` (refusing an
+  empty file before exec). It requires `lsps2.enable = true` and
+  `passthru.tender-stack.lsps2RequireToken = true`. Inferred from source
+  (untested in VM), when set the fork mixes the token into the LSPS2
+  `promise_secret` so rotating `requireTokenFile` and restarting invalidates
+  unbought quotes immediately while already-accepted buys remain payable until
+  their `valid_until`.
+- `utxoPool.enable` renders `[wallet.utxo_split]` in `ldk-server-<network>.toml`
+  and requires `lsps2.enable = true`,
+  `passthru.tender-stack.lsps2FundingCoins = true`, explicit
+  `utxoPool.targetUtxoSats` and `utxoPool.maxFeeRateSatPerVb`,
+  `targetUtxoCount > minUtxoCount`, and `maxDailyFeeSats >= maxTotalFeeSats`.
+  `utxoPool.allowSplitLastConfirmedCoin` defaults to `false` so steady-state
+  splits preserve a separate confirmed anchor-reserve coin set (runtime split
+  enforcement is inferred from source, untested in VM).
 
 Switching between `packages.ldk-server` and `packages.ldk-server-upstream`
 remains unsupported, and downgrading between fork tags is unsupported.
 Eval-time assertions block switching to upstream while an LSPS2 package or
 any `lsps2.*` option remains configured; removing all of those switches
-silently. On a cleanly stopped regtest node with an ordinary funded channel
-and no pending operations, three transitions preserve node identity,
-channels, and balances, and complete a subsequent payment: `tender-lsp-5`
-(`7da514d`, WAL `(2, 2)`) to upstream `fa329db` (which keeps the `(2, 2)`
+silently. Rolling back from `tender-lsp-6-coins-2` to any build without
+`onchain:split` (`tender-lsp-5`, `tender-lsp-3`, or upstream `fa329db`) is
+unsupported; rolling back to `tender-lsp-5`, or from any node that has ever
+had `utxoPool` enabled, is also untested. Inferred from source, once
+`utxoPool.enable` has minted `utxo-split`, starting an older build would fail
+startup unless `[wallet.utxo_split]` is removed from the config and
+`<ldk-network>/macaroons/roots/utxo-split.toml` (plus any other macaroon root
+granting `onchain:split`) and `<ldk-network>/macaroons/utxo-split.macaroon`
+are deleted, because older builds reject unknown config fields and validate
+stored macaroon permissions on load. Separately, older builds ignore
+`LDK_SERVER_LSPS2_REQUIRE_TOKEN` rather than failing startup (only the Nix
+`lsps2RequireToken` assertion stops deploying `requireTokenFile` onto them),
+so rolling back removes LSPS2 token protection (inferred from source). Tracked
+self-splits write `tx_type: None` and the SQLite schema stays at
+`user_version = 3` (inferred from source). Re-upgrading after such a
+downgrade (`tender-lsp-6-coins-2` -> `tender-lsp-5` -> `tender-lsp-6-coins-2`)
+is unsafe (inferred from source) because `tender-lsp-5` ignores `wallet-0.3`'s
+`input_owners` and `prepared_onchain_txs` stores, which can reload stale lock
+owners on re-upgrade. On a cleanly stopped regtest node with an ordinary funded channel,
+`utxoPool` never enabled, and no pending operations, three transitions
+preserve node identity,
+channels, and balances, and complete a subsequent payment: `tender-lsp-6-coins-2`
+(`31df35a`, WAL `(2, 2)`) to upstream `fa329db` (which keeps the `(2, 2)`
 WAL header without LSPS2, startup durability checks, or lazy-removal
-batching), upstream `fa329db` (rollback `(1, 1)`) to `tender-lsp-5` (which
+batching), upstream `fa329db` (rollback `(1, 1)`) to `tender-lsp-6-coins-2` (which
 switches the database to WAL `(2, 2)` in place), and downgrading
-`tender-lsp-5` to `tender-lsp-3` (`3c4a656`, which keeps the `(2, 2)` WAL
+`tender-lsp-6-coins-2` to `tender-lsp-3` (`3c4a656`, which keeps the `(2, 2)` WAL
 header without startup durability checks or lazy-removal batching). Forward
 upgrades on a node with a spliced JIT channel, an ordinary channel, and no
 pending operations preserve channels, balances, and forwarding for
-`tender-lsp-2` to `tender-lsp-3`, `tender-lsp-3` to `tender-lsp-4`, and
-`tender-lsp-3` to `tender-lsp-5`. Direct `tender-lsp-4` to `tender-lsp-5`
-upgrades, switches or downgrades carrying LSPS2 JIT channels or pending
-operations, and all other downgrades remain untested.
+`tender-lsp-2` to `tender-lsp-3`, `tender-lsp-3` to `tender-lsp-4`,
+`tender-lsp-3` to `tender-lsp-5`, and `tender-lsp-3` to
+`tender-lsp-6-coins-2`. Direct `tender-lsp-5` to `tender-lsp-6-coins-2`
+upgrades, switches or downgrades carrying LSPS2 JIT channels, `utxoPool`
+macaroons, or pending operations, and all other downgrades remain untested.
 
 ## Funds safety, reserves, and closures
 
-The LSP opens and splices only with confirmed coins. A buy arriving before
-the previous open or splice confirms fails back unless the wallet holds
-another confirmed coin. Holding several UTXOs lets the node serve several
-buys per block.
+The LSP opens and splices only with confirmed coins. The node also plans and
+quotes LSPS2 buys against confirmed unlocked coins. Holding several UTXOs lets
+the node serve several buys per block; `[wallet.utxo_split]` (via
+`utxoPool.enable`) configures server-side policy for internal self-splits via
+`SplitUtxos` and mints a least-privilege
+`<ldk-network>/macaroons/utxo-split.macaroon` (`node:read` and
+`onchain:split`). Inferred from source (untested in VM), self-splits enforce
+server-side output size, coin count, per-tx fee rate and total fee caps, a
+persisted rolling 24-hour fee budget (`maxDailyFeeSats`), confirmed-only
+inputs, at most one tracked pending split at a time, and no automatic RBF; if
+an operator already created a root named `utxo-split` with different
+permissions, startup logs an error, removes any stale `utxo-split.macaroon`,
+and skips minting without stopping live channels, and revoking the
+least-privilege `utxo-split` root writes `.utxo-split-revoked` so restarts do
+not re-mint it until the marker is removed.
 
 - `zeroFeeCommitments` defaults to `true` (`enable_zero_fee_commitments`).
   Peers supporting zero-fee commitments negotiate v3 commitments with 0 fee
@@ -102,8 +150,31 @@ The first caller is an `ldk-node` client that discovers LSPS2 through LSPS0
 channel to the LSP, and later receives grow that channel by splicing.
 
 - For a payment `P` within `[minPaymentSizeMsat, maxPaymentSizeMsat]`, the
-  client receives a JIT invoice whose sole route hint is the LSP. Payments
-  outside that range receive no invoice.
+  client receives a JIT invoice whose sole route hint is the LSP whenever the
+  LSP's confirmed unlocked coins, reserve floor, per-peer reservation caps,
+  and unestablished-peer caps can fund the buy. A peer counts as established
+  when it has a ready, non-shutting-down channel and either a persisted
+  fee-bearing forward (`skimmed_fee_msat > 0`) or a confirmed client-funded
+  channel (zero-fee terms never mark a peer established through forwarding
+  alone). Per-peer active reservations are capped at 1 for an unestablished
+  peer and 3 for an established or token-authenticated peer (inferred from
+  source, untested in VM). Without `lsps2.requireTokenFile` set, once at least
+  one established LSPS2 channel exists, unestablished peers are also capped at
+  `floor(n_total / 4)` confirmed coins and `floor(s_total / 4)` sats of the
+  pool: with 1 to 3 confirmed coins that quota is 0 and new peers receive an
+  empty menu until the pool holds at least 4 confirmed coins or
+  `lsps2.requireTokenFile` is set (token-authenticated pools exempt peers from
+  the unestablished cap; exemption inferred from source, untested in VM).
+  `lsps2.get_info` dynamically lowers `max_payment_size_msat`
+  (quantised downward in power-of-two steps from the configured maximum) or
+  returns an empty `opening_fee_params_menu` (`[]`) when no confirmed coin
+  fits. `lsps2.buy` pins concrete confirmed coins per reservation for up to
+  600 s while unpaid (`DEFAULT_BUY_RESERVATION_TTL`; after 600 s the invoice
+  remains payable until `valid_until` without pinned coins, inferred from
+  source, untested in VM), excludes pinned coins at spend time from sibling
+  LSPS2 opens and splices, and rejects unfunded or over-cap buys before
+  invoice creation with bLIP-50 `001 Client rejected` (`code = 1`, omitting
+  `data` on the wire). Payments outside the quoted range receive no invoice.
 - The opening fee is `max(minOpeningFeeMsat, div_ceil(P * openingFeePpm,
   1_000_000))` msat.
 - Let `A` be `P` minus the opening fee, and let the provisioned channel
@@ -185,7 +256,21 @@ channel to the LSP, and later receives grow that channel by splicing.
   unset depths locks LSP splices at 0 confirmations and avoids this wait.
 - When `A` fits the counterparty's advertised `max_htlc_value_in_flight_msat`
   cap, the LSP splices (or waits via `WaitFor` if only in-flight HTLCs
-  temporarily block it). When `A` exceeds the advertised cap itself, the LSP
+  temporarily block it). Inferred from source (untested in VM), pre-signing
+  deferrals and peer stalls (`WaitFor`,
+  offline clients, awaiting `accept_channel` or `funding_signed`, and
+  pre-signing splices awaiting `splice_ack` or `tx_complete`) are bounded at
+  120 s so a stalled or offline peer cannot hold confirmed funding coins
+  indefinitely: at 120 s, buys waiting on a client's negotiated splice to
+  confirm release only their soft coin pin (preserving the client-splice
+  deferral contract above), while other stalled or offline buys fail back with
+  `TemporaryChannelFailure` and free their coins. Once `ldk-node` signs a
+  splice (`funding_transaction_signed`), withheld `commitment_signed` or
+  `tx_signatures` can no longer be cancelled at 120 s; exposure stays bounded
+  by per-peer and unestablished caps (defined above) and is surfaced via
+  `oldest_signed_unnegotiated_splice_age_secs`
+  (`tender_stack_lsps2_signed_splice_age_secs`, inferred from source). When `A` exceeds the
+  advertised cap itself, the LSP
   does not splice and falls back (`splice_or_fail` fails the buy back;
   `splice_or_open` opens a parallel channel). A client on the fork's
   `rust-lightning` (`tender-lsp-2` or later) at the 100% unannounced default
@@ -208,9 +293,11 @@ Each LSPS2 buy emits one `Info` log line in two cases.
 - On `failed for coins`, the line adds unconfirmed internal change and the
   anchor reserve (current plus the new channel's reserve on `open`
   pre-checks, or current reserve on `open` funding-generation failure and on
-  `splice`). For `open`, the `get_max_funding_amount` error,
-  `channel_amount > max_amount`, and post-pre-check funding-generation
-  failure branches remain inferred from source and untested.
+  `splice`). Reserve shortfalls caught earlier during paid-promotion
+  admission fail back before reaching `open` or `splice` (logging
+  `Failing LSPS2 buy ... back on paid promotion: InsufficientSpendableReserve`).
+  For `open` and `splice`, the `failed for coins` branches remain inferred
+  from source when funding-aware quote and admission checks gate earlier.
 
 ## SQLite durability, persistence, and admin access
 
@@ -322,7 +409,7 @@ holds `<ldk-network>/ldk_node_data.sqlite`, `tls.crt`, `tls.key`,
   `ldk-server-<network>`.
 - With `bitcoind.remote` set, the module omits local `bitcoind` wiring and
   the local `prune` assertion, and requires an explicit `rpc.passwordFile`
-  and an IPv4 address (vendored `bitreq 0.3.7` breaks on IPv6). The remote
+  and an IPv4 address (vendored `bitreq 0.3.8` breaks on IPv6). The remote
   `bitcoind` must whitelist the node's RPC calls and must be unpruned when
   `rgsServerUrl` is unset. Use a remote `bitcoind` only over a trusted
   private link because HTTP Basic Auth is cleartext. The node survives local

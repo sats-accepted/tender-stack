@@ -351,6 +351,15 @@ in
       ];
     }
     {
+      name = "mainnetNoBackup";
+      args = flags "wallet-backend" "mainnet";
+      cliError = "network mainnet requires PostgreSQL backups";
+      toml = head "wallet-backend" "mainnet";
+      nixMessages = [
+        "tender-stack.toml: network = \"mainnet\" with profile = \"wallet-backend\" requires [backup] in tender-stack.toml because losing a mainnet VSS database loses every client's encrypted Lightning state: configure [backup] with directory (or type = \"s3\"), or set [backup] acknowledge_no_backup = true only for disposable test setups."
+      ];
+    }
+    {
       name = "storeSecret";
       args = flags "wallet-backend" "regtest" ++ encryptedPosixFlags storeSecret;
       cliError = "backup.encryption.passphrase_file must be outside /nix/store";

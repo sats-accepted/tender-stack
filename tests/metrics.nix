@@ -353,6 +353,11 @@ in
               "tender_stack_rgs_update_timestamp_seconds",
               "tender_stack_ldk_best_block_height",
               "tender_stack_ldk_spendable_onchain_balance_sats",
+              "tender_stack_lsps2_confirmed_utxo_count",
+              "tender_stack_lsps2_confirmed_utxo_total_sats",
+              "tender_stack_lsps2_confirmed_utxo_largest_sats",
+              "tender_stack_lsps2_unconfirmed_change_sats",
+              "tender_stack_lsps2_active_buy_reservations",
           ]:
               sample(text, name)
           assert sample(text, "node_textfile_scrape_error") == 0

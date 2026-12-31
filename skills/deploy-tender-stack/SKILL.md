@@ -40,10 +40,13 @@ an answer.
    ask for the node id and address and the capacity. Optionally ask whether to
    announce the channel and what the peer's minimum channel size is. Opening
    channels spends the node's on-chain funds.
-7. Optional add-ons:
-   - Backups: a directory on another disk, or S3 (bucket, endpoint, region,
+7. Backups and optional add-ons:
+   - Backups (required on `mainnet` for `wallet-backend` to protect client VSS
+     state; optional on test networks): a directory on another disk
+     (`--backup-posix`), or S3 (`--backup-s3-*` with bucket, endpoint, region,
      path prefix, and the host paths of the access key, secret key and
-     encryption passphrase files).
+     encryption passphrase files). Pass `--acknowledge-no-backup` on `mainnet`
+     only for disposable test setups after explicit confirmation.
    - TLS proxy: the domain names, and an ACME email (with a DNS provider for
      DNS-01) or certificate and key paths.
    - Metrics (`--metrics`): node_exporter on loopback. To push them, a
@@ -63,6 +66,9 @@ an answer.
 
 Stop and warn the person, and wait for an explicit yes, before any of these:
 
+- `--acknowledge-no-backup` (`backup.acknowledge_no_backup = true`) on `mainnet`.
+  Losing a mainnet VSS database loses every client's encrypted Lightning state.
+  Use only for disposable test setups.
 - A `full-lsp` with no alias. Channels it opens stay unannounced permanently,
   because BOLT #2 fixes `announce_channel` when a channel opens.
 - Moving `full-lsp` to `private-node` or `routing-node` on the same network.

@@ -148,6 +148,12 @@ in
     };
 
     backup = postgresql.backupOptions "vss-${name}-postgresql";
+
+    acknowledgeNoBackup = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Acknowledge running `vss-server` on mainnet without PostgreSQL backups enabled. Losing a mainnet VSS database loses every client's encrypted Lightning state; leave false and enable `backup.enable = true` in production.";
+    };
   }) networks;
 
   config = {
@@ -231,6 +237,14 @@ in
           {
             assertion = c.package.tender-stack.signatureAuth or false == true;
             message = "services.tender-stack.vss-server.${name}.package does not declare passthru.tender-stack.signatureAuth = true, and a build without sigs either exits or, under --cfg noop_authorizer, serves every client's store without auth: use packages.vss-server, or a build with sigs that declares it.";
+          }
+          {
+            assertion = name != "mainnet" || c.backup.enable || c.acknowledgeNoBackup;
+            message = "services.tender-stack.vss-server.mainnet.backup.enable is false on mainnet: losing a mainnet VSS database loses every client's encrypted Lightning state. Enable services.tender-stack.vss-server.mainnet.backup.enable = true with backup.directory (or S3 settings), or, if you use the walletBackend profile, set services.tender-stack.profiles.walletBackend.backupDir; set services.tender-stack.vss-server.mainnet.acknowledgeNoBackup = true only for disposable test setups.";
+          }
+          {
+            assertion = !c.backup.enable || !c.acknowledgeNoBackup;
+            message = "services.tender-stack.vss-server.${name}.acknowledgeNoBackup = true cannot be combined with backup.enable = true (leaving acknowledgeNoBackup on would silently disable the mainnet backup guard if backups are later turned off): unset acknowledgeNoBackup to keep backups guarded, or turn backup.enable off only for a disposable setup.";
           }
         ]
         ++ mapAttrsToList (route: sets: {

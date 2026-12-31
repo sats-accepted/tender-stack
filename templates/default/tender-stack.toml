@@ -23,6 +23,7 @@ min_opening_fee_msat = 0
 min_payment_size_msat = 1010102
 max_payment_size_msat = 250000000
 over_provisioning_ppm = 1000000
+# require_token_file = "/run/secrets/lsps2-token"  # require this token on LSPS2 requests
 
 # Do not move a node that has run full-lsp to private-node or routing-node on
 # the same network. Those profiles run a different build on the same state,
@@ -53,8 +54,9 @@ over_provisioning_ppm = 1000000
 # listen = true
 # bind = ["127.0.0.1"]
 
-# Database backups for wallet-backend and full-lsp. They do not cover the
-# Lightning node's state. Use a directory on another disk:
+# Database backups for wallet-backend and full-lsp (required on mainnet to
+# protect client VSS state). They do not cover the Lightning node's state.
+# Use a directory on another disk:
 # [backup]
 # directory = "/mnt/backup"
 #
@@ -71,6 +73,10 @@ over_provisioning_ppm = 1000000
 # key_file = "/run/secrets/s3-key"
 # secret_key_file = "/run/secrets/s3-secret-key"
 # path_prefix = "/my-node"
+#
+# Disposable mainnet test setups only (never production):
+# [backup]
+# acknowledge_no_backup = true
 
 # A TLS proxy with ACME certificates, for wallet-backend and full-lsp.
 # [proxy]

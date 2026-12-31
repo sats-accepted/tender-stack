@@ -59,9 +59,9 @@ const fn head<'a>(profile: &'a str, network: &'a str) -> [&'a str; 3] {
 const DONE: [&str; 2] = ["", ""];
 
 fn wallet(network: &'static str) -> Vec<&'static str> {
-    // Fulcrum, RGS, peers, backups.
     let services: &[&str] = match network {
-        "mainnet" | "mutinynet" => &["", "", "", ""],
+        "mainnet" => &["", "", "", "posix", "/mnt/backup", ""],
+        "mutinynet" => &["", "", "", ""],
         "testnet4" => &["", ""],
         _ => &["", "", ""],
     };
@@ -135,8 +135,32 @@ fn wallet_backend_short_path() {
             "Network (mainnet, mutinynet,",
             "[3/7] Wallet services",
             "[5/7] TLS proxy",
+            "Database backups (required on mainnet): posix, s3, or none (disposable setups only)",
             "never keys_mnemonic or Lightning channel state",
             "services stay on loopback",
+        ],
+    );
+}
+
+#[test]
+fn mainnet_backups_reject_blank_default_and_require_confirmation_for_none() {
+    let (d, out) = exact(&script(&[
+        &head("wallet-backend", "mainnet"),
+        &["", "", "", "", "none", "n", "none", "y"],
+        &[""],
+        &DONE,
+    ]));
+    assert_eq!(
+        d.profile.wallet_stack().and_then(|s| s.backup.as_ref()),
+        Some(&BackupConfig::AcknowledgedNone)
+    );
+    contains_all(
+        &out,
+        &[
+            "backups are required on mainnet",
+            "losing a mainnet VSS database loses every client's encrypted Lightning state",
+            "Continue without backups for a disposable test setup [y/N]",
+            "acknowledge_no_backup = true",
         ],
     );
 }

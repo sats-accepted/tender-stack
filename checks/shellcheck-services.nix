@@ -103,6 +103,7 @@ let
               minPaymentSizeMsat = 1010102;
               maxPaymentSizeMsat = 250000000;
               overProvisioningPpm = 1000000;
+              requireTokenFile = "/run/secrets/lsps2-token";
             };
           };
           regtest.enable = true;

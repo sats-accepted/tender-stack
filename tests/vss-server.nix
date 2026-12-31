@@ -32,6 +32,7 @@ in
           regtest.enable = true;
           mainnet = {
             enable = true;
+            acknowledgeNoBackup = true;
             maxRequestBodySize = 1024;
           };
         };

@@ -58,6 +58,7 @@ pub enum Kind {
     },
     LdkServer {
         cli: PathBuf,
+        funding_coins: bool,
     },
     /// A service with no facts beyond its unit's state.
     Other(String),
@@ -176,6 +177,7 @@ fn daemon(entry: &JsonValue, at: &str) -> Result<Daemon, FieldError> {
         },
         "ldk-server" => Kind::LdkServer {
             cli: path(entry, at, "cli")?,
+            funding_coins: optional_bool(entry, at, "funding_coins")?,
         },
         other => Kind::Other(other.to_owned()),
     };
@@ -186,6 +188,16 @@ fn daemon(entry: &JsonValue, at: &str) -> Result<Daemon, FieldError> {
             kind,
         }),
     })
+}
+
+fn optional_bool(value: &JsonValue, at: &str, key: &str) -> Result<bool, FieldError> {
+    match value.get(key) {
+        None | Some(JsonValue::Null) => Ok(false),
+        Some(JsonValue::Bool(b)) => Ok(*b),
+        Some(_) => Err(FieldError {
+            field: format!("{at}{key}"),
+        }),
+    }
 }
 
 fn optional_text(value: &JsonValue, at: &str, key: &str) -> Result<Option<String>, FieldError> {

@@ -98,6 +98,8 @@ in
         assert len(node["node"]["node_id"]) == 66, node
         assert node["channels"] == {"count": 0}, node
         assert node["balances"]["total_lightning_balance_sats"] == 0, node
+        assert node["funding_coins"]["confirmed_unlocked_count"] == 0, node
+        assert node["funding_coins"]["active_lsps2_buy_reservations_count"] == 0, node
         server.succeed("tender-stack status --check | grep -E '^vss-server-regtest.service +active +ok$'")
 
     with subtest("a stopped cluster under a running server"):

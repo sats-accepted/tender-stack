@@ -251,6 +251,7 @@ LSPS2 (full-lsp):
 wallet backend, backups and proxy (wallet-backend and full-lsp):
   --fulcrum  --rgs | --no-rgs  --rgs-peer <pubkey@host:port>*
   --backup-posix <dir>  --backup-passphrase-file <path>
+  --acknowledge-no-backup (disposable setups only)
   --backup-s3-bucket <b>  --backup-s3-endpoint <host[:port]>  --backup-s3-region <r>
   --backup-s3-key-file <path>  --backup-s3-secret-key-file <path>
   --backup-s3-uri-style <host|path>  --backup-s3-path-prefix </prefix>
@@ -362,6 +363,7 @@ flags! {
     "--rgs-peer" Repeated WalletStack,
     "--backup-posix" Value WalletStack,
     "--backup-passphrase-file" Value WalletStack,
+    "--acknowledge-no-backup" Switch WalletStack,
     "--backup-s3-bucket" Value WalletStack,
     "--backup-s3-endpoint" Value WalletStack,
     "--backup-s3-region" Value WalletStack,
@@ -726,9 +728,14 @@ fn metrics(given: &Given) -> Result<Option<MetricsConfig>, CliError> {
 type Matcher = fn(&str) -> bool;
 
 fn conflicts(given: &Given) -> Result<(), CliError> {
-    let pairs: [(&'static str, Matcher); 4] = [
+    let pairs: [(&'static str, Matcher); 5] = [
         ("--proxy-manual-tls", |n| n.starts_with("--proxy-acme-")),
         ("--backup-posix", |n| n.starts_with("--backup-s3-")),
+        ("--acknowledge-no-backup", |n| {
+            n == "--backup-posix"
+                || n == "--backup-passphrase-file"
+                || n.starts_with("--backup-s3-")
+        }),
         ("--rgs", |n| n == "--no-rgs"),
         ("--proxy-http-redirect", |n| n == "--no-proxy-http-redirect"),
     ];
@@ -925,6 +932,9 @@ fn wallet_stack(given: &Given) -> Result<WalletStack, CliError> {
 }
 
 fn backup(given: &Given) -> Result<Option<BackupConfig>, CliError> {
+    if given.has("--acknowledge-no-backup") {
+        return Ok(Some(BackupConfig::AcknowledgedNone));
+    }
     if let Some(directory) = given.get("--backup-posix") {
         return Ok(Some(BackupConfig::Posix {
             directory,

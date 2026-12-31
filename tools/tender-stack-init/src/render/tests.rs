@@ -322,6 +322,12 @@ domain = "esplora.example.test"
 # remote_write_url = "https://metrics.example.com/api/v1/write"  # example; pushes with vmagent
 "#;
     assert_eq!(render(&d), format!("{HEADER}{expected}"));
+
+    let mut ack = d;
+    if let ProfileConfig::WalletBackend(ref mut stack) = ack.profile {
+        stack.backup = Some(BackupConfig::AcknowledgedNone);
+    }
+    assert!(render(&ack).contains("[backup]\nacknowledge_no_backup = true\n"));
 }
 
 fn minimal(network: Network, kind: ProfileKind) -> Deployment {

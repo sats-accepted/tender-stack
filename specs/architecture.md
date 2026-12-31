@@ -37,7 +37,8 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
   runs no Lightning node and holds no hot keys, so wallets pair it with manual
   channels or any LSPS2 LSP.
 - **`fullLsp`.** Enables `walletBackend` plus LSPS2-enabled `ldk-server` on
-  one network, excluding `mainnet` until the mainnet milestone. Leaves
+  one network, excluding `mainnet` until the mainnet milestone. Forwards
+  `alias` and `announcementAddresses` to `ldk-server`. Leaves
   `rgsServerUrl` unset even when local RGS runs, because the node sits beside
   an unpruned `bitcoind` and verifies live P2P gossip while RGS serves wallet
   clients. Enabling two of `privateNode`, `routingNode`, and `fullLsp` on one
@@ -136,7 +137,7 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
   specifier expansion; `nix/bitcoind/module.nix` (which reads `passwordFile`
   in `ExecStartPre` rather than `LoadCredential=`) enforces paths outside
   `/nix/store` without a `%` check. Units load secrets via `LoadCredential=` (backup passphrases and S3 keys, bitcoind RPC passwords,
-  proxy custom TLS keys, `vmagent` auth files) or privileged `ExecStartPre`
+  LDK Server LSPS2 require tokens, proxy custom TLS keys, `vmagent` auth files) or privileged `ExecStartPre`
   writing `0600` runtime files in `/run` (`bitcoind` `passwordFile` to
   `rpcauth.conf`). By contrast, `bitcoind` `passwordHMAC` and `vmagent` URLs,
   usernames, and external labels enter `/nix/store`, so `passwordHMAC` needs a
@@ -308,7 +309,11 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
 
 ### Funds-safety rollback hazard
 
-Backups are off by default. Losing a VSS cluster without backups loses every
+Backups are off by default on test networks. On `mainnet`,
+`services.tender-stack.vss-server.mainnet` fails evaluation unless
+`backup.enable` is `true` (for example via `walletBackend.backupDir`) or the
+operator explicitly sets `acknowledgeNoBackup = true` for a disposable setup.
+Losing a VSS cluster without backups loses every
 client's state. With backups enabled, restoring recovers every write up to the
 last archived WAL segment, and later writes are lost (up to `archiveTimeout`
 when archiving is keeping up, plus any unarchived backlog if the repository is

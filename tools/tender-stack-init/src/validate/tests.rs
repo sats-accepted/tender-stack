@@ -199,7 +199,14 @@ fn defaults_of_every_profile_pass() {
     assert_eq!(validate(&private(Network::Regtest)), []);
     assert_eq!(routing("node", &[]), []);
     for network in Network::ALL {
-        let d = wallet(*network, WalletStack::default());
+        let mut stack = WalletStack::default();
+        if *network == Network::Mainnet {
+            stack.backup = Some(BackupConfig::Posix {
+                directory: s("/mnt/backup"),
+                encryption_passphrase_file: None,
+            });
+        }
+        let d = wallet(*network, stack);
         assert_eq!(validate(&d), [], "{network}");
     }
     assert_eq!(validate(&full(Network::Mutinynet, full_config())), []);
@@ -221,6 +228,29 @@ fn mainnet_is_wallet_backend_only() {
     );
     assert_eq!(
         validate(&wallet(Network::Mainnet, WalletStack::default())),
+        [V::MainnetBackupRequired]
+    );
+    assert_eq!(
+        validate(&wallet(
+            Network::Mainnet,
+            WalletStack {
+                backup: Some(BackupConfig::Posix {
+                    directory: s("/mnt/backup"),
+                    encryption_passphrase_file: None,
+                }),
+                ..WalletStack::default()
+            }
+        )),
+        []
+    );
+    assert_eq!(
+        validate(&wallet(
+            Network::Mainnet,
+            WalletStack {
+                backup: Some(BackupConfig::AcknowledgedNone),
+                ..WalletStack::default()
+            }
+        )),
         []
     );
 }
@@ -494,9 +524,12 @@ fn rgs_rules() {
     }
     assert_eq!(
         with_rgs(Network::Mainnet, None, Some(vec![])),
-        [V::EmptyList {
-            field: "wallet_backend.rgs.peers"
-        }]
+        [
+            V::EmptyList {
+                field: "wallet_backend.rgs.peers"
+            },
+            V::MainnetBackupRequired,
+        ]
     );
 }
 

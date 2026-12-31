@@ -22,6 +22,7 @@ in
       ];
       services.tender-stack.vss-server.mainnet = {
         enable = true;
+        acknowledgeNoBackup = true;
         bindAddress = "0.0.0.0";
         firewall.interfaces = [ "eth1" ];
       };

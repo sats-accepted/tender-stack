@@ -162,6 +162,7 @@ pub enum ValidationError {
         repository: String,
         overlaps: String,
     },
+    MainnetBackupRequired,
     ClientTrustsLspIncompatible {
         existing_client_buys: Option<ExistingClientBuys>,
     },
@@ -201,6 +202,9 @@ impl fmt::Display for ValidationError {
             Self::MainnetUnsupported { profile } => write!(
                 f,
                 "network mainnet is not offered with profile {profile}: ldk-server has no mainnet instance"
+            ),
+            Self::MainnetBackupRequired => f.write_str(
+                "network mainnet requires PostgreSQL backups so mainnet VSS state is not lost: configure --backup-posix or --backup-s3-*, or pass --acknowledge-no-backup only for disposable test setups",
             ),
             Self::InvalidHostname { value } => write!(
                 f,
@@ -484,6 +488,7 @@ impl ValidationError {
             Self::ProxyDuplicateDomain { .. } => "proxy_duplicate_domain",
             Self::S3HostStyleConflict { .. } => "s3_host_style_conflict",
             Self::BackupDirForbidden { .. } => "backup_dir_forbidden",
+            Self::MainnetBackupRequired => "mainnet_backup_required",
             Self::ClientTrustsLspIncompatible { .. } => "client_trusts_lsp_incompatible",
             Self::Lsps2PaymentBounds { .. } => "lsps2_payment_bounds",
             Self::RgsUnsupportedOnTestnet4 { .. } => "rgs_unsupported_on_testnet4",
@@ -553,6 +558,7 @@ impl ValidationError {
             Self::ProxyRgsWhileRgsOff => "proxy.rgs",
             Self::S3HostStyleConflict { .. } => "backup.s3.uri_style",
             Self::BackupDirForbidden { .. } => "backup.directory",
+            Self::MainnetBackupRequired => "backup",
             Self::ClientTrustsLspIncompatible { .. } => "lsps2.client_trusts_lsp",
             Self::Lsps2PaymentBounds { .. } => "lsps2.min_payment_size_msat",
             Self::RgsPeersWhileRgsOff => "wallet_backend.rgs.peers",
@@ -1041,19 +1047,23 @@ fn wallet_stack(d: &Deployment, stack: &WalletStack, e: &mut Errors) {
     {
         e.push(ValidationError::RgsPeersRequiredOnNetwork { network });
     }
-    if let Some(backup) = &stack.backup {
-        match backup {
-            BackupConfig::Posix {
-                directory,
-                encryption_passphrase_file,
-            } => {
-                posix_directory(d, stack, directory, e);
-                if let Some(p) = encryption_passphrase_file {
-                    secret("backup.encryption.passphrase_file", p, e);
-                }
+    match &stack.backup {
+        None => {
+            if network == Network::Mainnet && d.profile.kind() == ProfileKind::WalletBackend {
+                e.push(ValidationError::MainnetBackupRequired);
             }
-            BackupConfig::S3(s3) => s3_backup(s3, e),
         }
+        Some(BackupConfig::Posix {
+            directory,
+            encryption_passphrase_file,
+        }) => {
+            posix_directory(d, stack, directory, e);
+            if let Some(p) = encryption_passphrase_file {
+                secret("backup.encryption.passphrase_file", p, e);
+            }
+        }
+        Some(BackupConfig::S3(s3)) => s3_backup(s3, e),
+        Some(BackupConfig::AcknowledgedNone) => {}
     }
     if let Some(proxy) = &stack.proxy {
         self::proxy(d.network, wallet, proxy, e);

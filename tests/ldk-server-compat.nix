@@ -1,4 +1,4 @@
-# Spec: specs/ldk-server-fork.md: empirically pins cross-build (fork/upstream) and downgrade (tender-lsp-5 to tender-lsp-3) behaviour on funded-channel state directories.
+# Spec: specs/ldk-server-fork.md: empirically pins cross-build (fork/upstream) and downgrade (tender-lsp-6-coins-2 to tender-lsp-3) behaviour on funded-channel state directories.
 {
   bitcoindModule,
   fork,
@@ -210,15 +210,15 @@ in
         fork_state_2 = prepare_source("fork-src-2", with_lsps2=True, expected_header=(2, 2))
         upstream_state = prepare_source("upstream-src", with_lsps2=False, expected_header=(1, 1))
 
-    with subtest("fork (tender-lsp-5, WAL) -> upstream (fa329db) preserves state and keeps WAL header"):
+    with subtest("fork (tender-lsp-6-coins-2, WAL) -> upstream (fa329db) preserves state and keeps WAL header"):
         copy_state("fork-src-1", "fork-to-upstream")
         verify_transition("fork-to-upstream", with_lsps2=False, expected_rev="${upstream.src.rev}", expected_state=fork_state_1, expected_header=(2, 2))
 
-    with subtest("upstream (fa329db, rollback) -> fork (tender-lsp-5, WAL) upgrades to WAL and preserves state"):
+    with subtest("upstream (fa329db, rollback) -> fork (tender-lsp-6-coins-2, WAL) upgrades to WAL and preserves state"):
         copy_state("upstream-src", "upstream-to-fork")
         verify_transition("upstream-to-fork", with_lsps2=True, expected_rev="${fork.src.rev}", expected_state=upstream_state, expected_header=(2, 2))
 
-    with subtest("downgrade fork (tender-lsp-5, WAL) -> previous (tender-lsp-3) preserves state and keeps WAL header"):
+    with subtest("downgrade fork (tender-lsp-6-coins-2, WAL) -> previous (tender-lsp-3) preserves state and keeps WAL header"):
         copy_state("fork-src-2", "fork-downgrade")
         verify_transition("fork-downgrade", with_lsps2=True, expected_rev="${previous.src.rev}", expected_state=fork_state_2, expected_header=(2, 2))
   '';

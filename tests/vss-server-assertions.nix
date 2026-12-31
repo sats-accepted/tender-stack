@@ -294,10 +294,53 @@ let
     };
     testJwtSecondNetwork = {
       expr = failing {
-        services.tender-stack.vss-server.mainnet.enable = true;
+        services.tender-stack.vss-server.mainnet = {
+          enable = true;
+          acknowledgeNoBackup = true;
+        };
         systemd.services.vss-server-mainnet.environment.VSS_JWT_RSA_PEM = "key";
       };
       expected = [ "systemd.services.vss-server-mainnet.environment" ];
+    };
+    testMainnetRequiresBackup = {
+      expr = {
+        noBackup = failing {
+          services.tender-stack.vss-server.mainnet.enable = true;
+        };
+        withBackup = failing {
+          services.tender-stack.vss-server.mainnet = {
+            enable = true;
+            backup = {
+              enable = true;
+              directory = "/mnt/backup/vss-mainnet";
+            };
+          };
+        };
+        withAck = failing {
+          services.tender-stack.vss-server.mainnet = {
+            enable = true;
+            acknowledgeNoBackup = true;
+          };
+        };
+        backupAndAckConflict = failing {
+          services.tender-stack.vss-server.mainnet = {
+            enable = true;
+            acknowledgeNoBackup = true;
+            backup = {
+              enable = true;
+              directory = "/mnt/backup/vss-mainnet";
+            };
+          };
+        };
+        regtestNoBackup = failing { };
+      };
+      expected = {
+        noBackup = [ "services.tender-stack.vss-server.mainnet.backup.enable" ];
+        withBackup = [ ];
+        withAck = [ ];
+        backupAndAckConflict = [ "services.tender-stack.vss-server.mainnet.acknowledgeNoBackup" ];
+        regtestNoBackup = [ ];
+      };
     };
     testOtherEnvironment = {
       expr = failing { systemd.services.vss-server-regtest.environment.RUST_BACKTRACE = "1"; };

@@ -209,6 +209,7 @@ in
           enable = when isFull true;
           network = when isFull d.network;
           alias = setIf isFull (d.node.alias or null);
+          announcementAddresses = setIf isFull (d.node.announcement_addresses or null);
           rgs = {
             enable = setIf isFull (d.wallet_backend.rgs.enable or null);
             peers = setIf isFull (d.wallet_backend.rgs.peers or null);
@@ -251,7 +252,6 @@ in
               mkIf (value != null && node.lsps2.enable) (mkDefault value);
           in
           {
-            announcementAddresses = setIf isFull (d.node.announcement_addresses or null);
             bindAddress = set (d.node.bind_address or null);
             firewall.interfaces = set (d.node.firewall_interfaces or null);
             logLevel = set (d.node.log_level or null);
@@ -262,6 +262,7 @@ in
               disableClientReserve = term "disable_client_reserve";
               existingClientBuys = term "existing_client_buys";
               inboundSpliceMinDepth = term "inbound_splice_min_depth";
+              requireTokenFile = term "require_token_file";
             };
           };
       };
@@ -271,6 +272,7 @@ in
           maxRequestBodySize = when (
             (d.proxy.enable or false) && d.proxy.vss != null
           ) d.proxy.vss.max_request_body_size;
+          acknowledgeNoBackup = when (isWallet || isFull) (d.backup.acknowledge_no_backup or false);
           backup = backup "vss-${d.network}-postgresql";
         };
       };

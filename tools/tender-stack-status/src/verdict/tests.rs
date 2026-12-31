@@ -197,6 +197,7 @@ fn a_missing_field_is_an_error() {
         ldk_node(&empty),
         ldk_channels(&empty),
         ldk_balances(&empty),
+        ldk_funding_coins(&empty),
         last_backup(&json("[]")),
         last_backup(&json(r#"[{"backup":[]}]"#)),
     ] {
@@ -228,6 +229,13 @@ fn facts_are_projected_from_each_reply() {
     );
     let balances = r#"{"total_onchain_balance_sats":1,"spendable_onchain_balance_sats":2,"total_anchor_channels_reserve_sats":3,"total_lightning_balance_sats":4}"#;
     assert_eq!(ldk_balances(&json(balances)), Ok(json(balances)));
+    let funding = r#"{"confirmed_unlocked_sats":1000000,"confirmed_unlocked_count":4,"confirmed_unlocked_largest_sats":500000,"unconfirmed_change_sats":250000,"total_anchor_channels_reserve_sats":50000,"active_lsps2_buy_reservations_count":2,"active_lsps2_buy_reservations_sats":300000,"onchain_payment_fee_rate_sat_per_kwu":2500,"rolling_24h_split_fees_sats":1200,"pending_self_split_age_blocks":3,"oldest_signed_unnegotiated_splice_age_secs":42}"#;
+    assert_eq!(
+        ldk_funding_coins(&json(funding)),
+        Ok(json(
+            r#"{"confirmed_unlocked_sats":1000000,"confirmed_unlocked_count":4,"confirmed_unlocked_largest_sats":500000,"unconfirmed_change_sats":250000,"total_anchor_channels_reserve_sats":50000,"active_lsps2_buy_reservations_count":2,"active_lsps2_buy_reservations_sats":300000,"onchain_payment_fee_rate_sat_per_kwu":2500,"rolling_24h_split_fees_sats":1200,"pending_self_split_txid":null,"pending_self_split_age_blocks":3,"pending_self_split_age_secs":null,"oldest_signed_unnegotiated_splice_age_secs":42}"#
+        ))
+    );
 }
 
 #[test]

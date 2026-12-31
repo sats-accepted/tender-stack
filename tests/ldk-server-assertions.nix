@@ -528,7 +528,7 @@ let
         hasAutoPassword = false;
         wants = [ ];
         after = [ ];
-        credential = "rpc-password:/run/secrets/ldk-rpc-password";
+        credential = [ "rpc-password:/run/secrets/ldk-rpc-password" ];
       };
     };
     testRemoteBitcoindTypes = {
@@ -665,7 +665,7 @@ let
           "ldk-server-mutinynet.service"
         ];
         restartIfChanged = false;
-        cred = "rpc-password:/var/lib/ldk-server-mutinynet-rpc-password/password";
+        cred = [ "rpc-password:/var/lib/ldk-server-mutinynet-rpc-password/password" ];
         bitcoind = "/var/lib/ldk-server-mutinynet-rpc-password/password";
       };
     };
@@ -699,7 +699,7 @@ let
         };
       expected = {
         hasGenerator = false;
-        cred = "rpc-password:/run/secrets/pw";
+        cred = [ "rpc-password:/run/secrets/pw" ];
         bitcoind = "/run/secrets/pw";
       };
     };
@@ -774,6 +774,238 @@ let
         signet = 59735;
       };
     };
+    testPackageCapabilities = {
+      expr =
+        let
+          pkgsInternal = (configWith { }).services.tender-stack.internal.packages;
+        in
+        {
+          fork = pkgsInternal.ldk-server.tender-stack;
+          upstream = pkgsInternal.ldk-server-upstream.tender-stack;
+        };
+      expected = {
+        fork = {
+          lsps2Service = true;
+          lsps2Splice = true;
+          lsps2FundingCoins = true;
+          lsps2RequireToken = true;
+        };
+        upstream = {
+          lsps2Service = false;
+          lsps2Splice = false;
+          lsps2FundingCoins = false;
+          lsps2RequireToken = false;
+        };
+      };
+    };
+    testRequireTokenFile = {
+      expr =
+        let
+          admitsToken =
+            path:
+            (builtins.tryEval
+              (configWith (regtest {
+                lsps2.requireTokenFile = path;
+              })).services.tender-stack.ldk-server.regtest.lsps2.requireTokenFile
+            ).success;
+          withToken = configWith (regtest {
+            lsps2.requireTokenFile = "/run/secrets/lsps2-token";
+          });
+        in
+        {
+          passing = failing (regtest {
+            lsps2.requireTokenFile = "/run/secrets/lsps2-token";
+          });
+          creds = withToken.systemd.services.ldk-server-regtest.serviceConfig.LoadCredential;
+          withoutCapability = failing (regtest {
+            package = lsps2Only;
+            lsps2.requireTokenFile = "/run/secrets/lsps2-token";
+          });
+          withoutLsps2 = bareFailingOpts (regtest {
+            lsps2.requireTokenFile = "/run/secrets/lsps2-token";
+          });
+          types = map admitsToken [
+            null
+            "/run/secrets/lsps2-token"
+            "/nix/store/00000000000000000000000000000000-token"
+            "run/secrets/lsps2-token"
+            "/run/secrets/%n-token"
+          ];
+        };
+      expected = {
+        passing = [ ];
+        creds = [
+          "rpc-password:/run/secrets/ldk-server-regtest-rpc-password"
+          "lsps2-require-token:/run/secrets/lsps2-token"
+        ];
+        withoutCapability = [ "services.tender-stack.ldk-server.regtest.lsps2.requireTokenFile" ];
+        withoutLsps2 = [ "services.tender-stack.ldk-server.regtest.lsps2.requireTokenFile" ];
+        types = [
+          true
+          true
+          false
+          false
+          false
+        ];
+      };
+    };
+    testUtxoPoolAssertions = {
+      expr =
+        let
+          validPool = {
+            enable = true;
+            targetUtxoSats = 500000;
+            maxFeeRateSatPerVb = 25;
+          };
+          defaults = (configWith { }).services.tender-stack.ldk-server.regtest.utxoPool;
+        in
+        {
+          defaultEnable = defaults.enable;
+          defaultAllowLast = defaults.allowSplitLastConfirmedCoin;
+          defaultMin = defaults.minUtxoCount;
+          defaultTarget = defaults.targetUtxoCount;
+          defaultMaxTotal = defaults.maxTotalFeeSats;
+          defaultMaxDaily = defaults.maxDailyFeeSats;
+          valid = failing (regtest {
+            utxoPool = validPool;
+          });
+          missingRequired = failing (regtest {
+            utxoPool.enable = true;
+          });
+          withoutLsps2 = bareFailingOpts (regtest {
+            utxoPool = validPool;
+          });
+          withoutCapability = failing (regtest {
+            package = lsps2Only;
+            utxoPool = validPool;
+          });
+          targetNotAboveMin = failing (regtest {
+            utxoPool = validPool // {
+              minUtxoCount = 10;
+              targetUtxoCount = 10;
+            };
+          });
+          dailyBelowTotal = failing (regtest {
+            utxoPool = validPool // {
+              maxTotalFeeSats = 50000;
+              maxDailyFeeSats = 40000;
+            };
+          });
+        };
+      expected = {
+        defaultEnable = false;
+        defaultAllowLast = false;
+        defaultMin = 4;
+        defaultTarget = 10;
+        defaultMaxTotal = 50000;
+        defaultMaxDaily = 250000;
+        valid = [ ];
+        missingRequired = [
+          "services.tender-stack.ldk-server.regtest.utxoPool.targetUtxoSats"
+          "services.tender-stack.ldk-server.regtest.utxoPool.maxFeeRateSatPerVb"
+        ];
+        withoutLsps2 = [ "services.tender-stack.ldk-server.regtest.utxoPool.enable" ];
+        withoutCapability = [ "services.tender-stack.ldk-server.regtest.utxoPool.enable" ];
+        targetNotAboveMin = [ "services.tender-stack.ldk-server.regtest.utxoPool.targetUtxoCount" ];
+        dailyBelowTotal = [ "services.tender-stack.ldk-server.regtest.utxoPool.maxDailyFeeSats" ];
+      };
+    };
+    testUtxoPoolBounds = {
+      expr =
+        let
+          admits =
+            field: val:
+            (builtins.tryEval (
+              let
+                x =
+                  (configWith (regtest {
+                    utxoPool.${field} = val;
+                  })).services.tender-stack.ldk-server.regtest.utxoPool.${field};
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        {
+          minUtxoCount = map (admits "minUtxoCount") [
+            0
+            1
+            49
+            50
+          ];
+          targetUtxoCount = map (admits "targetUtxoCount") [
+            1
+            2
+            50
+            51
+          ];
+          targetUtxoSats = map (admits "targetUtxoSats") [
+            null
+            9999
+            10000
+            1000000000
+            1000000001
+          ];
+          maxFeeRateSatPerVb = map (admits "maxFeeRateSatPerVb") [
+            null
+            0
+            1
+            500
+            501
+          ];
+          maxTotalFeeSats = map (admits "maxTotalFeeSats") [
+            499
+            500
+            10000000
+            10000001
+          ];
+          maxDailyFeeSats = map (admits "maxDailyFeeSats") [
+            499
+            500
+            50000000
+            50000001
+          ];
+        };
+      expected = {
+        minUtxoCount = [
+          false
+          true
+          true
+          false
+        ];
+        targetUtxoCount = [
+          false
+          true
+          true
+          false
+        ];
+        targetUtxoSats = [
+          true
+          false
+          true
+          true
+          false
+        ];
+        maxFeeRateSatPerVb = [
+          true
+          false
+          true
+          true
+          false
+        ];
+        maxTotalFeeSats = [
+          false
+          true
+          true
+          false
+        ];
+        maxDailyFeeSats = [
+          false
+          true
+          true
+          false
+        ];
+      };
+    };
   };
   extraNetCfg = configWith {
     services.tender-stack.ldk-server = {
@@ -799,7 +1031,19 @@ let
       "192.0.2.1:9735"
       "[2001:db8::1]:9735"
     ];
-    lsps2.advertiseService = true;
+    lsps2 = {
+      advertiseService = true;
+      requireTokenFile = "/run/secrets/lsps2-token";
+    };
+    utxoPool = {
+      enable = true;
+      minUtxoCount = 4;
+      targetUtxoCount = 10;
+      targetUtxoSats = 500000;
+      maxFeeRateSatPerVb = 25;
+      maxTotalFeeSats = 50000;
+      maxDailyFeeSats = 250000;
+    };
     zeroFeeCommitments = false;
     logLevel = "Debug";
     grpc = {
@@ -845,6 +1089,18 @@ pkgs.runCommand "ldk-server-assertions" { } (
       grep -qx 'level = "Debug"' "$fconf"
       grep -qx 'grpc_service_address = "127.0.0.1:13599"' "$fconf"
       grep -qx 'hosts = \["Lsp.Example.Test", "fd00::1"\]' "$fconf"
+      grep -qx '\[wallet\.utxo_split\]' "$fconf"
+      grep -qx 'enabled = true' "$fconf"
+      grep -qx 'min_utxo_count = 4' "$fconf"
+      grep -qx 'target_utxo_count = 10' "$fconf"
+      grep -qx 'target_utxo_sats = 500000' "$fconf"
+      grep -qx 'max_fee_rate_sat_per_vb = 25' "$fconf"
+      grep -qx 'max_total_fee_sats = 50000' "$fconf"
+      grep -qx 'max_daily_fee_sats = 250000' "$fconf"
+      grep -qx 'allow_split_last_confirmed_coin = false' "$fconf"
+      if grep -q 'require_token' "$fconf"; then exit 1; fi
+      grep -q 'LDK_SERVER_LSPS2_REQUIRE_TOKEN' ${fullStart}
+      grep -q 'lsps2-require-token credential is empty' ${fullStart}
       case "${fullPre}" in
         *-ldk-server-regtest-tls-check) ;;
         *) echo "unexpected ExecStartPre: ${fullPre}" >&2; exit 1 ;;
@@ -852,6 +1108,8 @@ pkgs.runCommand "ldk-server-assertions" { } (
       bconf=$(awk '/^exec / { print $NF }' ${bareStart})
       if grep -q '^\[tls\]' "$bconf"; then exit 1; fi
       if grep -q '^\[liquidity' "$bconf"; then exit 1; fi
+      if grep -q '^\[wallet' "$bconf"; then exit 1; fi
+      if grep -q 'LDK_SERVER_LSPS2_REQUIRE_TOKEN' ${bareStart}; then exit 1; fi
       [ "${lib.boolToString bareHasPre}" = "false" ]
       rconf=$(awk '/^exec / { print $NF }' ${remoteStart})
       grep -qx 'rpc_address = "192.0.2.10:18443"' "$rconf"

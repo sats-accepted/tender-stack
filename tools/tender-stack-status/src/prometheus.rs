@@ -36,7 +36,7 @@ const fn number(
     }
 }
 
-const FACTS: [Fact; 14] = [
+const FACTS: [Fact; 21] = [
     number(
         "tender_stack_bitcoind_blocks",
         "Blocks bitcoind has validated.",
@@ -121,6 +121,51 @@ const FACTS: [Fact; 14] = [
         "Total Lightning balance.",
         "ldk-server",
         &["balances", "total_lightning_balance_sats"],
+    ),
+    number(
+        "tender_stack_lsps2_confirmed_utxo_count",
+        "Confirmed unlocked funding coins available for LSPS2.",
+        "ldk-server",
+        &["funding_coins", "confirmed_unlocked_count"],
+    ),
+    number(
+        "tender_stack_lsps2_confirmed_utxo_total_sats",
+        "Total satoshis in confirmed unlocked funding coins.",
+        "ldk-server",
+        &["funding_coins", "confirmed_unlocked_sats"],
+    ),
+    number(
+        "tender_stack_lsps2_confirmed_utxo_largest_sats",
+        "Largest confirmed unlocked funding coin in satoshis.",
+        "ldk-server",
+        &["funding_coins", "confirmed_unlocked_largest_sats"],
+    ),
+    number(
+        "tender_stack_lsps2_unconfirmed_change_sats",
+        "Unlocked unconfirmed internal change in satoshis.",
+        "ldk-server",
+        &["funding_coins", "unconfirmed_change_sats"],
+    ),
+    number(
+        "tender_stack_lsps2_active_buy_reservations",
+        "Active LSPS2 buy reservations.",
+        "ldk-server",
+        &["funding_coins", "active_lsps2_buy_reservations_count"],
+    ),
+    number(
+        "tender_stack_lsps2_pending_split_age_blocks",
+        "Age in blocks of an in-flight self-split transaction.",
+        "ldk-server",
+        &["funding_coins", "pending_self_split_age_blocks"],
+    ),
+    number(
+        "tender_stack_lsps2_signed_splice_age_secs",
+        "Age in seconds of the oldest signed LSPS2 splice awaiting negotiation completion.",
+        "ldk-server",
+        &[
+            "funding_coins",
+            "oldest_signed_unnegotiated_splice_age_secs",
+        ],
     ),
 ];
 

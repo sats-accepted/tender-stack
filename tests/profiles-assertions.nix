@@ -324,7 +324,11 @@ let
           (
             network:
             let
-              c = wallet network { };
+              c = wallet network (
+                lib.optionalAttrs (network == "mainnet") {
+                  services.tender-stack.profiles.walletBackend.backupDir = "/mnt/backup";
+                }
+              );
             in
             {
               enabled = enabled c;
@@ -344,6 +348,44 @@ let
             signet = false;
             regtest = false;
           };
+    };
+
+    testMainnetWalletBackendRequiresBackup = {
+      expr = {
+        noBackup = map (m: lib.head (lib.splitString " " m)) (failing (wallet "mainnet" { }));
+        withBackupDir = failing (
+          wallet "mainnet" { services.tender-stack.profiles.walletBackend.backupDir = "/mnt/backup"; }
+        );
+        withAck = failing (
+          wallet "mainnet" { services.tender-stack.vss-server.mainnet.acknowledgeNoBackup = true; }
+        );
+      };
+      expected = {
+        noBackup = [ "services.tender-stack.vss-server.mainnet.backup.enable" ];
+        withBackupDir = [ ];
+        withAck = [ ];
+      };
+    };
+
+    testFullLspAnnouncementAddresses = {
+      expr =
+        let
+          c = full "mutinynet" {
+            services.tender-stack.profiles.fullLsp = {
+              alias = "public-lsp";
+              announcementAddresses = [ "203.0.113.10:39735" ];
+            };
+          };
+        in
+        {
+          failing = failing c;
+          inherit (c.services.tender-stack.ldk-server.mutinynet) alias announcementAddresses;
+        };
+      expected = {
+        failing = [ ];
+        alias = "public-lsp";
+        announcementAddresses = [ "203.0.113.10:39735" ];
+      };
     };
 
     testFullLspNetworks = {

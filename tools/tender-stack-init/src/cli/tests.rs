@@ -392,6 +392,64 @@ fn manual_tls_certificates_and_s3() {
 }
 
 #[test]
+fn acknowledge_no_backup_flag_and_conflicts() {
+    let d = generate(&[
+        "--profile",
+        "wallet-backend",
+        "--network",
+        "mainnet",
+        "--acknowledge-no-backup",
+    ])
+    .expect("parses");
+    assert_eq!(stack(&d).backup, Some(BackupConfig::AcknowledgedNone));
+    assert_eq!(
+        generate(&[
+            "--profile",
+            "wallet-backend",
+            "--network",
+            "mainnet",
+            "--acknowledge-no-backup",
+            "--backup-posix",
+            "/mnt/b",
+        ]),
+        Err(E::ConflictingFlags {
+            first: "--acknowledge-no-backup",
+            second: "--backup-posix",
+        })
+    );
+    assert_eq!(
+        generate(&[
+            "--profile",
+            "wallet-backend",
+            "--network",
+            "mainnet",
+            "--acknowledge-no-backup",
+            "--backup-passphrase-file",
+            "/run/p",
+        ]),
+        Err(E::ConflictingFlags {
+            first: "--acknowledge-no-backup",
+            second: "--backup-passphrase-file",
+        })
+    );
+    assert_eq!(
+        generate(&[
+            "--profile",
+            "wallet-backend",
+            "--network",
+            "mainnet",
+            "--acknowledge-no-backup",
+            "--backup-s3-bucket",
+            "b",
+        ]),
+        Err(E::ConflictingFlags {
+            first: "--acknowledge-no-backup",
+            second: "--backup-s3-bucket",
+        })
+    );
+}
+
+#[test]
 fn explicit_lsps2_terms_override_the_preset() {
     let d = on("full-lsp", &["--lsps2-opening-fee-ppm", "1"]).expect("parses");
     assert_eq!(

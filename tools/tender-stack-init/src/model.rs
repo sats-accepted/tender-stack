@@ -41,7 +41,7 @@ impl Deployment {
         let mut add = |key: &str, path| paths.push((key.to_owned(), path));
         let stack = self.profile.wallet_stack();
         match stack.and_then(|s| s.backup.as_ref()) {
-            None => {}
+            None | Some(BackupConfig::AcknowledgedNone) => {}
             Some(BackupConfig::Posix {
                 encryption_passphrase_file,
                 ..
@@ -291,6 +291,8 @@ pub enum BackupConfig {
     },
     /// S3 repositories are always encrypted, so the passphrase is not optional.
     S3(S3Backup),
+    /// Disposable setups only: explicitly acknowledges running VSS without backups.
+    AcknowledgedNone,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

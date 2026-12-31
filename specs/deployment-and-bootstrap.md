@@ -59,10 +59,20 @@ Cross-key rules enforced at evaluation:
 
 - `lsps2.client_trusts_lsp = true` requires `existing_client_buys` set to
   `open` or `splice_or_open`.
+- `lsps2.require_token_file` sets a non-store secret path without `%` for
+  `LDK_SERVER_LSPS2_REQUIRE_TOKEN`.
 - On `testnet4`, `wallet_backend.rgs.enable = true`, `rgs.peers`, and
   `[proxy.rgs]` (with proxy on) are refused. `rgs.peers` is refused whenever
   RGS is off (including omitted `enable` on `regtest` or `signet`).
-- `backup.type = "posix"` requires `directory` and refuses `[backup.s3]`.
+- `network = "mainnet"` with `profile = "wallet-backend"` requires `[backup]`
+  (either POSIX/S3 backups or `backup.acknowledge_no_backup = true` for
+  disposable test setups; `tender-stack init` exposes `--acknowledge-no-backup`
+  and refuses a mainnet `wallet-backend` without backups or that flag).
+  `backup.acknowledge_no_backup = true` explicitly acknowledges running
+  `vss-server` on `mainnet` without backups, skips the POSIX/S3/encryption
+  rules below, and refuses any combination with `backup.type = "s3"`,
+  `backup.directory`, `[backup.s3]`, or `backup.encryption`. Otherwise,
+  `backup.type = "posix"` requires `directory` and refuses `[backup.s3]`.
   `backup.type = "s3"` requires `[backup.s3]` and `encryption.enable = true`,
   and refuses `directory`. `passphrase_file` is required with
   `encryption.enable = true` and refused without it.
@@ -241,7 +251,8 @@ For healthy daemons, `services.<kind>.<net>` reports `bitcoind` (chain,
 blocks, headers, IBD), `esplora` (tip height), `rgs` (`update_time.txt` time,
 age, freshness `Result`), `vss-server` (pgBackRest status and last backup when
 backups are on), and `ldk-server` (node ID, best block height, channel count,
-balances). Any fact that cannot be read becomes an `error` string and does
+balances, and `funding_coins` when the package declares
+`passthru.tender-stack.lsps2FundingCoins`). Any fact that cannot be read becomes an `error` string and does
 not change `healthy`. As non-root, all units are still judged and facts behind
 a group or service user become `error` strings. The report holds no secret,
 cookie, or mnemonic.
@@ -282,7 +293,16 @@ during IBD): `tender_stack_healthy`, `tender_stack_status_scrape_timestamp_secon
 `tender_stack_vss_last_backup_timestamp_seconds` (once a backup exists),
 `tender_stack_ldk_best_block_height`, `tender_stack_ldk_channels`,
 `tender_stack_ldk_onchain_balance_sats`, `tender_stack_ldk_spendable_onchain_balance_sats`,
-`tender_stack_ldk_anchor_reserve_sats`, and `tender_stack_ldk_lightning_balance_sats`.
+`tender_stack_ldk_anchor_reserve_sats`, `tender_stack_ldk_lightning_balance_sats`,
+and (when the `ldk-server` package declares `lsps2FundingCoins`)
+`tender_stack_lsps2_confirmed_utxo_count`,
+`tender_stack_lsps2_confirmed_utxo_total_sats`,
+`tender_stack_lsps2_confirmed_utxo_largest_sats`,
+`tender_stack_lsps2_unconfirmed_change_sats`,
+`tender_stack_lsps2_active_buy_reservations`,
+`tender_stack_lsps2_pending_split_age_blocks` (omitted when no split is pending),
+and `tender_stack_lsps2_signed_splice_age_secs` (omitted when no signed splice
+is awaiting negotiation completion).
 
 ## Bootstrap state machine (`tender-stack bootstrap`)
 

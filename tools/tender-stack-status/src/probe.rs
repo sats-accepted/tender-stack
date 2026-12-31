@@ -16,7 +16,8 @@ use crate::manifest::{Check, Daemon, Kind, Manifest, Tools};
 use crate::verdict::{
     CheckStatus, Details, HttpFailure, Networks, ProbeError, Report, Shown, TIMEOUT_SECS,
     UnitStatus, bitcoind_chain, check_reason, daemon_reason, error_value, excerpt, last_backup,
-    ldk_balances, ldk_channels, ldk_node, parse_show, parse_trigger, string, unit_path,
+    ldk_balances, ldk_channels, ldk_funding_coins, ldk_node, parse_show, parse_trigger, string,
+    unit_path,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(TIMEOUT_SECS);
@@ -362,17 +363,24 @@ fn vss_details(pgbackrest: Option<&Path>) -> Details {
     vec![("backup".to_owned(), backup)]
 }
 
-fn ldk_details(cli: &Path) -> Details {
+fn ldk_details(cli: &Path, funding_coins: bool) -> Details {
     let call = |command: &str, project: fn(&JsonValue) -> Result<JsonValue, ProbeError>| {
         run_json(cli, &[command])
             .and_then(|reply| project(&reply))
             .unwrap_or_else(|e| error_value(&e))
     };
-    vec![
+    let mut facts = vec![
         ("node".to_owned(), call("get-node-info", ldk_node)),
         ("channels".to_owned(), call("list-channels", ldk_channels)),
         ("balances".to_owned(), call("get-balances", ldk_balances)),
-    ]
+    ];
+    if funding_coins {
+        facts.push((
+            "funding_coins".to_owned(),
+            call("get-funding-coins", ldk_funding_coins),
+        ));
+    }
+    facts
 }
 
 pub(crate) fn unix_now() -> i64 {
@@ -389,7 +397,7 @@ fn details(kind: &Kind) -> Details {
         Kind::Esplora { url } => esplora_details(url),
         Kind::Rgs { update_time } => rgs_details(update_time, unix_now()),
         Kind::VssServer { pgbackrest } => vss_details(pgbackrest.as_deref()),
-        Kind::LdkServer { cli } => ldk_details(cli),
+        Kind::LdkServer { cli, funding_coins } => ldk_details(cli, *funding_coins),
         Kind::Other(_) => Vec::new(),
     }
 }

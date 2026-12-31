@@ -112,6 +112,10 @@ in
         default = null;
         description = "`services.tender-stack.ldk-server.<network>.alias`.";
       };
+      announcementAddresses = mkOption {
+        inherit (options.services.tender-stack.ldk-server.regtest.announcementAddresses) type default;
+        description = "`services.tender-stack.ldk-server.<network>.announcementAddresses`.";
+      };
       rgs = rgsOptions full (
         net: net == "mutinynet"
       ) ''config.services.tender-stack.profiles.fullLsp.network == "mutinynet"'';
@@ -231,6 +235,7 @@ in
               {
                 enable = mkDefault true;
                 alias = mkDefault full.alias;
+                announcementAddresses = mkDefault full.announcementAddresses;
                 lsps2 = {
                   enable = mkDefault true;
                 }

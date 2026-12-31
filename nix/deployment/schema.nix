@@ -94,6 +94,7 @@ in
       disable_client_reserve = nullable server.lsps2.disableClientReserve.type;
       existing_client_buys = withDefault server.lsps2.existingClientBuys.type null;
       inbound_splice_min_depth = withDefault server.lsps2.inboundSpliceMinDepth.type null;
+      require_token_file = withDefault server.lsps2.requireTokenFile.type null;
     };
 
     wallet_backend = optionalTable {
@@ -109,6 +110,7 @@ in
         "posix"
         "s3"
       ]) "posix";
+      acknowledge_no_backup = withDefault types.bool false;
       directory = withDefault vssBackup.directory.type null;
       encryption = defaultedTable {
         enable = withDefault types.bool false;
@@ -197,6 +199,7 @@ in
 
       backup = d.backup or null;
       backupType = backup.type or null;
+      ackNoBackup = backup.acknowledge_no_backup or false;
       encrypted = backup.encryption.enable or false;
       passphrase = backup.encryption.passphrase_file or null;
 
@@ -261,24 +264,45 @@ in
     ++
       rule (network != "testnet4" && rgsPeers != null && rgsOff)
         "wallet_backend.rgs.peers is set while RGS is off: set wallet_backend.rgs.enable = true, or remove peers."
+    ++
+      rule (network == "mainnet" && isWallet && backup == null)
+        "network = \"mainnet\" with profile = \"wallet-backend\" requires [backup] in tender-stack.toml because losing a mainnet VSS database loses every client's encrypted Lightning state: configure [backup] with directory (or type = \"s3\"), or set [backup] acknowledge_no_backup = true only for disposable test setups."
+    ++
+      rule
+        (
+          ackNoBackup
+          && (
+            backupType == "s3"
+            || backup.directory != null
+            || backup.s3 != null
+            || encrypted
+            || passphrase != null
+          )
+        )
+        "backup.acknowledge_no_backup = true cannot be combined with backup.type = \"s3\", backup.directory, [backup.s3], or backup.encryption (leaving it set would silence the mainnet backup guard if backups are later disabled): remove acknowledge_no_backup to keep backups enabled, or remove the backup keys only for a disposable setup."
+    ++ rule (!ackNoBackup && backupType == "posix" && backup.directory == null) (
+      if network == "mainnet" then
+        "backup.type = \"posix\" requires backup.directory so mainnet VSS state is backed up (losing a mainnet VSS database loses every client's encrypted Lightning state): set backup.directory, switch to backup.type = \"s3\" with [backup.s3] and [backup.encryption], or set backup.acknowledge_no_backup = true only for disposable test setups."
+      else
+        "backup.type = \"posix\" requires backup.directory."
+    )
     ++ rule (
-      backupType == "posix" && backup.directory == null
-    ) "backup.type = \"posix\" requires backup.directory."
-    ++ rule (
-      backupType == "posix" && backup.s3 != null
+      !ackNoBackup && backupType == "posix" && backup.s3 != null
     ) "[backup.s3] is not allowed with backup.type = \"posix\": set backup.type = \"s3\", or remove it."
-    ++ rule (backupType == "s3" && backup.s3 == null) "backup.type = \"s3\" requires [backup.s3]."
     ++ rule (
-      backupType == "s3" && !encrypted
+      !ackNoBackup && backupType == "s3" && backup.s3 == null
+    ) "backup.type = \"s3\" requires [backup.s3]."
+    ++ rule (
+      !ackNoBackup && backupType == "s3" && !encrypted
     ) "backup.type = \"s3\" requires backup.encryption.enable = true."
     ++ rule (
-      backupType == "s3" && backup.directory != null
+      !ackNoBackup && backupType == "s3" && backup.directory != null
     ) "backup.directory is not allowed with backup.type = \"s3\": set backup.s3.path_prefix instead."
     ++ rule (
-      encrypted && passphrase == null
+      !ackNoBackup && encrypted && passphrase == null
     ) "backup.encryption.enable = true requires backup.encryption.passphrase_file."
     ++
-      rule (!encrypted && passphrase != null)
+      rule (!ackNoBackup && !encrypted && passphrase != null)
         "backup.encryption.passphrase_file is set while backup.encryption.enable = false: set it to true, or remove passphrase_file."
     ++ rule (
       network == "testnet4" && (d.proxy.enable or false) && d.proxy.rgs != null

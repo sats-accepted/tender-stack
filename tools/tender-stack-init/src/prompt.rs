@@ -924,10 +924,34 @@ impl<R: BufRead, W: Write> Prompter<R, W> {
         self.say(
             "Backups cover the VSS and RGS PostgreSQL databases only, never keys_mnemonic or Lightning channel state.",
         )?;
+        let required = d.network == Network::Mainnet;
+        let question = if required {
+            "Database backups (required on mainnet): posix, s3, or none (disposable setups only)"
+        } else {
+            "Database backups: none, posix or s3 [none]"
+        };
         loop {
-            let answer = self.line("Database backups: none, posix or s3 [none]")?;
+            let answer = self.line(question)?;
             match answer.to_ascii_lowercase().as_str() {
-                "" | "none" => return Ok(()),
+                "" if !required => return Ok(()),
+                "" => self.say(
+                    "  backups are required on mainnet: choose posix, s3, or type none for a disposable setup",
+                )?,
+                "none" if !required => return Ok(()),
+                "none" => {
+                    self.say(
+                        "  losing a mainnet VSS database loses every client's encrypted Lightning state.",
+                    )?;
+                    if self.yes(
+                        "Continue without backups for a disposable test setup",
+                        false,
+                    )? {
+                        if let Some(s) = stack(d) {
+                            s.backup = Some(BackupConfig::AcknowledgedNone);
+                        }
+                        return Ok(());
+                    }
+                }
                 "posix" => return self.posix(d),
                 "s3" => {
                     if self.s3(d)? == Reply::Answered {
