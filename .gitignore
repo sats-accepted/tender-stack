@@ -1,6 +1,7 @@
 # Dotfiles stay local unless listed here.
 .*
 !.gitignore
+!.github/
 !.githooks/
 
 FUTURE.md

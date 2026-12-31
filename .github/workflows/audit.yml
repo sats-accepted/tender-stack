@@ -1,0 +1,117 @@
+name: Audit
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - '.github/workflows/audit.yml'
+      - 'tools/Cargo.lock'
+      - 'tools/**/Cargo.toml'
+      - 'tools/deny.toml'
+      - 'flake.lock'
+  pull_request:
+    branches:
+      - master
+    paths:
+      - '.github/workflows/audit.yml'
+      - 'tools/Cargo.lock'
+      - 'tools/**/Cargo.toml'
+      - 'tools/deny.toml'
+      - 'flake.lock'
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  audit:
+    name: Flake and tools supply-chain audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check Nix flake inputs
+        uses: DeterminateSystems/flake-checker-action@786422608c7bded2bbc9741ad9f91356842bf520 # v14
+        with:
+          fail-mode: true
+          send-statistics: false
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Setup Cachix
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: sats-accepted
+          authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+
+      - name: Run cargo-deny on tools
+        run: nix develop -c cargo deny --manifest-path tools/Cargo.toml --config tools/deny.toml --locked check
+
+      - name: Run cargo-audit on tools
+        run: nix develop -c cargo audit --file tools/Cargo.lock
+
+  upstream-audit:
+    name: Upstream service lockfile audit (non-blocking)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Setup Cachix
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: sats-accepted
+          authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+
+      - name: Audit upstream service lockfiles
+        run: |
+          set -euo pipefail
+          manifest=$(nix build --no-link --print-out-paths .#checks.x86_64-linux.cargo-audit-eval)
+          {
+            echo "## Upstream service cargo-audit summary"
+            echo ""
+            echo "| Service | Status |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          details=$(mktemp)
+          trap 'rm -f "$details"' EXIT
+
+          while IFS=$'\t' read -r name lockfile; do
+            if [ "$name" = "tools" ]; then
+              continue
+            fi
+            echo "=== cargo-audit: $name ($lockfile) ==="
+            out=$(mktemp)
+            if nix develop -c cargo audit --file "$lockfile" > "$out" 2>&1; then
+              echo "| $name | clean |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "| $name | findings (non-blocking) |" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            cat "$out"
+            {
+              echo ""
+              echo "<details><summary>$name</summary>"
+              echo ""
+              echo '```'
+              cat "$out"
+              echo '```'
+              echo "</details>"
+            } >> "$details"
+            rm -f "$out"
+          done < "$manifest"
+
+          cat "$details" >> "$GITHUB_STEP_SUMMARY"
