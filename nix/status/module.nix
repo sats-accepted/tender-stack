@@ -87,13 +87,14 @@ let
       (pair "${cluster}-backup-check")
     ];
 
+  proxyOn = stack.proxy.enable or false;
+
   checks =
     perNetwork "vss-server" (net: backupPairs "vss-${net}-postgresql")
     ++ perNetwork "rgs" (
       net: c: backupPairs "rgs-${net}-postgresql" c ++ [ (pair "rgs-${net}-freshness-check") ]
-    );
-
-  proxyOn = stack.proxy.enable or false;
+    )
+    ++ optional (proxyOn && (stack.proxy.acme.enable or false)) (pair "tender-stack-proxy-cert-check");
 
   pairingNetworks = lib.sort (a: b: a < b) (
     lib.unique (

@@ -187,6 +187,20 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
   `/64`, returning HTTP `429` (plus `limit_conn` on VSS). VSS vhosts require a
   non-null `maxRequestBodySize` mirrored into `client_max_body_size`. Esplora
   vhosts disable `access_log` and set `error_log /dev/null crit` by default.
+  Opt-in `proxyProtocol` enables nginx `proxy_protocol` only on listed
+  `proxyProtocol.bindAddresses` (non-wildcard members of `bindAddresses`, with
+  no same-family wildcard in `bindAddresses`), scopes `set_real_ip_from` (exact
+  `/32` or `/128` entries from `proxyProtocol.trustedProxies`) and
+  `real_ip_header proxy_protocol` to the module's HTTPS `server {}` blocks,
+  leaves direct listeners untouched, and opens TCP 80 on `firewall.interfaces`
+  only when a direct non-loopback listener serves HTTP redirects. Enabling
+  `proxyProtocol` forbids HTTP-01 ACME, and forbids `httpRedirect` when every
+  `bindAddress` uses `proxyProtocol`. DNS-01 ACME wires `useACMEHost` so proxy-protocol-only
+  listeners pass evaluation while keeping `webroot = null`, nginx group read
+  access, and `serverAliases` forwarding. Whenever `acme.enable` is on, an
+  hourly `tender-stack-proxy-cert-check` unit (watched by `tender-stack status`)
+  checks each ACME vhost's `cert.pem` against `minica` placeholders past grace
+  and minimum remaining validity.
 - **Unit sandboxing and resolver masking (`nix/hardening.nix`,
   `nix/resolver-mask.nix`).** Service units inherit `nix/hardening.nix`
   (`ProtectSystem=strict`, `ProtectProc=invisible`, `ProcSubset=pid`,
@@ -205,7 +219,8 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
   create-only `:` `tmpfiles.d` prefixes and `nscd`
   `RuntimeDirectoryPreserve=true`. Importing `nixosModules.default` with zero
   services enabled leaves `tmpfiles` and `nscd` untouched. Units that deny
-  `AF_UNIX` (Fulcrum, Esplora, RGS freshness check, regtest gRPC forwarders)
+  `AF_UNIX` (Fulcrum, Esplora, RGS freshness check,
+  `tender-stack-proxy-cert-check`, regtest gRPC forwarders)
   need no mask. `vss-server` and `rgs-*-http` keep `AF_INET` and `AF_INET6`, so
   masking blocks Unix-socket resolvers and D-Bus alone. PostgreSQL and backup
   units set `PrivateNetwork=true` and `IPAddressDeny=any`, except under
@@ -444,7 +459,14 @@ network before starting any `vss-server-<net>`.
   weakens Esplora URL privacy unless the host adds a non-logging
   `default_server`. `RefreshOnReload = "extensions credentials"` refreshes
   `LoadCredential=` TLS keys on `systemctl reload nginx`. Non-loopback
-  `bindAddresses` wait up to 60 s for IPv6 DAD before `nginx -t`.
+  `bindAddresses` wait up to 60 s for IPv6 DAD before `nginx -t`. On
+  `proxyProtocol` listeners, plain non-PROXY connections fail before TLS and
+  claimed client IPs from sources outside `trustedProxies` are ignored.
+  `tender-stack-proxy-cert-check` surfaces failed ACME issuance (which leaves
+  `acme-<domain>.service` active on a `minica` placeholder while
+  `acme-order-renew-<domain>.service` is not watched by `tender-stack status`)
+  and failed renewals (which `acme-order-renew-<domain>.service` masks via
+  `is_expiration_skippable` until expiry approaches).
 - **Status and metrics (`nix/metrics/module.nix`).** `tender-stack-node-exporter`
   disables `timex` because `adjtimex` sits in `@clock` (`@privileged`).
   `tender-stack-vmagent` raises `maxDiskUsagePerUrl` below 512 MiB to its 512 MiB floor

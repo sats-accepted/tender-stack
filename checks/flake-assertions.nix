@@ -555,6 +555,55 @@ let
             proxiedEsploraBind = cfg.services.tender-stack.esplora.mutinynet.bindAddress;
             proxyBinds = cfg.services.tender-stack.proxy.bindAddresses;
           };
+        proxyProtocolAcmeVm =
+          let
+            evalVariant =
+              extraProxy:
+              (nixpkgs.lib.nixosSystem {
+                inherit system;
+                modules = [
+                  template.nixosModules.node
+                  {
+                    services.tender-stack.proxy = {
+                      enable = true;
+                      bindAddresses = [ "198.51.100.2" ];
+                      firewall.interfaces = [ "eth0" ];
+                      acme = {
+                        enable = true;
+                        email = "ops@example.test";
+                        acceptTerms = true;
+                        dnsProvider = "cloudflare";
+                      };
+                      esplora.mutinynet = {
+                        enable = true;
+                        domain = "esplora.example.test";
+                      };
+                    }
+                    // extraProxy;
+                  }
+                ];
+              }).config.virtualisation.vmVariant;
+            defaultPp = evalVariant {
+              proxyProtocol = {
+                enable = true;
+                trustedProxies = [ "198.51.100.1" ];
+              };
+            };
+            explicitPp = evalVariant {
+              proxyProtocol = {
+                enable = true;
+                bindAddresses = [ "198.51.100.2" ];
+                trustedProxies = [ "198.51.100.1" ];
+              };
+            };
+          in
+          {
+            defaultFailed = lib.filter (a: !a.assertion) defaultPp.assertions;
+            explicitFailed = lib.filter (a: !a.assertion) explicitPp.assertions;
+            proxyProtocolEnable = explicitPp.services.tender-stack.proxy.proxyProtocol.enable;
+            trustedProxies = explicitPp.services.tender-stack.proxy.proxyProtocol.trustedProxies;
+            certCheckGraceSeconds = explicitPp.services.tender-stack.proxy.acme.certCheckGraceSeconds;
+          };
       };
       expected = {
         default = [
@@ -605,6 +654,13 @@ let
           failed = [ ];
           proxiedEsploraBind = "127.0.0.1";
           proxyBinds = [ "0.0.0.0" ];
+        };
+        proxyProtocolAcmeVm = {
+          defaultFailed = [ ];
+          explicitFailed = [ ];
+          proxyProtocolEnable = false;
+          trustedProxies = [ ];
+          certCheckGraceSeconds = 365 * 86400;
         };
       };
     };

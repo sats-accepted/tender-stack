@@ -1,4 +1,4 @@
-# Spec: specs/architecture.md: nginx TLS proxy VM test covering late bindAddresses, LoadCredential keys and failure, VSS unbuffered streaming, IPv6 /64 rate limits, Esplora privacy, direct RGS symlink serving, and tender-stack status integration.
+# Spec: specs/architecture.md: nginx TLS proxy VM test covering late bindAddresses, LoadCredential keys and failure, proxyProtocol real-IP extraction, untrusted-proxy fallback, and non-PROXY refusal, VSS unbuffered streaming, IPv6 /64 rate limits, Esplora privacy, direct RGS symlink serving, ACME cert-check, and tender-stack status integration.
 { module, statusModule }:
 let
   mkCertService =
@@ -75,10 +75,16 @@ in
               "127.0.0.1"
               "::1"
               "192.0.2.10"
+              "198.51.100.2"
             ];
             httpRedirect = true;
             firewall.managed = false;
             acme.enable = false;
+            proxyProtocol = {
+              enable = true;
+              bindAddresses = [ "198.51.100.2" ];
+              trustedProxies = [ "198.51.100.1" ];
+            };
             vss.regtest = {
               enable = true;
               domain = "vss.example.test";
@@ -106,12 +112,36 @@ in
           pkgs.curl
           pkgs.iproute2
           pkgs.openssl
+          (pkgs.writeScriptBin "proxy-ppv2" ''
+            #!${pkgs.python3}/bin/python3
+            import ipaddress, socket, ssl, struct, sys
+
+            bind_src, target, host, method, path, client_ip = sys.argv[1:7]
+            src = ipaddress.ip_address(client_ip)
+            dst = ipaddress.ip_address(target if src.version == 4 else "fd00::2")
+            fam = 0x11 if src.version == 4 else 0x21
+            payload = src.packed + dst.packed + struct.pack("!HH", 54321, 443)
+            hdr = b"\r\n\r\n\x00\r\nQUIT\n" + bytes([0x21, fam]) + struct.pack("!H", len(payload)) + payload
+
+            raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            raw.settimeout(10)
+            raw.bind((bind_src, 0))
+            raw.connect((target, 443))
+            raw.sendall(hdr)
+
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            with ctx.wrap_socket(raw, server_hostname=host) as tls:
+                tls.sendall(f"{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+                status_line = tls.recv(4096).split(b"\r\n", 1)[0].decode()
+            print(status_line.split()[1])
+          '')
         ];
       };
 
     status =
       {
-        lib,
         pkgs,
         ...
       }:
@@ -126,10 +156,8 @@ in
           diskSize = 2048;
         };
 
-        systemd.services.proxy-test-certs = mkCertService {
-          inherit lib pkgs;
-          names = [ "vss" ];
-        };
+        # Default Let's Encrypt URL would stall offline on DNS timeouts.
+        security.acme.certs."vss.example.test".server = "https://127.0.0.1:1/directory";
 
         services.tender-stack = {
           status.enable = true;
@@ -142,15 +170,22 @@ in
             bindAddresses = [ "127.0.0.1" ];
             httpRedirect = false;
             firewall.managed = false;
-            acme.enable = false;
+            acme = {
+              enable = true;
+              email = "ops@example.test";
+              acceptTerms = true;
+              dnsProvider = "cloudflare";
+              certCheckMinValidDays = 14;
+              certCheckGraceSeconds = 60;
+            };
             vss.regtest = {
               enable = true;
               domain = "vss.example.test";
-              sslCertificate = "/etc/proxy-certs/vss.crt";
-              sslCertificateKey = "/run/secrets/vss.key";
             };
           };
         };
+
+        environment.systemPackages = [ pkgs.openssl ];
       };
   };
 
@@ -162,6 +197,9 @@ in
     assert server.succeed("systemctl show -P SubState nginx.service").strip() == "start-pre"
     server.succeed("ip link add dummy0 type dummy && ip link set dummy0 up")
     server.succeed("ip addr add 192.0.2.10/24 dev dummy0")
+    server.succeed("ip addr add 198.51.100.2/24 dev dummy0")
+    server.succeed("ip addr add 198.51.100.1/24 dev dummy0")
+    server.succeed("ip addr add 198.51.100.99/24 dev dummy0")
     server.succeed("ip -6 addr add fd00:1::1/64 dev dummy0 nodad")
     server.succeed("ip -6 addr add fd00:1::2/64 dev dummy0 nodad")
     server.succeed("ip -6 addr add fd00:2::1/64 dev dummy0 nodad")
@@ -271,6 +309,33 @@ in
     c4 = server.succeed("curl -sk --interface fd00:2::1 -o /dev/null -w '%{http_code}' --resolve esplora.example.test:443:[::1] https://esplora.example.test/blocks/tip/height").strip()
     assert (c1, c2, c3, c4) == ("200", "200", "429", "200"), (c1, c2, c3, c4)
 
+    rc_plain_pp, out_plain_pp = server.execute(
+        "curl -skS --resolve esplora.example.test:443:198.51.100.2 https://esplora.example.test/blocks/tip/height"
+    )
+    assert rc_plain_pp in (35, 52, 56), (rc_plain_pp, out_plain_pp)
+
+    def ppv2(bind_src, host, method, path, client_ip):
+        return server.succeed(
+            f"proxy-ppv2 {bind_src} 198.51.100.2 {host} {method} {path} {client_ip}"
+        ).strip()
+
+    assert ppv2("198.51.100.1", "esplora.example.test", "GET", "/blocks/tip/height", "203.0.113.10") == "200"
+    assert ppv2("198.51.100.1", "esplora.example.test", "GET", "/blocks/tip/height", "203.0.113.10") == "200"
+    assert ppv2("198.51.100.1", "esplora.example.test", "GET", "/scripthash/sentinel-pp-429", "203.0.113.10") == "429"
+    assert ppv2("198.51.100.1", "esplora.example.test", "GET", "/blocks/tip/height", "203.0.113.11") == "200"
+
+    assert ppv2("198.51.100.1", "esplora.example.test", "GET", "/blocks/tip/height", "2001:db8:1::1") == "200"
+    assert ppv2("198.51.100.1", "esplora.example.test", "GET", "/blocks/tip/height", "2001:db8:1::2") == "200"
+    assert ppv2("198.51.100.1", "esplora.example.test", "GET", "/blocks/tip/height", "2001:db8:1::2") == "429"
+    assert ppv2("198.51.100.1", "esplora.example.test", "GET", "/blocks/tip/height", "2001:db8:2::1") == "200"
+
+    assert ppv2("198.51.100.99", "esplora.example.test", "GET", "/blocks/tip/height", "203.0.113.51") == "200"
+    assert ppv2("198.51.100.99", "esplora.example.test", "GET", "/blocks/tip/height", "203.0.113.52") == "200"
+    assert ppv2("198.51.100.99", "esplora.example.test", "GET", "/blocks/tip/height", "203.0.113.53") == "429"
+
+    assert ppv2("198.51.100.1", "vss.example.test", "POST", "/vss/getObject", "203.0.113.77") == "401"
+    assert ppv2("198.51.100.99", "vss.example.test", "POST", "/vss/getObject", "203.0.113.88") == "401"
+
     # Esplora privacy across 502, port-80 301 redirect, wrong-Host, and wrong-SNI.
     server.succeed("systemctl stop esplora-regtest.service")
     c502 = server.succeed("curl -sk --interface fd00:3::1 -o /dev/null -w '%{http_code}' --resolve esplora.example.test:443:[::1] https://esplora.example.test/scripthash/sentinel-502").strip()
@@ -292,9 +357,12 @@ in
     server.succeed("journalctl --sync")
     access_log = server.succeed("cat /var/log/nginx/access.log")
     assert "POST /vss/getObject" in access_log, access_log
+    assert "203.0.113.77 " in access_log, access_log
+    assert "198.51.100.99 " in access_log, access_log
+    assert "203.0.113.88" not in access_log, access_log
     logs = server.succeed("journalctl -u nginx.service --no-pager")
     logs += server.succeed("sh -c 'cat /var/log/nginx/* 2>/dev/null || true'")
-    for sentinel in ["sentinel-429", "sentinel-502", "sentinel-301", "sentinel-wrong80", "sentinel-wronghost", "sentinel-wronghost-h2"]:
+    for sentinel in ["sentinel-429", "sentinel-pp-429", "sentinel-502", "sentinel-301", "sentinel-wrong80", "sentinel-wronghost", "sentinel-wronghost-h2"]:
         assert sentinel not in logs, f"leaked {sentinel}"
 
     server.succeed("systemctl stop rgs-regtest.service")
@@ -346,12 +414,77 @@ in
 
     status.wait_for_unit("vss-server-regtest.service")
     status.wait_for_unit("nginx.service")
+    status.wait_for_unit("tender-stack-proxy-cert-check.timer")
+    status.succeed("systemd-analyze security --threshold=2 tender-stack-proxy-cert-check.service")
+
+    assert "minica" in status.succeed("openssl x509 -in /var/lib/acme/vss.example.test/cert.pem -noout -issuer").lower()
+
+    status.succeed("touch /var/lib/acme/vss.example.test/cert.pem")
+    status.succeed("systemctl start tender-stack-proxy-cert-check.service")
+    within_grace = status_report(0)
+    assert within_grace["healthy"] is True, within_grace
+    cert_check = next(c for c in within_grace["checks"] if c["unit"] == "tender-stack-proxy-cert-check.service")
+    assert cert_check["timer"] == "tender-stack-proxy-cert-check.timer" and cert_check["healthy"] is True, cert_check
+
+    status.succeed("touch -d '2 minutes ago' /var/lib/acme/vss.example.test/cert.pem")
+    cursor_minica = status.succeed("journalctl -n0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    rc_minica, _ = status.execute("systemctl start tender-stack-proxy-cert-check.service")
+    assert rc_minica != 0, rc_minica
+    status.succeed("journalctl --sync")
+    minica_log = status.succeed(
+        f"journalctl -u tender-stack-proxy-cert-check.service --after-cursor='{cursor_minica}' --no-pager"
+    )
+    assert "still a minica placeholder" in minica_log, minica_log
+    minica_bad = status_report(1)
+    assert minica_bad["healthy"] is False, minica_bad
+    cert_fail = next(c for c in minica_bad["checks"] if c["unit"] == "tender-stack-proxy-cert-check.service")
+    assert cert_fail["healthy"] is False and cert_fail["reason"] == "failed", cert_fail
+
+    status.succeed(
+        "touch /var/lib/acme/vss.example.test/acme-success "
+        "&& openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 "
+        "-nodes -keyout /var/lib/acme/vss.example.test/key.pem "
+        "-out /var/lib/acme/vss.example.test/fullchain.pem "
+        "-days 1 -subj '/CN=vss.example.test' "
+        "&& ln -sf fullchain.pem /var/lib/acme/vss.example.test/cert.pem "
+        "&& chown -h acme:nginx /var/lib/acme/vss.example.test/key.pem /var/lib/acme/vss.example.test/fullchain.pem /var/lib/acme/vss.example.test/cert.pem "
+        "&& chmod 0640 /var/lib/acme/vss.example.test/key.pem /var/lib/acme/vss.example.test/fullchain.pem"
+    )
+    cursor_exp = status.succeed("journalctl -n0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+    rc_expiring, _ = status.execute("systemctl start tender-stack-proxy-cert-check.service")
+    assert rc_expiring != 0, rc_expiring
+    status.succeed("journalctl --sync")
+    exp_log = status.succeed(
+        f"journalctl -u tender-stack-proxy-cert-check.service --after-cursor='{cursor_exp}' --no-pager"
+    )
+    assert "expires within 14d" in exp_log, exp_log
+    expiring_bad = status_report(1)
+    assert expiring_bad["healthy"] is False, expiring_bad
+    cert_exp = next(c for c in expiring_bad["checks"] if c["unit"] == "tender-stack-proxy-cert-check.service")
+    assert cert_exp["healthy"] is False and cert_exp["reason"] == "failed", cert_exp
+
+    status.succeed(
+        "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 "
+        "-nodes -keyout /var/lib/acme/vss.example.test/key.pem "
+        "-out /var/lib/acme/vss.example.test/fullchain.pem "
+        "-days 30 -subj '/CN=vss.example.test' "
+        "&& ln -sf fullchain.pem /var/lib/acme/vss.example.test/cert.pem "
+        "&& chown -h acme:nginx /var/lib/acme/vss.example.test/key.pem /var/lib/acme/vss.example.test/fullchain.pem /var/lib/acme/vss.example.test/cert.pem "
+        "&& chmod 0640 /var/lib/acme/vss.example.test/key.pem /var/lib/acme/vss.example.test/fullchain.pem "
+        "&& systemctl reload nginx.service"
+    )
+    status.succeed("systemctl start tender-stack-proxy-cert-check.service")
     healthy = status_report(0)
     assert healthy["healthy"] is True, healthy
     nginx_entry = next(u for u in healthy["units"] if u["unit"] == "nginx.service")
     assert nginx_entry["healthy"] is True and nginx_entry["active_state"] == "active", nginx_entry
+    cert_ok = next(c for c in healthy["checks"] if c["unit"] == "tender-stack-proxy-cert-check.service")
+    assert cert_ok["healthy"] is True, cert_ok
 
     status.succeed("systemctl stop nginx.service")
+    rc_req, _ = status.execute("systemctl start tender-stack-proxy-cert-check.service")
+    assert rc_req != 0, rc_req
+    assert status.succeed("systemctl show -P ActiveState nginx.service").strip() == "inactive"
     unhealthy = status_report(1)
     assert unhealthy["healthy"] is False, unhealthy
     nginx_down = next(u for u in unhealthy["units"] if u["unit"] == "nginx.service")

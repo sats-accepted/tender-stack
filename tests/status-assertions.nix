@@ -102,6 +102,32 @@ let
         "rgs-mutinynet-freshness-check"
       ];
     };
+    testAcmeProxyCertCheckWatched = {
+      expr =
+        (manifestOf {
+          services.tender-stack = {
+            status.enable = true;
+            vss-server.mutinynet = {
+              enable = true;
+              maxRequestBodySize = 4 * 1024 * 1024;
+            };
+            proxy = {
+              enable = true;
+              acme = {
+                enable = true;
+                email = "ops@example.test";
+                acceptTerms = true;
+                dnsProvider = "cloudflare";
+              };
+              vss.mutinynet = {
+                enable = true;
+                domain = "vss.example.test";
+              };
+            };
+          };
+        }).checks;
+      expected = pairs [ "tender-stack-proxy-cert-check" ];
+    };
     testOptionalUnitsLeftOut = {
       expr = {
         daemons = services (map (d: d.unit) bare.daemons);

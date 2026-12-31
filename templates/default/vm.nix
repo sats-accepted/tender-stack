@@ -43,6 +43,11 @@ in
           managed = lib.mkVMOverride true;
           interfaces = lib.mkVMOverride [ "eth0" ];
         };
+        proxyProtocol = {
+          enable = lib.mkVMOverride false;
+          trustedProxies = lib.mkVMOverride [ ];
+        };
+        acme.certCheckGraceSeconds = lib.mkVMOverride (365 * 86400);
       };
     };
   };

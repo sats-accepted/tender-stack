@@ -111,12 +111,15 @@ let
           proxy = {
             enable = true;
             bindAddresses = [ "192.0.2.1" ];
-            acme.enable = false;
+            acme = {
+              enable = true;
+              email = "ops@example.test";
+              acceptTerms = true;
+              dnsProvider = "cloudflare";
+            };
             vss.mutinynet = {
               enable = true;
               domain = "vss.example.test";
-              sslCertificate = "/etc/ssl/certs/vss.crt";
-              sslCertificateKey = "/run/secrets/vss.key";
             };
           };
         };
@@ -254,6 +257,7 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-unit-script-regtest-export-start/bin/regtest-export-start'
     '*-unit-script-regtest-payer-pre-start/bin/regtest-payer-pre-start'
     '*-proxy-await-binds'
+    '*-tender-stack-proxy-cert-check'
     '*-tender-stack-metrics-collect'
   )
 

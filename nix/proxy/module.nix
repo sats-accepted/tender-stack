@@ -7,13 +7,17 @@
 }:
 let
   inherit (lib)
+    all
     any
     concatMap
     concatMapStringsSep
     concatStringsSep
+    elem
+    escapeShellArg
     escapeShellArgs
     filter
     genAttrs
+    getExe
     getExe'
     hasInfix
     length
@@ -36,6 +40,7 @@ let
 
   cfg = config.services.tender-stack.proxy;
   address = import ../address.nix lib;
+  hardening = import ../hardening.nix;
 
   secretFileType =
     types.addCheck (types.pathWith {
@@ -136,10 +141,29 @@ let
       };
     };
 
+  normalizeAddr = a: if address.isIPv6 a then address.normalizeIPv6 a else a;
+  listenAddr = a: if address.isIPv6 a then "[${address.normalizeIPv6 a}]" else a;
+  trustedProxyCidr = a: if address.isIPv6 a then "${address.normalizeIPv6 a}/128" else "${a}/32";
+
   v4Addrs = filter address.isIPv4 cfg.bindAddresses;
   v6Addrs = filter address.isIPv6 cfg.bindAddresses;
   hasV4Wildcard = any address.isWildcard v4Addrs;
   hasV6Wildcard = any address.isWildcard v6Addrs;
+
+  normalizedBindAddrs = unique (map normalizeAddr cfg.bindAddresses);
+  normalizedProxyProtocolAddrs = unique (map normalizeAddr cfg.proxyProtocol.bindAddresses);
+  proxyProtocolListenAddrs = map listenAddr normalizedProxyProtocolAddrs;
+
+  missingProxyProtocolAddrs = filter (a: !(elem a normalizedBindAddrs)) normalizedProxyProtocolAddrs;
+  wildcardProxyProtocolAddrs = filter address.isWildcard normalizedProxyProtocolAddrs;
+  explicitProxyProtocolHasV4 = any (
+    a: address.isIPv4 a && !address.isWildcard a
+  ) normalizedProxyProtocolAddrs;
+  explicitProxyProtocolHasV6 = any (
+    a: address.isIPv6 a && !address.isWildcard a
+  ) normalizedProxyProtocolAddrs;
+  wildcardTrustedProxies = filter address.isWildcard cfg.proxyProtocol.trustedProxies;
+  allBindsUseProxyProtocol = all (a: elem a normalizedProxyProtocolAddrs) normalizedBindAddrs;
 
   listenAddrs =
     (if hasV4Wildcard then [ "0.0.0.0" ] else unique v4Addrs)
@@ -151,13 +175,28 @@ let
     inherit addr;
     port = 443;
     ssl = true;
+    proxyProtocol = cfg.proxyProtocol.enable && elem addr proxyProtocolListenAddrs;
   }) listenAddrs;
+
+  httpBindAddrs =
+    if cfg.proxyProtocol.enable then
+      filter (a: !(elem (normalizeAddr a) normalizedProxyProtocolAddrs)) cfg.bindAddresses
+    else
+      cfg.bindAddresses;
+
+  hasNonLoopbackHttpBind = any (a: !address.isLoopback a) httpBindAddrs;
+
+  httpListenAddrs =
+    if cfg.proxyProtocol.enable then
+      filter (addr: !(elem addr proxyProtocolListenAddrs)) listenAddrs
+    else
+      listenAddrs;
 
   httpListen = map (addr: {
     inherit addr;
     port = 80;
     ssl = false;
-  }) listenAddrs;
+  }) httpListenAddrs;
 
   awaitedBinds =
     optionals (!hasV4Wildcard) (unique (filter (a: !address.isLoopback a) v4Addrs))
@@ -232,6 +271,79 @@ let
   isDns01 = cfg.acme.enable && cfg.acme.dnsProvider != null;
 
   privacyConfig = "access_log off;\nerror_log /dev/null crit;\n";
+
+  proxyProtocolConfig = optionalString cfg.proxyProtocol.enable (
+    concatMapStringsSep "\n" (a: "set_real_ip_from ${trustedProxyCidr a};") (
+      unique (map normalizeAddr cfg.proxyProtocol.trustedProxies)
+    )
+    + "\nreal_ip_header proxy_protocol;\n"
+  );
+
+  certGroups = unique (map (entry: config.security.acme.certs.${entry.domain}.group) enabledVhosts);
+
+  certCheckScript =
+    let
+      minValidDays = cfg.acme.certCheckMinValidDays;
+      minValidSeconds = minValidDays * 86400;
+      graceSeconds = cfg.acme.certCheckGraceSeconds;
+      certChecks = concatMapStringsSep "\n" (
+        entry:
+        "check_cert ${escapeShellArg entry.domain} ${escapeShellArg "${config.security.acme.certs.${entry.domain}.directory}/cert.pem"}"
+      ) enabledVhosts;
+    in
+    pkgs.writeShellScript "tender-stack-proxy-cert-check" ''
+      set -euo pipefail
+
+      openssl_bin=${escapeShellArg (getExe pkgs.openssl)}
+      min_valid_days=${toString minValidDays}
+      min_valid_seconds=${toString minValidSeconds}
+      grace_seconds=${toString graceSeconds}
+      now=$(${getExe' pkgs.coreutils "date"} +%s)
+      failed=0
+
+      check_cert() {
+        local domain=$1 cert=$2 issuer mtime age enddate
+
+        if [ ! -r "$cert" ] || [ ! -s "$cert" ]; then
+          echo "tender-stack-proxy-cert-check: $domain: certificate missing or unreadable ($cert)" >&2
+          failed=1
+          return
+        fi
+
+        if ! issuer=$("$openssl_bin" x509 -in "$cert" -noout -issuer); then
+          echo "tender-stack-proxy-cert-check: $domain: failed to parse certificate ($cert)" >&2
+          failed=1
+          return
+        fi
+
+        if [[ ''${issuer,,} == *minica* ]]; then
+          if ! mtime=$(${getExe' pkgs.coreutils "stat"} -L -c %Y "$cert"); then
+            echo "tender-stack-proxy-cert-check: $domain: failed to stat placeholder certificate ($cert)" >&2
+            failed=1
+            return
+          fi
+          age=$((now - mtime))
+          if [ "$grace_seconds" -gt 0 ] && [ "$age" -ge 0 ] && [ "$age" -lt "$grace_seconds" ]; then
+            echo "tender-stack-proxy-cert-check: $domain: minica placeholder within grace (''${age}s < ''${grace_seconds}s)"
+            return
+          fi
+          echo "tender-stack-proxy-cert-check: $domain: certificate is still a minica placeholder after ''${age}s (grace ''${grace_seconds}s)" >&2
+          failed=1
+          return
+        fi
+
+        if ! "$openssl_bin" x509 -in "$cert" -noout -checkend "$min_valid_seconds" >/dev/null; then
+          enddate=$("$openssl_bin" x509 -in "$cert" -noout -enddate || echo "unknown")
+          echo "tender-stack-proxy-cert-check: $domain: certificate expires within ''${min_valid_days}d ($enddate)" >&2
+          failed=1
+          return
+        fi
+      }
+
+      ${certChecks}
+
+      exit "$failed"
+    '';
 
   mkServiceLocations =
     entry:
@@ -319,20 +431,18 @@ let
         onlySSL = true;
         listen = httpsListen;
         locations = mkServiceLocations entry;
-        extraConfig = limitStatus + bodyLimit + esploraPrivacy;
+        extraConfig = proxyProtocolConfig + limitStatus + bodyLimit + esploraPrivacy;
       }
       // optionalAttrs isRgsDirect {
         root = "/var/lib/rgs-${entry.net}/symlinks";
       }
-      // optionalAttrs cfg.acme.enable (
-        {
-          enableACME = true;
-        }
-        // optionalAttrs isDns01 {
-          # Suppress nginx's default webroot so security.acme accepts dnsProvider alone.
-          acmeRoot = null;
-        }
-      )
+      // optionalAttrs isHttp01 {
+        enableACME = true;
+      }
+      // optionalAttrs isDns01 {
+        # Bypass nginx's enableACME HTTP-listener assertion (nginx/default.nix:1518-1556), which rejects proxyProtocol-only vhosts even on DNS-01.
+        useACMEHost = entry.domain;
+      }
       //
         optionalAttrs
           (!cfg.acme.enable && entry.v.sslCertificate != null && entry.v.sslCertificateKey != null)
@@ -378,7 +488,7 @@ in
         "0.0.0.0"
         "::"
       ];
-      description = "IPv4 or non-link-local IPv6 addresses (excluding `::ffff:0:0/96` and `fe80::/10`) nginx listens on for port 443 (and port 80 when `httpRedirect` is enabled). Explicit non-loopback non-wildcard addresses are awaited up to 60 s (with IPv6 DAD exclusion) before `nginx -t`.";
+      description = "IPv4 or non-link-local IPv6 addresses (excluding `::ffff:0:0/96` and `fe80::/10`) nginx listens on for port 443 (and port 80 on direct non-`proxyProtocol` addresses when `httpRedirect` is enabled). Explicit non-loopback non-wildcard addresses are awaited up to 60 s (with IPv6 DAD exclusion) before `nginx -t`.";
     };
 
     defaultServer = mkOption {
@@ -391,7 +501,7 @@ in
       type = types.bool;
       default = cfg.acme.enable && cfg.acme.dnsProvider == null;
       defaultText = lib.literalExpression "config.services.tender-stack.proxy.acme.enable && config.services.tender-stack.proxy.acme.dnsProvider == null";
-      description = "Serve port-80 redirect vhosts (and HTTP-01 ACME challenge locations when active) and open TCP 80 when `firewall.interfaces` is set.";
+      description = "Serve port-80 redirect vhosts (and HTTP-01 ACME challenge locations when active) on direct non-`proxyProtocol` `bindAddresses`, and open TCP 80 on `firewall.interfaces` when any direct `bindAddress` is non-loopback.";
     };
 
     firewall = {
@@ -405,7 +515,26 @@ in
         type = types.listOf types.str;
         default = [ ];
         example = [ "eth0" ];
-        description = "Interfaces whose firewall admits TCP 443 (and TCP 80 when `httpRedirect` is enabled).";
+        description = "Interfaces whose firewall admits TCP 443 (and TCP 80 when `httpRedirect` is enabled with a direct non-loopback `bindAddress`).";
+      };
+    };
+
+    proxyProtocol = {
+      enable = mkEnableOption "PROXY protocol (v1/v2) on selected HTTPS listeners behind an L4 relay";
+
+      bindAddresses = mkOption {
+        type = types.listOf address.ipType;
+        default = cfg.bindAddresses;
+        defaultText = lib.literalExpression "config.services.tender-stack.proxy.bindAddresses";
+        example = [ "198.51.100.2" ];
+        description = "Subset of `bindAddresses` expecting PROXY protocol headers on port 443. Other `bindAddresses` (for example loopback or LAN) stay direct TLS.";
+      };
+
+      trustedProxies = mkOption {
+        type = types.listOf address.ipType;
+        default = [ ];
+        example = [ "198.51.100.1" ];
+        description = "Exact IPv4 or non-link-local IPv6 addresses trusted to supply real client IPs via PROXY protocol (rendered as `/32` or `/128` in `set_real_ip_from`).";
       };
     };
 
@@ -441,6 +570,18 @@ in
         default = null;
         example = "/run/secrets/acme-env";
         description = "Absolute path outside `/nix/store` (without `%`) to a DNS-01 credentials file passed to `security.acme.certs.<domain>.environmentFile`.";
+      };
+
+      certCheckMinValidDays = mkOption {
+        type = types.ints.positive;
+        default = 14;
+        description = "Minimum remaining certificate validity (days) required by `tender-stack-proxy-cert-check.service` when `acme.enable = true`.";
+      };
+
+      certCheckGraceSeconds = mkOption {
+        type = types.ints.unsigned;
+        default = 900;
+        description = "Initial grace window (seconds) after placeholder certificate creation before `tender-stack-proxy-cert-check.service` fails on a `minica` placeholder certificate.";
       };
     };
 
@@ -478,7 +619,7 @@ in
               rejectSSL = true;
               listen = httpsListen;
               locations."/".return = "444";
-              extraConfig = privacyConfig;
+              extraConfig = proxyProtocolConfig + privacyConfig;
             })
           ]
           ++ optional cfg.httpRedirect (
@@ -507,6 +648,11 @@ in
             }
             // optionalAttrs isDns01 {
               inherit (cfg.acme) dnsProvider;
+              # Override any host-wide security.acme.defaults.webroot (security/acme/default.nix:753-755).
+              webroot = null;
+              # useACMEHost wires reloadServices only, not group or serverAliases (nginx/default.nix:1800,1807,1811-1816).
+              group = mkDefault config.services.nginx.group;
+              extraDomainNames = config.services.nginx.virtualHosts.${entry.domain}.serverAliases;
             }
             // optionalAttrs (isDns01 && cfg.acme.environmentFile != null) {
               inherit (cfg.acme) environmentFile;
@@ -516,23 +662,52 @@ in
       );
     };
 
-    systemd.services.nginx = {
-      serviceConfig =
-        optionalAttrs (awaitedBinds != [ ]) {
-          ExecStartPre = mkBefore [ "+${awaitBinds awaitedBinds}" ];
-          TimeoutStartSec = mkDefault "120s";
-        }
-        // optionalAttrs (keyCredentials != [ ]) {
-          LoadCredential = keyCredentials;
-          RefreshOnReload = "extensions credentials";
-        }
-        // optionalAttrs (rgsDirectGroups != [ ]) {
-          SupplementaryGroups = unique rgsDirectGroups;
+    systemd.services = {
+      nginx = {
+        serviceConfig =
+          optionalAttrs (awaitedBinds != [ ]) {
+            ExecStartPre = mkBefore [ "+${awaitBinds awaitedBinds}" ];
+            TimeoutStartSec = mkDefault "120s";
+          }
+          // optionalAttrs (keyCredentials != [ ]) {
+            LoadCredential = keyCredentials;
+            RefreshOnReload = "extensions credentials";
+          }
+          // optionalAttrs (rgsDirectGroups != [ ]) {
+            SupplementaryGroups = unique rgsDirectGroups;
+          };
+      };
+
+      tender-stack-proxy-cert-check = mkIf cfg.acme.enable {
+        description = "Check that tender-stack proxy ACME certificates are real and not near expiry";
+        # Never starts nginx when stopped; fails immediately instead.
+        requisite = [ "nginx.service" ];
+        after = [ "nginx.service" ];
+        serviceConfig = hardening // {
+          Type = "oneshot";
+          ExecStart = certCheckScript;
+          DynamicUser = true;
+          SupplementaryGroups = certGroups;
+          PrivateUsers = true;
+          PrivateNetwork = true;
+          IPAddressDeny = "any";
+          RestrictAddressFamilies = "none";
+          SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
         };
+      };
+    };
+
+    systemd.timers.tender-stack-proxy-cert-check = mkIf cfg.acme.enable {
+      description = "Hourly ACME certificate check for tender-stack proxy";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "hourly";
+        Unit = "tender-stack-proxy-cert-check.service";
+      };
     };
 
     networking.firewall.interfaces = genAttrs cfg.firewall.interfaces (_: {
-      allowedTCPPorts = [ 443 ] ++ optional cfg.httpRedirect 80;
+      allowedTCPPorts = [ 443 ] ++ optional (cfg.httpRedirect && hasNonLoopbackHttpBind) 80;
     });
 
     assertions = [
@@ -571,6 +746,46 @@ in
       {
         assertion = !cfg.acme.enable || cfg.acme.environmentFile == null || cfg.acme.dnsProvider != null;
         message = "services.tender-stack.proxy.acme.environmentFile requires services.tender-stack.proxy.acme.dnsProvider to be set.";
+      }
+      {
+        assertion = !cfg.proxyProtocol.enable || cfg.proxyProtocol.trustedProxies != [ ];
+        message = "services.tender-stack.proxy.proxyProtocol.enable requires at least one exact address in services.tender-stack.proxy.proxyProtocol.trustedProxies.";
+      }
+      {
+        assertion = !cfg.proxyProtocol.enable || cfg.proxyProtocol.bindAddresses != [ ];
+        message = "services.tender-stack.proxy.proxyProtocol.enable requires at least one address in services.tender-stack.proxy.proxyProtocol.bindAddresses.";
+      }
+      {
+        assertion = cfg.proxyProtocol.enable || cfg.proxyProtocol.trustedProxies == [ ];
+        message = "services.tender-stack.proxy.proxyProtocol.trustedProxies is set while services.tender-stack.proxy.proxyProtocol.enable is false: enable proxyProtocol or clear trustedProxies.";
+      }
+      {
+        assertion = !cfg.proxyProtocol.enable || missingProxyProtocolAddrs == [ ];
+        message = "services.tender-stack.proxy.proxyProtocol.bindAddresses contains address(es) not in services.tender-stack.proxy.bindAddresses: ${concatStringsSep ", " missingProxyProtocolAddrs}.";
+      }
+      {
+        assertion = !cfg.proxyProtocol.enable || wildcardProxyProtocolAddrs == [ ];
+        message = "services.tender-stack.proxy.proxyProtocol.bindAddresses cannot contain wildcard address(es) (${concatStringsSep ", " wildcardProxyProtocolAddrs}): name explicit tunnel or interface address(es).";
+      }
+      {
+        assertion = !cfg.proxyProtocol.enable || !(hasV4Wildcard && explicitProxyProtocolHasV4);
+        message = "services.tender-stack.proxy.bindAddresses cannot contain IPv4 wildcard 0.0.0.0 while services.tender-stack.proxy.proxyProtocol.bindAddresses names IPv4 address(es): wildcard collapse would drop proxy_protocol.";
+      }
+      {
+        assertion = !cfg.proxyProtocol.enable || !(hasV6Wildcard && explicitProxyProtocolHasV6);
+        message = "services.tender-stack.proxy.bindAddresses cannot contain IPv6 wildcard :: while services.tender-stack.proxy.proxyProtocol.bindAddresses names IPv6 address(es): wildcard collapse would drop proxy_protocol.";
+      }
+      {
+        assertion = !cfg.proxyProtocol.enable || wildcardTrustedProxies == [ ];
+        message = "services.tender-stack.proxy.proxyProtocol.trustedProxies cannot contain wildcard address(es) (${concatStringsSep ", " wildcardTrustedProxies}): name exact proxy address(es).";
+      }
+      {
+        assertion = !cfg.proxyProtocol.enable || !isHttp01;
+        message = "services.tender-stack.proxy.proxyProtocol.enable is incompatible with HTTP-01 ACME: configure services.tender-stack.proxy.acme.dnsProvider for DNS-01 or disable ACME.";
+      }
+      {
+        assertion = !cfg.proxyProtocol.enable || !cfg.httpRedirect || !allBindsUseProxyProtocol;
+        message = "services.tender-stack.proxy.httpRedirect cannot be enabled when every address in services.tender-stack.proxy.bindAddresses uses proxyProtocol: disable httpRedirect or add a direct bindAddress.";
       }
     ]
     ++ concatMap (
