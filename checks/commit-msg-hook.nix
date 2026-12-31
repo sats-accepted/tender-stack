@@ -12,6 +12,8 @@ let
   emptySubject = "subject line is empty";
   tooLong = n: "subject line is ${toString n} characters, over 72";
   period = "subject line ends with a period";
+  lowercase = "subject line starts with a lowercase letter";
+  prefix = "subject line has a conventional or subsystem prefix";
   line2 = "line 2 is not blank";
   dash = "message contains an em dash (U+2014)";
   trailer = "message has an AI Co-Authored-By trailer";
@@ -22,7 +24,9 @@ let
     "plain subject" = "Add a hook\\n";
     "subject and body" = "Add a hook\\n\\nIt checks messages.\\n";
     "no final newline" = "Add a hook";
-    "72 characters" = "${chars 72 "a"}\\n";
+    "colon after multiple words" = "Add hook: reject prefixes\\n";
+    "colon after multiple words with verb" = "Fix foo: bar\\n";
+    "72 characters" = "${chars 72 "A"}\\n";
     "72 two-byte characters" = "${chars 72 eAcute}\\n";
     "leading comment and blank line" = "# a comment\\n\\nAdd a hook\\n";
     "comment on line 2" = "Add a hook\\n# a comment\\n\\nBody\\n";
@@ -30,11 +34,17 @@ let
     "rejected text below scissors" =
       "Add a hook\\n${scissors}\\ndiff ${emDash}\\n+Co-Authored-By: Claude\\n+Generated with\\n";
     "human co-author" = "Add a hook\\n\\nCo-Authored-By: Alice <alice@example.com>\\n";
+    "exempt fixup with prefix" = "fixup! feat: add a hook.\\n";
+    "exempt squash with prefix" = "squash! fix(cli): add a hook.\\n";
+    "exempt amend with prefix" = "amend! feat: add a hook.\\n";
+    "exempt merge with prefix" = "Merge branch 'feat: add a hook'\\n";
+    "exempt revert with prefix" = "Revert \"feat: add a hook\"\\n";
   }
   // lib.listToAttrs (
     map (prefix: lib.nameValuePair "exempt ${prefix}" "${prefix}${chars 80 "a"}.\\n") [
       "fixup! "
       "squash! "
+      "amend! "
       "Merge "
       "Revert \""
     ]
@@ -50,7 +60,7 @@ let
       rules = [ emptySubject ];
     };
     "73 characters" = {
-      message = "${chars 73 "a"}\\n";
+      message = "${chars 73 "A"}\\n";
       rules = [ (tooLong 73) ];
     };
     "73 two-byte characters" = {
@@ -64,6 +74,78 @@ let
     "trailing period before whitespace" = {
       message = "Add a hook. \\r\\n";
       rules = [ period ];
+    };
+    "lowercase subject" = {
+      message = "add a hook\\n";
+      rules = [ lowercase ];
+    };
+    "conventional prefix" = {
+      message = "feat: Add a hook\\n";
+      rules = [
+        lowercase
+        prefix
+      ];
+    };
+    "scoped conventional prefix" = {
+      message = "fix(cli): Add a hook\\n";
+      rules = [
+        lowercase
+        prefix
+      ];
+    };
+    "breaking conventional prefix" = {
+      message = "feat!: Add a hook\\n";
+      rules = [
+        lowercase
+        prefix
+      ];
+    };
+    "scoped breaking conventional prefix" = {
+      message = "docs(api)!: Add a hook\\n";
+      rules = [
+        lowercase
+        prefix
+      ];
+    };
+    "subsystem prefix" = {
+      message = "nix: Format files\\n";
+      rules = [
+        lowercase
+        prefix
+      ];
+    };
+    "path subsystem prefix" = {
+      message = "tools/init: Add flag\\n";
+      rules = [
+        lowercase
+        prefix
+      ];
+    };
+    "comma subsystem prefix" = {
+      message = "ui,boot: Add flag\\n";
+      rules = [
+        lowercase
+        prefix
+      ];
+    };
+    "hyphenated subsystem prefix" = {
+      message = "tender-stack: Add flag\\n";
+      rules = [
+        lowercase
+        prefix
+      ];
+    };
+    "dotfile subsystem prefix" = {
+      message = ".githooks: Reject prefixes\\n";
+      rules = [ prefix ];
+    };
+    "uppercase prefix" = {
+      message = "Fix: Add a hook\\n";
+      rules = [ prefix ];
+    };
+    "uppercase scoped breaking prefix" = {
+      message = "Docs(api)!: Add a hook\\n";
+      rules = [ prefix ];
     };
     "body on line 2" = {
       message = "Add a hook\\nBody\\n";
@@ -91,10 +173,12 @@ let
       ];
     };
     "every subject rule at once" = {
-      message = "${chars 72 "a"}.\\nBody\\n";
+      message = "feat: ${chars 66 "a"}.\\nBody\\n";
       rules = [
         (tooLong 73)
         period
+        lowercase
+        prefix
         line2
       ];
     };
