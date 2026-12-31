@@ -1,4 +1,4 @@
-# The deployment (specs/deployment-and-bootstrap.md of github:amackillop/lightning-service-provider).
+# The deployment (specs/deployment-and-bootstrap.md of github:sats-accepted/tender-stack).
 # This file is copied to the world-readable Nix store. Never write a secret
 # here: give the path of a file outside the store instead. An unknown key or a
 # wrong type stops evaluation.

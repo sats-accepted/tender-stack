@@ -2,7 +2,7 @@
   description = "A Lightning deployment described by tender-stack.toml";
 
   inputs = {
-    tender-stack.url = "github:amackillop/lightning-service-provider";
+    tender-stack.url = "github:sats-accepted/tender-stack";
     nixpkgs.follows = "tender-stack/nixpkgs";
   };
 

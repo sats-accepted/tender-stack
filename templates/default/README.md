@@ -1,7 +1,7 @@
 # Lightning deployment
 
 This repository describes one host running
-[lightning-service-provider](https://github.com/amackillop/lightning-service-provider).
+[tender-stack](https://github.com/sats-accepted/tender-stack).
 Its configuration is in `tender-stack.toml`.
 
 ## Quickstart
@@ -14,7 +14,7 @@ To create it by hand instead:
 
 ```sh
 mkdir <dir> && cd <dir>
-nix flake init -t github:amackillop/lightning-service-provider
+nix flake init -t github:sats-accepted/tender-stack
 git init && git add -A   # right away: the flake sees only files git tracks
 $EDITOR tender-stack.toml
 nix develop              # just, nixfmt, statix, deadnix

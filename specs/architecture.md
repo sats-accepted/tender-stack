@@ -1,6 +1,6 @@
 # Architecture and cross-service contracts
 
-This document owns the cross-service contracts for `lightning-service-provider`:
+This document owns the cross-service contracts for `tender-stack`:
 profile composition, trust and network boundaries, secret handling, backup and
 migration safety, cross-service failure modes, rejected designs, and open
 questions. Per-service NixOS options, default ports, and assertions live in

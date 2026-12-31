@@ -5,13 +5,13 @@ repository starts on mutinynet and is headed for mainnet, so no module
 assumes a network: where a service needs one, it is an option. The
 README lists the services.
 
-**The repository is private, but written as if public.** Everything committed
+**The repository is public.** Everything committed
 is permanent: files, commit messages and their history.
 - Nothing that identifies a person or a machine goes in plaintext: no secrets,
   host names, IP or LAN addresses, domains, MAC addresses, home paths, local
   usernames, ports that reveal a deployment, or names of private projects
-  or tooling. The maintainer's public GitHub account, which owns this
-  repository and its forks, is the exception, and so are the public handles
+  or tooling. The public GitHub organisation and maintainer account owning
+  this repository and its forks are exceptions, and so are the public handles
   and repository paths that cite upstream code and its authors, and a
   public network's own parameters, such as its seed peers. Deployment
   specifics live in the host's own configuration, or in sops when this
@@ -27,13 +27,13 @@ is permanent: files, commit messages and their history.
 `specs/architecture.md` (cross-service boundaries, networking, security,
 backups, regtest, profiles and metrics), `specs/ldk-server-fork.md` (the
 LDK Server fork, LSPS2 contract and upgrade/downgrade safety),
-`specs/deployment-and-bootstrap.md` (`tender-stack.toml`, `tender-stack init`, `tender-stack status`
-and `tender-stack bootstrap`), and `specs/upstream-evidence.md` (pinned external and
-third-party facts). NixOS `mkOption` descriptions, `assertions`, and
-`tests/*.nix` own per-service options and wiring; `specs/` owns
-cross-service boundaries, safety and protocol invariants, CLI contracts, and
-pinned upstream evidence. Read the owning spec before changing a service;
-its module, package and test each name the spec in their first line
+`specs/deployment-and-bootstrap.md` (`tender-stack.toml`, `tender-stack init`,
+`tender-stack status` and `tender-stack bootstrap`), and
+`specs/upstream-evidence.md` (pinned external and third-party facts).
+NixOS `mkOption` descriptions, `assertions`, and `tests/*.nix` own
+per-service options and wiring; `specs/` owns cross-service boundaries,
+safety and protocol invariants, CLI contracts, and pinned upstream
+evidence. Read the owning spec before changing a service; its module, package and test each name the spec in their first line
 (`# Spec: specs/<name>.md: ...`). A spec's rules are what the module must
 do: a change that alters one on purpose changes the spec in the same commit,
 and code that breaks one by accident is a bug. A spec describes behaviour,
@@ -77,11 +77,9 @@ A command longer than one line goes in a script under `.scratch/`
 (ignored), with what to expect in a comment, for the maintainer to pipe
 in.
 
-A staging deployment, kept in a private repository, runs these modules in
-a guest on mutinynet. Building, deploying and debugging it is the agents'
-work, as that repository's rules describe, and needs no host operation.
-The host, production and every `deployed` ref stay the maintainer's:
-`deployed` here still feeds the host's mainnet bitcoind.
+A staging deployment kept in a separate repository may test these modules
+in a guest on mutinynet without host operations. Production deployments and
+every `deployed` ref stay the maintainer's.
 
 ## Guidelines
 - **One configuration everywhere.** The maintainer's desktop and any later

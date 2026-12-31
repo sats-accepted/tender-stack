@@ -1,6 +1,6 @@
 ---
 name: deploy-tender-stack
-description: "Deploy a Lightning service provider host, or a zero-sats backend for ldk-node wallets, with tender-stack init and NixOS. Use when asked to set up, deploy or scaffold such a host from lightning-service-provider."
+description: "Deploy a Lightning service provider host, or a zero-sats backend for ldk-node wallets, with tender-stack init and NixOS. Use when asked to set up, deploy or scaffold such a host from tender-stack."
 ---
 
 # Deploy a Lightning service provider host
@@ -9,7 +9,7 @@ description: "Deploy a Lightning service provider host, or a zero-sats backend f
 A NixOS flake turns that file into services. Run `tender-stack init` with:
 
 ```sh
-nix run github:amackillop/lightning-service-provider -- init <args>
+nix run github:sats-accepted/tender-stack -- init <args>
 ```
 
 `tender-stack init --help` lists every flag. Wherever this guide says `tender-stack init`, use

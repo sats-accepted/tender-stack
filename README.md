@@ -1,4 +1,4 @@
-# lightning-service-provider
+# tender-stack
 
 NixOS infrastructure for a Lightning service provider, on mutinynet first
 and mainnet later. This flake packages each upstream service and exports it
@@ -112,16 +112,16 @@ a deployment repository built around that file, with a local VM. `tender-stack i
 asks for the choices and writes the repository:
 
 ```sh
-nix run github:amackillop/lightning-service-provider -- init my-node
+nix run github:sats-accepted/tender-stack -- init my-node
 ```
 
 `tender-stack init --help` lists the flags that skip the questions. AI agents: run
 `tender-stack skill` for the agent deployment workflow (`nix run
-github:amackillop/lightning-service-provider -- skill`). To write `tender-stack.toml`
+github:sats-accepted/tender-stack -- skill`). To write `tender-stack.toml`
 by hand, start from the bare template:
 
 ```sh
-nix flake init -t github:amackillop/lightning-service-provider
+nix flake init -t github:sats-accepted/tender-stack
 git init && git add -A
 ```
 
