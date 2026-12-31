@@ -1,4 +1,4 @@
-# Spec: specs/deployment-and-bootstrap.md: lsp, one command over status, init and bootstrap.
+# Spec: specs/deployment-and-bootstrap.md: tender-stack, one command over status, init and bootstrap.
 {
   lib,
   craneLib,
@@ -10,7 +10,7 @@ let
     root = ../../tools;
     fileset = lib.fileset.unions [
       (craneLib.fileset.commonCargoSources ../../tools)
-      ../../tools/lsp/tests/fake-tool
+      ../../tools/tender-stack/tests/fake-tool
     ];
   };
   cargoVendorDir = craneLib.vendorCargoDeps { cargoLock = ../../tools/Cargo.lock; };
@@ -21,7 +21,7 @@ let
   cargoArtifacts = craneLib.buildDepsOnly (
     commonArgs
     // {
-      pname = "lsp";
+      pname = "tender-stack";
       version = "0.1.0";
       src = craneLib.cleanCargoSource ../../tools;
     }
@@ -30,22 +30,22 @@ in
 craneLib.buildPackage (
   commonArgs
   // {
-    pname = "lsp";
+    pname = "tender-stack";
     version = "0.1.0";
     inherit src cargoArtifacts;
     cargoExtraArgs = "--locked";
-    cargoBuildExtraArgs = "-p lsp";
+    cargoBuildExtraArgs = "-p tender-stack";
     cargoTestExtraArgs = "--workspace";
-    env.LSP_TEMPLATE_DIR = "${../../templates/default}";
-    env.LSP_SKILL_PATH = "${../../skills/deploy-lsp/SKILL.md}";
+    env.TENDER_STACK_TEMPLATE_DIR = "${../../templates/default}";
+    env.TENDER_STACK_SKILL_PATH = "${../../skills/deploy-tender-stack/SKILL.md}";
     nativeBuildInputs = [ makeWrapper ];
     nativeCheckInputs = [ gitMinimal ];
     postInstall = ''
-      wrapProgram $out/bin/lsp --prefix PATH : ${lib.makeBinPath [ gitMinimal ]}
+      wrapProgram $out/bin/tender-stack --prefix PATH : ${lib.makeBinPath [ gitMinimal ]}
     '';
     passthru = {
       inherit cargoArtifacts cargoVendorDir src;
     };
-    meta.mainProgram = "lsp";
+    meta.mainProgram = "tender-stack";
   }
 )

@@ -1,7 +1,7 @@
 # LDK Server LSPS2 fork contract
 
 This document owns the invariants, funds-safety rules, SQLite durability
-contract, and upgrade hazards for `services.lsp.ldk-server` on `mutinynet`,
+contract, and upgrade hazards for `services.tender-stack.ldk-server` on `mutinynet`,
 `signet`, `testnet4`, and `regtest`. Mainnet needs its own milestone
 covering ports, schedule capital, seed custody, and announced reachability.
 The LSPS2 section and the fork's SQLite WAL/lazy-batching rules apply
@@ -20,11 +20,11 @@ runs our fork, `packages.ldk-server`, at tag `tender-lsp-5` (`7da514d` on
 branch `wallet-0.3`, LDK 0.3), built with `experimental-lsps2-support`. The
 flake packages only tagged revisions of the fork.
 
-Both packages share one recipe and declare `passthru.lsp.lsps2Service` and
-`passthru.lsp.lsps2Splice`. A package without `passthru.lsp` counts as
+Both packages share one recipe and declare `passthru.tender-stack.lsps2Service` and
+`passthru.tender-stack.lsps2Splice`. A package without `passthru.tender-stack` counts as
 upstream (`lsps2Service = false` and `lsps2Splice = false`).
 
-- `lsps2.enable` must match `package.passthru.lsp.lsps2Service`. A build
+- `lsps2.enable` must match `package.passthru.tender-stack.lsps2Service`. A build
   with LSPS2 refuses a configuration lacking `[liquidity.lsps2_service]`,
   while a build without LSPS2 parses and silently ignores that section.
 - When `lsps2.enable` is `false`, the config omits `[liquidity]`. A package
@@ -337,7 +337,7 @@ holds `<ldk-network>/ldk_node_data.sqlite`, `tls.crt`, `tls.key`,
 ## Rejected alternatives
 
 - A separate module option naming the build flavour (fork or upstream). That
-  claim could drift from `package`, whereas `passthru.lsp` travels with the
+  claim could drift from `package`, whereas `passthru.tender-stack` travels with the
   derivation through `override` and `overrideAttrs`.
 - Upstream LDK Server for the LSP. Its `ldk-node` opens a new channel for
   each JIT buy and has no LSPS2 splice-in.

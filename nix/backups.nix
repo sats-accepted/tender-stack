@@ -14,7 +14,7 @@ let
     types
     ;
 
-  inherit (config.services.lsp.internal) backupDirectories stateDirectories;
+  inherit (config.services.tender-stack.internal) backupDirectories stateDirectories;
 
   normalizePath =
     p:
@@ -42,9 +42,9 @@ let
   ];
 in
 {
-  key = "lsp#backups";
+  key = "tender-stack#backups";
 
-  options.services.lsp.internal = {
+  options.services.tender-stack.internal = {
     backupDirectories = mkOption {
       type = types.attrsOf types.str;
       default = { };

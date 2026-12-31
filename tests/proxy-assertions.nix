@@ -23,8 +23,9 @@ let
   failing =
     settings:
     map (a: a.message) (
-      lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.proxy" a.message)
-        (eval settings).assertions
+      lib.filter (
+        a: !a.assertion && lib.hasPrefix "services.tender-stack.proxy" a.message
+      ) (eval settings).assertions
     );
 
   admits =
@@ -46,18 +47,18 @@ let
   };
 
   vssBackend = {
-    services.lsp.vss-server.regtest = {
+    services.tender-stack.vss-server.regtest = {
       enable = true;
       maxRequestBodySize = 4 * 1024 * 1024;
     };
   };
 
   esploraBackend = {
-    services.lsp.esplora.regtest.enable = true;
+    services.tender-stack.esplora.regtest.enable = true;
   };
 
   rgsDirectBackend = {
-    services.lsp.rgs.regtest = {
+    services.tender-stack.rgs.regtest = {
       enable = true;
       http.enable = false;
       peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
@@ -65,7 +66,7 @@ let
   };
 
   rgsHttpBackend = {
-    services.lsp.rgs.regtest = {
+    services.tender-stack.rgs.regtest = {
       enable = true;
       http.enable = true;
       peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
@@ -77,7 +78,7 @@ let
       vssBackend
       esploraBackend
     ];
-    services.lsp.proxy = {
+    services.tender-stack.proxy = {
       enable = true;
       bindAddresses = [ "192.0.2.10" ];
       acme = {
@@ -98,7 +99,7 @@ let
 
   dns01Cfg = eval {
     imports = [ vssBackend ];
-    services.lsp.proxy = {
+    services.tender-stack.proxy = {
       enable = true;
       acme = {
         enable = true;
@@ -119,7 +120,7 @@ let
       vssBackend
       rgsDirectBackend
     ];
-    services.lsp.proxy = {
+    services.tender-stack.proxy = {
       enable = true;
       bindAddresses = [ "192.0.2.10" ];
       acme.enable = false;
@@ -130,7 +131,7 @@ let
 
   customHttpRgsCfg = eval {
     imports = [ rgsHttpBackend ];
-    services.lsp.proxy = {
+    services.tender-stack.proxy = {
       enable = true;
       bindAddresses = [ "0.0.0.0" ];
       acme.enable = false;
@@ -145,7 +146,7 @@ let
       rgsHttpBackend
     ];
     services.nginx.recommendedProxySettings = true;
-    services.lsp.proxy = {
+    services.tender-stack.proxy = {
       enable = true;
       acme.enable = false;
     }
@@ -175,7 +176,7 @@ let
         hasChallenge =
           http01Cfg.services.nginx.virtualHosts."vss.example.test-http".locations
             ? "^~ /.well-known/acme-challenge/";
-        httpRedirect = http01Cfg.services.lsp.proxy.httpRedirect;
+        httpRedirect = http01Cfg.services.tender-stack.proxy.httpRedirect;
       };
       expected = {
         proxyFails = [ ];
@@ -189,7 +190,7 @@ let
         acmeRoot = dns01Cfg.services.nginx.virtualHosts."vss.example.test".acmeRoot;
         webroot = dns01Cfg.security.acme.certs."vss.example.test".webroot;
         dnsProvider = dns01Cfg.security.acme.certs."vss.example.test".dnsProvider;
-        httpRedirect = dns01Cfg.services.lsp.proxy.httpRedirect;
+        httpRedirect = dns01Cfg.services.tender-stack.proxy.httpRedirect;
       };
       expected = {
         proxyFails = [ ];
@@ -204,19 +205,19 @@ let
         (evalNixos [
           (baseConfig { })
           module
-        ]).options.services.lsp.proxy.rgs
+        ]).options.services.tender-stack.proxy.rgs
           ? testnet4;
       expected = false;
     };
     testNoVhostsFails = {
       expr = failing {
-        services.lsp.proxy = {
+        services.tender-stack.proxy = {
           enable = true;
           acme.enable = false;
         };
       };
       expected = [
-        "services.lsp.proxy.enable is true, but no vhosts are enabled under services.lsp.proxy.{vss,esplora,rgs}."
+        "services.tender-stack.proxy.enable is true, but no vhosts are enabled under services.tender-stack.proxy.{vss,esplora,rgs}."
       ];
     };
     testDuplicateDomainCaseInsensitive = {
@@ -225,7 +226,7 @@ let
           vssBackend
           esploraBackend
         ];
-        services.lsp.proxy = {
+        services.tender-stack.proxy = {
           enable = true;
           acme.enable = false;
           vss.regtest = {
@@ -243,40 +244,40 @@ let
         };
       };
       expected = [
-        "services.lsp.proxy domains must be unique (case-insensitive): duplicate vss.example.test."
+        "services.tender-stack.proxy domains must be unique (case-insensitive): duplicate vss.example.test."
       ];
     };
     testDisabledBackendFails = {
       expr = failing {
-        services.lsp.proxy = {
+        services.tender-stack.proxy = {
           enable = true;
           acme.enable = false;
         }
         // customCerts "esplora";
       };
       expected = [
-        "services.lsp.proxy.esplora.regtest requires its backend service to be enabled: set services.lsp.esplora.regtest.enable = true."
+        "services.tender-stack.proxy.esplora.regtest requires its backend service to be enabled: set services.tender-stack.esplora.regtest.enable = true."
       ];
     };
     testNonLoopbackBackendRequiresOptIn = {
       expr = {
         blocked = failing {
-          services.lsp.esplora.regtest = {
+          services.tender-stack.esplora.regtest = {
             enable = true;
             bindAddress = "192.0.2.20";
           };
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             acme.enable = false;
           }
           // customCerts "esplora";
         };
         allowed = failing {
-          services.lsp.esplora.regtest = {
+          services.tender-stack.esplora.regtest = {
             enable = true;
             bindAddress = "192.0.2.20";
           };
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             acme.enable = false;
             esplora.regtest = {
@@ -291,29 +292,29 @@ let
       };
       expected = {
         blocked = [
-          "services.lsp.proxy.esplora.regtest targets non-loopback backend 192.0.2.20: bind it to loopback or set services.lsp.proxy.esplora.regtest.allowNonLoopbackBackend = true."
+          "services.tender-stack.proxy.esplora.regtest targets non-loopback backend 192.0.2.20: bind it to loopback or set services.tender-stack.proxy.esplora.regtest.allowNonLoopbackBackend = true."
         ];
         allowed = [ ];
       };
     };
     testVssRequiresMaxRequestBodySize = {
       expr = failing {
-        services.lsp.vss-server.regtest.enable = true;
-        services.lsp.proxy = {
+        services.tender-stack.vss-server.regtest.enable = true;
+        services.tender-stack.proxy = {
           enable = true;
           acme.enable = false;
         }
         // customCerts "vss";
       };
       expected = [
-        "services.lsp.proxy.vss.regtest requires services.lsp.vss-server.regtest.maxRequestBodySize to be set so nginx mirrors a finite client_max_body_size."
+        "services.tender-stack.proxy.vss.regtest requires services.tender-stack.vss-server.regtest.maxRequestBodySize to be set so nginx mirrors a finite client_max_body_size."
       ];
     };
     testAcmeRequirementsAndMutualExclusion = {
       expr = {
         missingEmailTerms = failing {
           imports = [ vssBackend ];
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             bindAddresses = [ "192.0.2.10" ];
             vss.regtest = {
@@ -324,7 +325,7 @@ let
         };
         acmeWithCustomCerts = failing {
           imports = [ vssBackend ];
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             bindAddresses = [ "192.0.2.10" ];
             acme = {
@@ -337,7 +338,7 @@ let
         };
         noAcmeMissingCerts = failing {
           imports = [ vssBackend ];
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             acme.enable = false;
             vss.regtest = {
@@ -348,7 +349,7 @@ let
         };
         mismatchedCertKey = failing {
           imports = [ vssBackend ];
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             acme.enable = false;
             vss.regtest = {
@@ -360,7 +361,7 @@ let
         };
         http01Loopback = failing {
           imports = [ vssBackend ];
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             acme = {
               enable = true;
@@ -375,7 +376,7 @@ let
         };
         http01NoRedirect = failing {
           imports = [ vssBackend ];
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             bindAddresses = [ "192.0.2.10" ];
             httpRedirect = false;
@@ -392,7 +393,7 @@ let
         };
         envFileWithoutDnsProvider = failing {
           imports = [ vssBackend ];
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             bindAddresses = [ "192.0.2.10" ];
             acme = {
@@ -410,26 +411,26 @@ let
       };
       expected = {
         missingEmailTerms = [
-          "services.lsp.proxy.acme.enable requires both services.lsp.proxy.acme.email and services.lsp.proxy.acme.acceptTerms = true."
+          "services.tender-stack.proxy.acme.enable requires both services.tender-stack.proxy.acme.email and services.tender-stack.proxy.acme.acceptTerms = true."
         ];
         acmeWithCustomCerts = [
-          "services.lsp.proxy.vss.regtest sets sslCertificate/sslCertificateKey while services.lsp.proxy.acme.enable is true: use ACME or custom certificates, not both."
+          "services.tender-stack.proxy.vss.regtest sets sslCertificate/sslCertificateKey while services.tender-stack.proxy.acme.enable is true: use ACME or custom certificates, not both."
         ];
         noAcmeMissingCerts = [
-          "services.lsp.proxy.vss.regtest requires both sslCertificate and sslCertificateKey when services.lsp.proxy.acme.enable is false."
+          "services.tender-stack.proxy.vss.regtest requires both sslCertificate and sslCertificateKey when services.tender-stack.proxy.acme.enable is false."
         ];
         mismatchedCertKey = [
-          "services.lsp.proxy.vss.regtest.sslCertificate and services.lsp.proxy.vss.regtest.sslCertificateKey must both be set or both be null."
-          "services.lsp.proxy.vss.regtest requires both sslCertificate and sslCertificateKey when services.lsp.proxy.acme.enable is false."
+          "services.tender-stack.proxy.vss.regtest.sslCertificate and services.tender-stack.proxy.vss.regtest.sslCertificateKey must both be set or both be null."
+          "services.tender-stack.proxy.vss.regtest requires both sslCertificate and sslCertificateKey when services.tender-stack.proxy.acme.enable is false."
         ];
         http01Loopback = [
-          "services.lsp.proxy HTTP-01 ACME requires at least one non-loopback address in services.lsp.proxy.bindAddresses."
+          "services.tender-stack.proxy HTTP-01 ACME requires at least one non-loopback address in services.tender-stack.proxy.bindAddresses."
         ];
         http01NoRedirect = [
-          "services.lsp.proxy HTTP-01 ACME requires services.lsp.proxy.httpRedirect = true to serve /.well-known/acme-challenge/ on port 80."
+          "services.tender-stack.proxy HTTP-01 ACME requires services.tender-stack.proxy.httpRedirect = true to serve /.well-known/acme-challenge/ on port 80."
         ];
         envFileWithoutDnsProvider = [
-          "services.lsp.proxy.acme.environmentFile requires services.lsp.proxy.acme.dnsProvider to be set."
+          "services.tender-stack.proxy.acme.environmentFile requires services.tender-stack.proxy.acme.dnsProvider to be set."
         ];
       };
     };
@@ -438,7 +439,7 @@ let
         acmeDisabled = failing {
           imports = [ vssBackend ];
           security.acme.acceptTerms = true;
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             acme.enable = false;
           }
@@ -447,7 +448,7 @@ let
         acmeEnabledProxyFalse = failing {
           imports = [ vssBackend ];
           security.acme.acceptTerms = true;
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             bindAddresses = [ "192.0.2.10" ];
             acme = {
@@ -465,7 +466,7 @@ let
       expected = {
         acmeDisabled = [ ];
         acmeEnabledProxyFalse = [
-          "services.lsp.proxy.acme.enable requires both services.lsp.proxy.acme.email and services.lsp.proxy.acme.acceptTerms = true."
+          "services.tender-stack.proxy.acme.enable requires both services.tender-stack.proxy.acme.email and services.tender-stack.proxy.acme.acceptTerms = true."
         ];
       };
     };
@@ -488,7 +489,7 @@ let
       expr = {
         ifaceOnLoopback = failing {
           imports = [ vssBackend ];
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             acme.enable = false;
             firewall.interfaces = [ "eth1" ];
@@ -498,7 +499,7 @@ let
         beyondLoopbackNoFirewall = failing {
           imports = [ vssBackend ];
           networking.firewall.enable = false;
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             bindAddresses = [ "192.0.2.10" ];
             acme.enable = false;
@@ -507,7 +508,7 @@ let
         };
         unmanagedWithInterfaces = failing {
           imports = [ vssBackend ];
-          services.lsp.proxy = {
+          services.tender-stack.proxy = {
             enable = true;
             bindAddresses = [ "192.0.2.10" ];
             acme.enable = false;
@@ -521,13 +522,13 @@ let
       };
       expected = {
         ifaceOnLoopback = [
-          "services.lsp.proxy.firewall.interfaces names interfaces, but bindAddresses contains only loopback addresses: add a non-loopback address to services.lsp.proxy.bindAddresses or clear services.lsp.proxy.firewall.interfaces."
+          "services.tender-stack.proxy.firewall.interfaces names interfaces, but bindAddresses contains only loopback addresses: add a non-loopback address to services.tender-stack.proxy.bindAddresses or clear services.tender-stack.proxy.firewall.interfaces."
         ];
         beyondLoopbackNoFirewall = [
-          "services.lsp.proxy.bindAddresses binds beyond loopback with firewall.managed enabled, but networking.firewall.enable is false: enable networking.firewall, set services.lsp.proxy.firewall.managed = false if an external firewall filters it, or bind to loopback."
+          "services.tender-stack.proxy.bindAddresses binds beyond loopback with firewall.managed enabled, but networking.firewall.enable is false: enable networking.firewall, set services.tender-stack.proxy.firewall.managed = false if an external firewall filters it, or bind to loopback."
         ];
         unmanagedWithInterfaces = [
-          "services.lsp.proxy.firewall.interfaces names interfaces while firewall.managed is false: clear interfaces or enable firewall.managed."
+          "services.tender-stack.proxy.firewall.interfaces names interfaces while firewall.managed is false: clear interfaces or enable firewall.managed."
         ];
       };
     };
@@ -536,7 +537,7 @@ let
         let
           httpsOnly = eval {
             imports = [ vssBackend ];
-            services.lsp.proxy = {
+            services.tender-stack.proxy = {
               enable = true;
               acme.enable = false;
               httpRedirect = false;
@@ -552,7 +553,7 @@ let
           };
           withRedirect = eval {
             imports = [ vssBackend ];
-            services.lsp.proxy = {
+            services.tender-stack.proxy = {
               enable = true;
               acme.enable = false;
               httpRedirect = true;
@@ -596,32 +597,32 @@ let
     };
     testSecretPathsRejected = {
       expr = [
-        (admits [ "services" "lsp" "proxy" "acme" "environmentFile" ] {
-          services.lsp.proxy.acme.environmentFile = "/run/secrets/acme-env";
+        (admits [ "services" "tender-stack" "proxy" "acme" "environmentFile" ] {
+          services.tender-stack.proxy.acme.environmentFile = "/run/secrets/acme-env";
         })
-        (admits [ "services" "lsp" "proxy" "acme" "environmentFile" ] {
-          services.lsp.proxy.acme.environmentFile = builtins.toFile "env" "x";
+        (admits [ "services" "tender-stack" "proxy" "acme" "environmentFile" ] {
+          services.tender-stack.proxy.acme.environmentFile = builtins.toFile "env" "x";
         })
-        (admits [ "services" "lsp" "proxy" "acme" "environmentFile" ] {
-          services.lsp.proxy.acme.environmentFile = "/run/secrets/%i-acme";
+        (admits [ "services" "tender-stack" "proxy" "acme" "environmentFile" ] {
+          services.tender-stack.proxy.acme.environmentFile = "/run/secrets/%i-acme";
         })
-        (admits [ "services" "lsp" "proxy" "vss" "regtest" "sslCertificate" ] {
-          services.lsp.proxy.vss.regtest.sslCertificate = "/etc/ssl/certs/vss.crt";
+        (admits [ "services" "tender-stack" "proxy" "vss" "regtest" "sslCertificate" ] {
+          services.tender-stack.proxy.vss.regtest.sslCertificate = "/etc/ssl/certs/vss.crt";
         })
-        (admits [ "services" "lsp" "proxy" "vss" "regtest" "sslCertificate" ] {
-          services.lsp.proxy.vss.regtest.sslCertificate = builtins.toFile "crt" "x";
+        (admits [ "services" "tender-stack" "proxy" "vss" "regtest" "sslCertificate" ] {
+          services.tender-stack.proxy.vss.regtest.sslCertificate = builtins.toFile "crt" "x";
         })
-        (admits [ "services" "lsp" "proxy" "vss" "regtest" "sslCertificate" ] {
-          services.lsp.proxy.vss.regtest.sslCertificate = "/etc/ssl/%i.crt";
+        (admits [ "services" "tender-stack" "proxy" "vss" "regtest" "sslCertificate" ] {
+          services.tender-stack.proxy.vss.regtest.sslCertificate = "/etc/ssl/%i.crt";
         })
-        (admits [ "services" "lsp" "proxy" "vss" "regtest" "sslCertificateKey" ] {
-          services.lsp.proxy.vss.regtest.sslCertificateKey = "/run/secrets/vss.key";
+        (admits [ "services" "tender-stack" "proxy" "vss" "regtest" "sslCertificateKey" ] {
+          services.tender-stack.proxy.vss.regtest.sslCertificateKey = "/run/secrets/vss.key";
         })
-        (admits [ "services" "lsp" "proxy" "vss" "regtest" "sslCertificateKey" ] {
-          services.lsp.proxy.vss.regtest.sslCertificateKey = builtins.toFile "key" "x";
+        (admits [ "services" "tender-stack" "proxy" "vss" "regtest" "sslCertificateKey" ] {
+          services.tender-stack.proxy.vss.regtest.sslCertificateKey = builtins.toFile "key" "x";
         })
-        (admits [ "services" "lsp" "proxy" "vss" "regtest" "sslCertificateKey" ] {
-          services.lsp.proxy.vss.regtest.sslCertificateKey = "/run/secrets/%h.key";
+        (admits [ "services" "tender-stack" "proxy" "vss" "regtest" "sslCertificateKey" ] {
+          services.tender-stack.proxy.vss.regtest.sslCertificateKey = "/run/secrets/%h.key";
         })
       ];
       expected = [

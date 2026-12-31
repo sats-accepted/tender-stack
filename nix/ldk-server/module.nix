@@ -1,4 +1,4 @@
-# Spec: specs/ldk-server-fork.md: the LSP's Lightning node, LDK Server serving LSPS2 when lsps2.enable is on, one per network over services.lsp.bitcoind's RPC.
+# Spec: specs/ldk-server-fork.md: the LSP's Lightning node, LDK Server serving LSPS2 when lsps2.enable is on, one per network over services.tender-stack.bitcoind's RPC.
 {
   config,
   lib,
@@ -34,13 +34,13 @@ let
     types
     ;
 
-  cfg = config.services.lsp.ldk-server;
+  cfg = config.services.tender-stack.ldk-server;
   hardening = import ../hardening.nix;
   address = import ../address.nix lib;
   listener = import ../listener.nix lib;
   remoteBitcoind = import ../remote-bitcoind.nix lib;
-  # A capability the package declares in passthru.lsp; one without it counts as upstream's.
-  has = name: capability: cfg.${name}.package.lsp.${capability} or false == true;
+  # A capability the package declares in passthru.tender-stack; one without it counts as upstream's.
+  has = name: capability: cfg.${name}.package.tender-stack.${capability} or false == true;
   # The splice keys live in the LSPS2 section, so they need its service too.
   splices = name: has name "lsps2Service" && has name "lsps2Splice";
 
@@ -249,7 +249,7 @@ let
             }
           else
             {
-              rpc_address = "127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}";
+              rpc_address = "127.0.0.1:${toString config.services.tender-stack.bitcoind.${name}.rpc.port}";
               rpc_user = user name;
             };
       }
@@ -342,8 +342,8 @@ let
         nameValuePair k.option (mkOption {
           type = types.nullOr k.type;
           default = if splices name then k.default else null;
-          defaultText = literalMD "`${builtins.toJSON k.default}` if `package` declares `passthru.lsp.lsps2Service` and `lsps2Splice`, else null";
-          description = "`${k.key}`: ${k.description} The fork's key: set it only with a package that declares `passthru.lsp.lsps2Splice`. Null leaves it out.";
+          defaultText = literalMD "`${builtins.toJSON k.default}` if `package` declares `passthru.tender-stack.lsps2Service` and `lsps2Splice`, else null";
+          description = "`${k.key}`: ${k.description} The fork's key: set it only with a package that declares `passthru.tender-stack.lsps2Splice`. Null leaves it out.";
         })
       ) spliceKeys
     );
@@ -352,7 +352,7 @@ in
   imports = [
     ../backups.nix
     {
-      options.services.lsp.ldk-server = mapAttrs (
+      options.services.tender-stack.ldk-server = mapAttrs (
         _: network:
         listener.options {
           bindAddress = "IPv4 or IPv6 address the node takes Lightning peers on. It is never announced.";
@@ -366,18 +366,18 @@ in
     }
   ];
 
-  options.services.lsp.ldk-server = mapAttrs (name: network: {
-    enable = mkEnableOption "the LSP's Lightning node for ${name}, defaulting to upstream LDK Server without LSPS2 unless `lsps2.enable` is true, over services.lsp.bitcoind.${name}'s RPC (enabled automatically when `bitcoind.remote` is unset)";
+  options.services.tender-stack.ldk-server = mapAttrs (name: network: {
+    enable = mkEnableOption "the LSP's Lightning node for ${name}, defaulting to upstream LDK Server without LSPS2 unless `lsps2.enable` is true, over services.tender-stack.bitcoind.${name}'s RPC (enabled automatically when `bitcoind.remote` is unset)";
 
     package = mkOption {
       type = types.package;
       default =
         if cfg.${name}.lsps2.enable then
-          config.services.lsp.internal.packages.ldk-server
+          config.services.tender-stack.internal.packages.ldk-server
         else
-          config.services.lsp.internal.packages.ldk-server-upstream;
-      defaultText = literalMD "`packages.ldk-server` when `lsps2.enable` is true, else `packages.ldk-server-upstream` (or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false)";
-      description = "LDK Server for ${name}, run as its `bin/ldk-server` and `bin/ldk-server-cli`. Defaults to the LSPS2 fork build when `lsps2.enable` is true, and to `packages.ldk-server-upstream` otherwise. A build declares capabilities in `passthru.lsp.lsps2Service` and `passthru.lsp.lsps2Splice`; one without them counts as upstream's without LSPS2.";
+          config.services.tender-stack.internal.packages.ldk-server-upstream;
+      defaultText = literalMD "`packages.ldk-server` when `lsps2.enable` is true, else `packages.ldk-server-upstream` (or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false)";
+      description = "LDK Server for ${name}, run as its `bin/ldk-server` and `bin/ldk-server-cli`. Defaults to the LSPS2 fork build when `lsps2.enable` is true, and to `packages.ldk-server-upstream` otherwise. A build declares capabilities in `passthru.tender-stack.lsps2Service` and `passthru.tender-stack.lsps2Splice`; one without them counts as upstream's without LSPS2.";
     };
 
     alias = mkOption {
@@ -453,7 +453,7 @@ in
     bitcoind.remote = remoteBitcoind.option {
       withUser = true;
       withPasswordFile = false;
-      description = "Connect to a remote bitcoind over IPv4 HTTP Basic Auth JSON-RPC instead of enabling local `services.lsp.bitcoind.${name}`. Uses `rpc.passwordFile`, which must be set.";
+      description = "Connect to a remote bitcoind over IPv4 HTTP Basic Auth JSON-RPC instead of enabling local `services.tender-stack.bitcoind.${name}`. Uses `rpc.passwordFile`, which must be set.";
     };
 
     lsps2 = {
@@ -508,7 +508,7 @@ in
   }) networks;
 
   config = {
-    services.lsp.bitcoind = mapAttrs (name: _: {
+    services.tender-stack.bitcoind = mapAttrs (name: _: {
       enable = true;
       rpc.users.${user name} = {
         passwordFile = passwordFile name;
@@ -592,65 +592,66 @@ in
       listener.assertions {
         cfg = c;
         firewallEnabled = config.networking.firewall.enable;
-        path = "services.lsp.ldk-server.${name}";
+        path = "services.tender-stack.ldk-server.${name}";
         server = user name;
       }
       ++ [
         {
           assertion = c.bitcoind.remote == null || c.rpc.passwordFile != null;
-          message = "services.lsp.ldk-server.${name}.bitcoind.remote requires services.lsp.ldk-server.${name}.rpc.passwordFile: an auto-generated password cannot reach a remote bitcoind.";
+          message = "services.tender-stack.ldk-server.${name}.bitcoind.remote requires services.tender-stack.ldk-server.${name}.rpc.passwordFile: an auto-generated password cannot reach a remote bitcoind.";
         }
         {
           assertion = c.bitcoind.remote == null || !address.isIPv6 c.bitcoind.remote.address;
-          message = "services.lsp.ldk-server.${name}.bitcoind.remote.address does not support IPv6 (vendored bitreq 0.3.7 passes bracketed hosts to lookup_host and unbracketed hosts to Host): supply an IPv4 address.";
+          message = "services.tender-stack.ldk-server.${name}.bitcoind.remote.address does not support IPv6 (vendored bitreq 0.3.7 passes bracketed hosts to lookup_host and unbracketed hosts to Host): supply an IPv4 address.";
         }
         {
           assertion =
             c.bitcoind.remote != null
             || c.rgsServerUrl != null
-            || config.services.lsp.bitcoind.${name}.prune == null;
-          message = "services.lsp.ldk-server.${name} requires an unpruned bitcoind when rgsServerUrl is unset (P2P gossip verification reads historical funding blocks): set rgsServerUrl or unset services.lsp.bitcoind.${name}.prune.";
+            || config.services.tender-stack.bitcoind.${name}.prune == null;
+          message = "services.tender-stack.ldk-server.${name} requires an unpruned bitcoind when rgsServerUrl is unset (P2P gossip verification reads historical funding blocks): set rgsServerUrl or unset services.tender-stack.bitcoind.${name}.prune.";
         }
         {
           assertion = c.announcementAddresses == [ ] || c.alias != null;
-          message = "services.lsp.ldk-server.${name}.announcementAddresses requires alias to be set: ldk-node refuses announcement_addresses without an alias.";
+          message = "services.tender-stack.ldk-server.${name}.announcementAddresses requires alias to be set: ldk-node refuses announcement_addresses without an alias.";
         }
         {
           assertion = builtins.length (filter isDnsSocketAddress c.announcementAddresses) <= 1;
-          message = "services.lsp.ldk-server.${name}.announcementAddresses names more than one DNS hostname: BOLT #7 forbids announcing more than one type 5 DNS hostname.";
+          message = "services.tender-stack.ldk-server.${name}.announcementAddresses names more than one DNS hostname: BOLT #7 forbids announcing more than one type 5 DNS hostname.";
         }
         {
           assertion = !c.lsps2.enable || has name "lsps2Service";
-          message = "services.lsp.ldk-server.${name}.lsps2.enable is on, but package does not declare passthru.lsp.lsps2Service, and a build without LSPS2 ignores the section: use packages.ldk-server, or turn lsps2.enable off.";
+          message = "services.tender-stack.ldk-server.${name}.lsps2.enable is on, but package does not declare passthru.tender-stack.lsps2Service, and a build without LSPS2 ignores the section: use packages.ldk-server, or turn lsps2.enable off.";
         }
         {
           assertion = c.lsps2.enable || !has name "lsps2Service";
-          message = "services.lsp.ldk-server.${name}.lsps2.enable is off, but package serves LSPS2 (passthru.lsp.lsps2Service), and such a build refuses a config without [liquidity.lsps2_service]: set services.lsp.ldk-server.${name}.lsps2.enable = true for an existing LSPS2 node; switching an existing fork state directory to packages.ldk-server-upstream is untested and unsafe (specs/ldk-server-fork.md).";
+          message = "services.tender-stack.ldk-server.${name}.lsps2.enable is off, but package serves LSPS2 (passthru.tender-stack.lsps2Service), and such a build refuses a config without [liquidity.lsps2_service]: set services.tender-stack.ldk-server.${name}.lsps2.enable = true for an existing LSPS2 node; switching an existing fork state directory to packages.ldk-server-upstream is untested and unsafe (specs/ldk-server-fork.md).";
         }
         {
           assertion = !c.lsps2.enable || c.lsps2.minPaymentSizeMsat <= c.lsps2.maxPaymentSizeMsat;
-          message = "services.lsp.ldk-server.${name}.lsps2.minPaymentSizeMsat is above maxPaymentSizeMsat, so no payment can buy a channel: lower the minimum or raise the maximum.";
+          message = "services.tender-stack.ldk-server.${name}.lsps2.minPaymentSizeMsat is above maxPaymentSizeMsat, so no payment can buy a channel: lower the minimum or raise the maximum.";
         }
         {
           assertion = !c.lsps2.enable || !splices name || c.lsps2.existingClientBuys != null;
-          message = "services.lsp.ldk-server.${name}.lsps2.existingClientBuys is null, but package takes the fork's splice keys (passthru.lsp.lsps2Splice), and such a build refuses a config without `existing_client_buys`: set it.";
+          message = "services.tender-stack.ldk-server.${name}.lsps2.existingClientBuys is null, but package takes the fork's splice keys (passthru.tender-stack.lsps2Splice), and such a build refuses a config without `existing_client_buys`: set it.";
         }
         {
           assertion =
             !c.lsps2.enable || !c.lsps2.clientTrustsLsp || c.lsps2.existingClientBuys != "splice_or_fail";
-          message = "services.lsp.ldk-server.${name}.lsps2.existingClientBuys is \"splice_or_fail\" with clientTrustsLsp on, which rules out every splice, so the build refuses it: set existingClientBuys to \"splice_or_open\" or \"open\", or turn clientTrustsLsp off.";
+          message = "services.tender-stack.ldk-server.${name}.lsps2.existingClientBuys is \"splice_or_fail\" with clientTrustsLsp on, which rules out every splice, so the build refuses it: set existingClientBuys to \"splice_or_open\" or \"open\", or turn clientTrustsLsp off.";
         }
       ]
       ++ map (opt: {
         assertion =
           c.lsps2.enable
           ||
-            options.services.lsp.ldk-server.${name}.lsps2.${opt}.highestPrio >= (mkOptionDefault null).priority;
-        message = "services.lsp.ldk-server.${name}.lsps2.${opt} is set while lsps2.enable is off: set services.lsp.ldk-server.${name}.lsps2.enable = true for an existing LSPS2 node, or remove it if this node has never run the fork; switching an existing fork state directory to packages.ldk-server-upstream is untested and unsafe (specs/ldk-server-fork.md).";
-      }) (filter (k: k != "enable") (attrNames options.services.lsp.ldk-server.${name}.lsps2))
+            options.services.tender-stack.ldk-server.${name}.lsps2.${opt}.highestPrio >= (mkOptionDefault null)
+            .priority;
+        message = "services.tender-stack.ldk-server.${name}.lsps2.${opt} is set while lsps2.enable is off: set services.tender-stack.ldk-server.${name}.lsps2.enable = true for an existing LSPS2 node, or remove it if this node has never run the fork; switching an existing fork state directory to packages.ldk-server-upstream is untested and unsafe (specs/ldk-server-fork.md).";
+      }) (filter (k: k != "enable") (attrNames options.services.tender-stack.ldk-server.${name}.lsps2))
       ++ map (k: {
         assertion = !c.lsps2.enable || c.lsps2.${k.option} == null || splices name;
-        message = "services.lsp.ldk-server.${name}.lsps2.${k.option} is set, but package does not declare passthru.lsp.lsps2Splice, and a build without the fork's splice keys refuses `${k.key}`: unset it, or use packages.ldk-server.";
+        message = "services.tender-stack.ldk-server.${name}.lsps2.${k.option} is set, but package does not declare passthru.tender-stack.lsps2Splice, and a build without the fork's splice keys refuses `${k.key}`: unset it, or use packages.ldk-server.";
       }) spliceKeys
     ) (attrNames enabled);
 
@@ -658,7 +659,7 @@ in
       mapAttrsToList (name: _: listener.rules cfg.${name}) enabled
     );
 
-    services.lsp.internal.stateDirectories =
+    services.tender-stack.internal.stateDirectories =
       map stateDir (attrNames enabled)
       ++ concatMap (name: [
         "/var/lib/${passwordUnit name}"

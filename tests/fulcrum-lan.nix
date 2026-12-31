@@ -12,7 +12,7 @@
       ];
       # Above 2 GiB, a readable /proc/meminfo would size the cache past its floor.
       virtualisation.memorySize = 3072;
-      services.lsp.fulcrum.mutinynet = {
+      services.tender-stack.fulcrum.mutinynet = {
         enable = true;
         bindAddress = "0.0.0.0";
         firewall.interfaces = [ "eth1" ];
@@ -41,9 +41,9 @@
   testScript =
     { nodes, ... }:
     let
-      inherit (nodes.server.services.lsp.bitcoind.mutinynet) rpc;
+      inherit (nodes.server.services.tender-stack.bitcoind.mutinynet) rpc;
       bitcoind = nodes.server.services.bitcoind.mutinynet;
-      inherit (nodes.server.services.lsp.fulcrum.mutinynet) port;
+      inherit (nodes.server.services.tender-stack.fulcrum.mutinynet) port;
       call = "electrum-call ${nodes.server.networking.primaryIPAddress} ${toString port}";
       eth2 = (builtins.head nodes.server.networking.interfaces.eth2.ipv4.addresses).address;
       cli = "runuser -u ${bitcoind.user} -- ${bitcoind.package}/bin/bitcoin-cli -signet -datadir=${bitcoind.dataDir} -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile}";

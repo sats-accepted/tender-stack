@@ -19,18 +19,20 @@ let
 
   evaluate = settings: (nixos settings).config;
 
-  # The option named first by each services.lsp.rgs assertion that fails, mutinynet enabled.
+  # The option named first by each services.tender-stack.rgs assertion that fails, mutinynet enabled.
   failing =
     settings:
     let
       config = evaluate {
         imports = [ settings ];
-        services.lsp.rgs.mutinynet.enable = true;
+        services.tender-stack.rgs.mutinynet.enable = true;
       };
     in
     # Conditions first: other modules' messages may not evaluate while their assertions hold.
     map (a: lib.head (lib.splitString " " a.message)) (
-      lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.rgs." a.message) config.assertions
+      lib.filter (
+        a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message
+      ) config.assertions
     );
 
   # Named unlike its binary: getExe would fall back to bin/rgs-stand-in.
@@ -42,7 +44,7 @@ let
     testExecStart = {
       expr =
         (evaluate {
-          services.lsp.rgs.mutinynet = {
+          services.tender-stack.rgs.mutinynet = {
             enable = true;
             package = stand-in;
           };
@@ -51,38 +53,38 @@ let
     };
     testLoopbackWithoutFirewall = {
       expr = failing {
-        services.lsp.rgs.mutinynet.bindAddress = "127.0.0.2";
+        services.tender-stack.rgs.mutinynet.bindAddress = "127.0.0.2";
         networking.firewall.enable = false;
       };
       expected = [ ];
     };
     testBeyondLoopbackWithFirewall = {
-      expr = failing { services.lsp.rgs.mutinynet.bindAddress = "0.0.0.0"; };
+      expr = failing { services.tender-stack.rgs.mutinynet.bindAddress = "0.0.0.0"; };
       expected = [ ];
     };
     testBeyondLoopbackWithoutFirewall = {
       expr = failing {
         # RFC 5737's documentation range: any address outside 127/8 counts.
-        services.lsp.rgs.mutinynet.bindAddress = "192.0.2.1";
+        services.tender-stack.rgs.mutinynet.bindAddress = "192.0.2.1";
         networking.firewall.enable = false;
       };
-      expected = [ "services.lsp.rgs.mutinynet.bindAddress" ];
+      expected = [ "services.tender-stack.rgs.mutinynet.bindAddress" ];
     };
     testBeyondLoopbackWithFirewalldAlone = {
       expr = failing {
-        services.lsp.rgs.mutinynet.bindAddress = "0.0.0.0";
+        services.tender-stack.rgs.mutinynet.bindAddress = "0.0.0.0";
         networking.firewall.enable = false;
         services.firewalld.enable = true;
       };
-      expected = [ "services.lsp.rgs.mutinynet.bindAddress" ];
+      expected = [ "services.tender-stack.rgs.mutinynet.bindAddress" ];
     };
     testInterfaceOnLoopback = {
-      expr = failing { services.lsp.rgs.mutinynet.firewall.interfaces = [ "eth1" ]; };
-      expected = [ "services.lsp.rgs.mutinynet.firewall.interfaces" ];
+      expr = failing { services.tender-stack.rgs.mutinynet.firewall.interfaces = [ "eth1" ]; };
+      expected = [ "services.tender-stack.rgs.mutinynet.firewall.interfaces" ];
     };
     testInterfaceBeyondLoopback = {
       expr = failing {
-        services.lsp.rgs.mutinynet = {
+        services.tender-stack.rgs.mutinynet = {
           bindAddress = "0.0.0.0";
           firewall.interfaces = [ "eth1" ];
         };
@@ -91,7 +93,7 @@ let
     };
     testUnmanagedFirewall = {
       expr = failing {
-        services.lsp.rgs.mutinynet = {
+        services.tender-stack.rgs.mutinynet = {
           bindAddress = "::";
           firewall.managed = false;
         };
@@ -101,63 +103,63 @@ let
     };
     testEachNetworkItsOwn = {
       expr = failing {
-        services.lsp.rgs.regtest = {
+        services.tender-stack.rgs.regtest = {
           enable = true;
           peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
           firewall.interfaces = [ "eth1" ];
         };
       };
-      expected = [ "services.lsp.rgs.regtest.firewall.interfaces" ];
+      expected = [ "services.tender-stack.rgs.regtest.firewall.interfaces" ];
     };
     testBackupInState = {
       expr = failing {
-        services.lsp.rgs.mutinynet.backup = {
+        services.tender-stack.rgs.mutinynet.backup = {
           enable = true;
           directory = "/var/lib/rgs-mutinynet-postgresql/backup";
         };
       };
-      expected = [ "services.lsp.rgs.mutinynet.backup.directory" ];
+      expected = [ "services.tender-stack.rgs.mutinynet.backup.directory" ];
     };
     # Mainnet's backup is checked beside mutinynet's.
     testBackupInStateMainnet = {
       expr = failing {
-        services.lsp.rgs.mainnet = {
+        services.tender-stack.rgs.mainnet = {
           enable = true;
           backup = {
             enable = true;
             directory = "/tmp/rgs-mainnet";
           };
         };
-        services.lsp.rgs.mutinynet.backup = {
+        services.tender-stack.rgs.mutinynet.backup = {
           enable = true;
           directory = "/mnt/backup/rgs-mutinynet";
         };
       };
-      expected = [ "services.lsp.rgs.mainnet.backup.directory" ];
+      expected = [ "services.tender-stack.rgs.mainnet.backup.directory" ];
     };
     testBackupsShareDirectory = {
       expr = failing {
-        services.lsp.rgs.mainnet = {
+        services.tender-stack.rgs.mainnet = {
           enable = true;
           backup = {
             enable = true;
             directory = "/mnt/backup/rgs";
           };
         };
-        services.lsp.rgs.mutinynet.backup = {
+        services.tender-stack.rgs.mutinynet.backup = {
           enable = true;
           directory = "/mnt/backup/rgs/mutinynet";
         };
       };
       expected = [
-        "services.lsp.rgs.mainnet.backup.directory"
-        "services.lsp.rgs.mutinynet.backup.directory"
+        "services.tender-stack.rgs.mainnet.backup.directory"
+        "services.tender-stack.rgs.mutinynet.backup.directory"
       ];
     };
     # RGS's state is 0750 to rgs-mutinynet: mainnet's cluster could not reach a repository in it.
     testBackupInOtherState = {
       expr = failing {
-        services.lsp.rgs.mainnet = {
+        services.tender-stack.rgs.mainnet = {
           enable = true;
           backup = {
             enable = true;
@@ -165,7 +167,7 @@ let
           };
         };
       };
-      expected = [ "services.lsp.rgs.mainnet.backup.directory" ];
+      expected = [ "services.tender-stack.rgs.mainnet.backup.directory" ];
     };
     # Both modules load nix/backups.nix once and check each other's repositories.
     testBackupShareWithVss = {
@@ -177,14 +179,14 @@ let
               vss
               { system.stateVersion = lib.trivial.release; }
               {
-                services.lsp.vss-server.mutinynet = {
+                services.tender-stack.vss-server.mutinynet = {
                   enable = true;
                   backup = {
                     enable = true;
                     directory = "/mnt/backup";
                   };
                 };
-                services.lsp.rgs.mutinynet = {
+                services.tender-stack.rgs.mutinynet = {
                   enable = true;
                   backup = {
                     enable = true;
@@ -197,18 +199,18 @@ let
             ;
         in
         map (a: lib.head (lib.splitString " " a.message)) (
-          lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp." a.message) config.assertions
+          lib.filter (a: !a.assertion && lib.hasPrefix "services.tender-stack." a.message) config.assertions
         );
       expected = [
-        "services.lsp.rgs.mutinynet.backup.directory"
-        "services.lsp.vss-server.mutinynet.backup.directory"
+        "services.tender-stack.rgs.mutinynet.backup.directory"
+        "services.tender-stack.vss-server.mutinynet.backup.directory"
       ];
     };
     # RGS's database is hyphenated, unlike VSS's.
     testPsqlWrapper = {
       expr =
         let
-          config = evaluate { services.lsp.rgs.mutinynet.enable = true; };
+          config = evaluate { services.tender-stack.rgs.mutinynet.enable = true; };
         in
         map (p: lib.hasInfix "--dbname=rgs-mutinynet " p.text) (
           lib.filter (p: lib.getName p == "psql-rgs-mutinynet") config.environment.systemPackages
@@ -220,7 +222,7 @@ let
       expr =
         let
           config = evaluate {
-            services.lsp.rgs = {
+            services.tender-stack.rgs = {
               mainnet.enable = true;
               mutinynet = {
                 enable = true;
@@ -254,27 +256,30 @@ let
       expr =
         let
           config = evaluate {
-            services.lsp.rgs.mutinynet = {
+            services.tender-stack.rgs.mutinynet = {
               enable = true;
               freshnessCheck.maxAge = 10800;
             };
           };
         in
         map (a: a.message) (
-          lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.rgs." a.message) config.assertions
+          lib.filter (
+            a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message
+          ) config.assertions
         );
       expected = [
-        "services.lsp.rgs.mutinynet.freshnessCheck.maxAge (10800) must exceed RGS's 10,800 s snapshot interval; set it above 10800."
+        "services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge (10800) must exceed RGS's 10,800 s snapshot interval; set it above 10800."
       ];
     };
     testFreshnessMaxAgeAboveInterval = {
-      expr = failing { services.lsp.rgs.mutinynet.freshnessCheck.maxAge = 10801; };
+      expr = failing { services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge = 10801; };
       expected = [ ];
     };
     testRegtestNeedsPeers = {
       expr =
         let
-          inherit ((nixos { services.lsp.rgs.regtest.enable = true; }).options.services.lsp.rgs)
+          inherit
+            ((nixos { services.tender-stack.rgs.regtest.enable = true; }).options.services.tender-stack.rgs)
             regtest
             signet
             mainnet
@@ -292,21 +297,21 @@ let
       };
     };
     testNoTestnet4 = {
-      expr = (nixos { }).options.services.lsp.rgs ? testnet4;
+      expr = (nixos { }).options.services.tender-stack.rgs ? testnet4;
       expected = false;
     };
     testSignetDefaults = {
       expr =
         let
           cfg = evaluate {
-            services.lsp.rgs.signet = {
+            services.tender-stack.rgs.signet = {
               enable = true;
               peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
             };
           };
         in
         {
-          port = cfg.services.lsp.rgs.signet.port;
+          port = cfg.services.tender-stack.rgs.signet.port;
           network = cfg.systemd.services.rgs-signet.environment.RAPID_GOSSIP_SYNC_SERVER_NETWORK;
           restPort = cfg.systemd.services.rgs-signet.environment.BITCOIN_REST_PORT;
         };
@@ -317,19 +322,20 @@ let
       };
     };
     testPrunedBitcoindFails = {
-      expr = failing { services.lsp.bitcoind.mutinynet.prune = 550; };
-      expected = [ "services.lsp.rgs.mutinynet" ];
+      expr = failing { services.tender-stack.bitcoind.mutinynet.prune = 550; };
+      expected = [ "services.tender-stack.rgs.mutinynet" ];
     };
     testHttpEnabledByDefault = {
       expr =
-        (evaluate { services.lsp.rgs.mutinynet.enable = true; }).systemd.services ? rgs-mutinynet-http;
+        (evaluate { services.tender-stack.rgs.mutinynet.enable = true; }).systemd.services
+          ? rgs-mutinynet-http;
       expected = true;
     };
     testHttpDisabledOmitsService = {
       expr =
         let
           cfg = evaluate {
-            services.lsp.rgs.mutinynet = {
+            services.tender-stack.rgs.mutinynet = {
               enable = true;
               http.enable = false;
               bindAddress = "192.0.2.1";
@@ -342,7 +348,7 @@ let
           rgs = cfg.systemd.services ? rgs-mutinynet;
           freshness = cfg.systemd.services ? rgs-mutinynet-freshness-check;
           assertions = map (a: a.message) (
-            lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.rgs." a.message) cfg.assertions
+            lib.filter (a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message) cfg.assertions
           );
         };
       expected = {
@@ -356,7 +362,7 @@ let
       expr =
         let
           cfg = evaluate {
-            services.lsp.rgs.mutinynet = {
+            services.tender-stack.rgs.mutinynet = {
               enable = true;
               http.enable = false;
               bindAddress = "0.0.0.0";
@@ -365,25 +371,25 @@ let
           };
         in
         map (a: a.message) (
-          lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.rgs." a.message) cfg.assertions
+          lib.filter (a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message) cfg.assertions
         );
       expected = [
-        "services.lsp.rgs.mutinynet.firewall.interfaces names interfaces, but http.enable is off: enable http.enable or clear firewall.interfaces."
+        "services.tender-stack.rgs.mutinynet.firewall.interfaces names interfaces, but http.enable is off: enable http.enable or clear firewall.interfaces."
       ];
     };
     testRemoteBitcoindIpv4 = {
       expr =
         let
           settings = {
-            services.lsp.bitcoind.mutinynet.prune = 550;
-            services.lsp.rgs.mutinynet.bitcoind.remote = {
+            services.tender-stack.bitcoind.mutinynet.prune = 550;
+            services.tender-stack.rgs.mutinynet.bitcoind.remote = {
               address = "192.0.2.10";
               port = 38332;
             };
           };
           cfg = evaluate {
             imports = [
-              { services.lsp.rgs.mutinynet.enable = true; }
+              { services.tender-stack.rgs.mutinynet.enable = true; }
               settings
             ];
           };
@@ -391,13 +397,13 @@ let
         in
         {
           failing = failing settings;
-          localBitcoindEnabled = cfg.services.lsp.bitcoind.mutinynet.enable;
+          localBitcoindEnabled = cfg.services.tender-stack.bitcoind.mutinynet.enable;
           inherit (svc) wants after;
           domain = svc.environment.BITCOIN_REST_DOMAIN;
           port = svc.environment.BITCOIN_REST_PORT;
           hasUser =
             (nixos { })
-            .options.services.lsp.rgs.mutinynet.bitcoind.remote.type.nestedTypes.elemType.getSubOptions
+            .options.services.tender-stack.rgs.mutinynet.bitcoind.remote.type.nestedTypes.elemType.getSubOptions
               [ ]
               ? user;
         };
@@ -413,12 +419,12 @@ let
     };
     testRemoteBitcoindIpv6Fails = {
       expr = failing {
-        services.lsp.rgs.mutinynet.bitcoind.remote = {
+        services.tender-stack.rgs.mutinynet.bitcoind.remote = {
           address = "fd00::1";
           port = 38332;
         };
       };
-      expected = [ "services.lsp.rgs.mutinynet.bitcoind.remote.address" ];
+      expected = [ "services.tender-stack.rgs.mutinynet.bitcoind.remote.address" ];
     };
     testRemoteBitcoindTypes = {
       expr =
@@ -429,7 +435,7 @@ let
               let
                 x =
                   (evaluate {
-                    services.lsp.rgs.mutinynet = {
+                    services.tender-stack.rgs.mutinynet = {
                       enable = true;
                       bitcoind.remote = {
                         address = "192.0.2.10";
@@ -437,7 +443,7 @@ let
                       }
                       // overrides;
                     };
-                  }).services.lsp.rgs.mutinynet.bitcoind.remote;
+                  }).services.tender-stack.rgs.mutinynet.bitcoind.remote;
               in
               builtins.deepSeq x x
             )).success;
@@ -478,7 +484,7 @@ let
             };
           };
           s3Cfg = evaluate {
-            services.lsp.rgs.mutinynet = {
+            services.tender-stack.rgs.mutinynet = {
               enable = true;
               backup = s3;
             };
@@ -486,24 +492,24 @@ let
           pgSc = s3Cfg.systemd.services.rgs-mutinynet-postgresql.serviceConfig;
         in
         {
-          posixMissingDir = failing { services.lsp.rgs.mutinynet.backup.enable = true; };
+          posixMissingDir = failing { services.tender-stack.rgs.mutinynet.backup.enable = true; };
           s3WithoutEnc = failing {
-            services.lsp.rgs.mutinynet.backup = s3 // {
+            services.tender-stack.rgs.mutinynet.backup = s3 // {
               encryption = {
                 enable = false;
                 passphraseFile = null;
               };
             };
           };
-          validS3 = failing { services.lsp.rgs.mutinynet.backup = s3; };
+          validS3 = failing { services.tender-stack.rgs.mutinynet.backup = s3; };
           s3DropsPrivateNetwork = pgSc ? PrivateNetwork;
           s3DropsIpDeny = pgSc ? IPAddressDeny;
           s3Inaccessible = pgSc.InaccessiblePaths;
           s3PgNoListen = lib.hasInfix "-c listen_addresses=" pgSc.ExecStart;
         };
       expected = {
-        posixMissingDir = [ "services.lsp.rgs.mutinynet.backup.directory" ];
-        s3WithoutEnc = [ "services.lsp.rgs.mutinynet.backup.encryption.enable" ];
+        posixMissingDir = [ "services.tender-stack.rgs.mutinynet.backup.directory" ];
+        s3WithoutEnc = [ "services.tender-stack.rgs.mutinynet.backup.encryption.enable" ];
         validS3 = [ ];
         s3DropsPrivateNetwork = false;
         s3DropsIpDeny = false;
@@ -515,7 +521,7 @@ let
   ipv6Conf = lib.last (
     lib.splitString " "
       (evaluate {
-        services.lsp.rgs.mutinynet = {
+        services.tender-stack.rgs.mutinynet = {
           enable = true;
           bindAddress = "::1";
         };
@@ -524,7 +530,7 @@ let
   signetConf = lib.last (
     lib.splitString " "
       (evaluate {
-        services.lsp.rgs.signet = {
+        services.tender-stack.rgs.signet = {
           enable = true;
           peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
         };

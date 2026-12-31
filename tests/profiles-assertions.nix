@@ -39,7 +39,7 @@ let
     network: extra:
     eval (
       lib.recursiveUpdate {
-        services.lsp.profiles.walletBackend = {
+        services.tender-stack.profiles.walletBackend = {
           enable = true;
           inherit network;
         };
@@ -50,7 +50,7 @@ let
     network: extra:
     eval (
       lib.recursiveUpdate {
-        services.lsp.profiles.fullLsp = {
+        services.tender-stack.profiles.fullLsp = {
           enable = true;
           inherit network;
           lsps2 = terms;
@@ -62,7 +62,7 @@ let
     network: extra:
     eval (
       lib.recursiveUpdate {
-        services.lsp.profiles.privateNode = {
+        services.tender-stack.profiles.privateNode = {
           enable = true;
           inherit network;
         };
@@ -73,7 +73,7 @@ let
     network: extra:
     eval (
       lib.recursiveUpdate {
-        services.lsp.profiles.routingNode = {
+        services.tender-stack.profiles.routingNode = {
           enable = true;
           inherit network;
           alias = "routing";
@@ -88,7 +88,7 @@ let
       (
         service:
         map (net: "${service}.${net}") (
-          lib.attrNames (lib.filterAttrs (_: v: v.enable) c.services.lsp.${service})
+          lib.attrNames (lib.filterAttrs (_: v: v.enable) c.services.tender-stack.${service})
         )
       )
       [
@@ -125,8 +125,8 @@ let
   nodeFacts =
     network: c:
     let
-      node = c.services.lsp.ldk-server.${network};
-      bitcoind = c.services.lsp.bitcoind.${network};
+      node = c.services.tender-stack.ldk-server.${network};
+      bitcoind = c.services.tender-stack.bitcoind.${network};
     in
     {
       enabled = enabled c;
@@ -134,8 +134,9 @@ let
       lsps2 = node.lsps2.enable;
       rgs = node.rgsServerUrl;
       inherit (node) alias announcementAddresses;
-      upstream = node.package.drvPath == c.services.lsp.internal.packages.ldk-server-upstream.drvPath;
-      status = c.services.lsp.status.enable;
+      upstream =
+        node.package.drvPath == c.services.tender-stack.internal.packages.ldk-server-upstream.drvPath;
+      status = c.services.tender-stack.status.enable;
       bind = node.bindAddress;
       p2pListen = bitcoind.p2p.listen;
       rpcBind = bitcoind.rpc.bind;
@@ -191,17 +192,17 @@ let
     extra:
     eval (
       lib.recursiveUpdate {
-        services.lsp.profiles.hardenedHost.enable = true;
+        services.tender-stack.profiles.hardenedHost.enable = true;
         systemd.coredump.enable = false;
       } extra
     );
 
-  rgsRefusal = "services.lsp.profiles.walletBackend runs RGS on a network without public peers: set services.lsp.profiles.walletBackend.rgs.peers (fullLsp.rgs.peers under fullLsp).";
-  testnet4Refusal = "services.lsp.profiles.walletBackend.rgs.enable is on for testnet4, which services.lsp.rgs does not serve: turn it off.";
+  rgsRefusal = "services.tender-stack.profiles.walletBackend runs RGS on a network without public peers: set services.tender-stack.profiles.walletBackend.rgs.peers (fullLsp.rgs.peers under fullLsp).";
+  testnet4Refusal = "services.tender-stack.profiles.walletBackend.rgs.enable is on for testnet4, which services.tender-stack.rgs does not serve: turn it off.";
   oneNodeRefusal =
     a: b:
-    "services.lsp.profiles.${a} and ${b} are both on one network, where there is one node: enable one, or set different networks.";
-  mismatchRefusal = "services.lsp.profiles.walletBackend.network and fullLsp.network differ: fullLsp runs the wallet backend on its own network, so set both to one or leave walletBackend.network unset.";
+    "services.tender-stack.profiles.${a} and ${b} are both on one network, where there is one node: enable one, or set different networks.";
+  mismatchRefusal = "services.tender-stack.profiles.walletBackend.network and fullLsp.network differ: fullLsp runs the wallet backend on its own network, so set both to one or leave walletBackend.network unset.";
 
   wrong = lib.runTests {
     testDefaultWithProfilesOff = {
@@ -212,7 +213,7 @@ let
         {
           enabled = enabled c;
           failing = failing c;
-          dbus = c.services.lsp.security.dbusHideProcessInformation;
+          dbus = c.services.tender-stack.security.dbusHideProcessInformation;
           kptr = c.boot.kernel.sysctl."kernel.kptr_restrict";
         };
       expected = {
@@ -227,7 +228,7 @@ let
       expr =
         let
           c = evalModule profiles {
-            services.lsp.profiles = {
+            services.tender-stack.profiles = {
               hardenedHost.enable = true;
               fullLsp = {
                 enable = true;
@@ -254,7 +255,7 @@ let
         in
         {
           sysctls = lspSysctls c;
-          dbus = c.services.lsp.security.dbusHideProcessInformation;
+          dbus = c.services.tender-stack.security.dbusHideProcessInformation;
           enabled = enabled c;
         };
       expected = {
@@ -269,12 +270,12 @@ let
         let
           c = hardened {
             boot.kernel.sysctl."kernel.kptr_restrict" = 1;
-            services.lsp.security.dbusHideProcessInformation = false;
+            services.tender-stack.security.dbusHideProcessInformation = false;
           };
         in
         {
           sysctls = lspSysctls c;
-          dbus = c.services.lsp.security.dbusHideProcessInformation;
+          dbus = c.services.tender-stack.security.dbusHideProcessInformation;
         };
       expected = {
         sysctls = hardenedSysctls // {
@@ -358,7 +359,7 @@ let
             network:
             let
               c = full network { };
-              node = c.services.lsp.ldk-server.${network};
+              node = c.services.tender-stack.ldk-server.${network};
             in
             {
               enabled = enabled c;
@@ -393,7 +394,7 @@ let
         network:
         nodeFacts network (
           routing network {
-            services.lsp.profiles.routingNode.announcementAddresses = [ "203.0.113.10:9735" ];
+            services.tender-stack.profiles.routingNode.announcementAddresses = [ "203.0.113.10:9735" ];
           }
         )
       );
@@ -406,11 +407,11 @@ let
       expr =
         (builtins.tryEval
           (eval {
-            services.lsp.profiles.routingNode = {
+            services.tender-stack.profiles.routingNode = {
               enable = true;
               network = "regtest";
             };
-          }).services.lsp.ldk-server.regtest.alias
+          }).services.tender-stack.ldk-server.regtest.alias
         ).success;
       expected = false;
     };
@@ -419,7 +420,7 @@ let
       expr = {
         privateRouting = failing (
           private "regtest" {
-            services.lsp.profiles.routingNode = {
+            services.tender-stack.profiles.routingNode = {
               enable = true;
               network = "regtest";
               alias = "routing";
@@ -428,7 +429,7 @@ let
         );
         privateFull = failing (
           full "regtest" {
-            services.lsp.profiles.privateNode = {
+            services.tender-stack.profiles.privateNode = {
               enable = true;
               network = "regtest";
             };
@@ -436,7 +437,7 @@ let
         );
         routingFull = failing (
           full "regtest" {
-            services.lsp.profiles = {
+            services.tender-stack.profiles = {
               fullLsp.alias = "full";
               routingNode = {
                 enable = true;
@@ -458,7 +459,7 @@ let
       expr =
         let
           c = private "regtest" {
-            services.lsp.profiles.routingNode = {
+            services.tender-stack.profiles.routingNode = {
               enable = true;
               network = "mutinynet";
               alias = "routing";
@@ -484,7 +485,7 @@ let
       expr =
         let
           c = private "regtest" {
-            services.lsp.profiles.walletBackend = {
+            services.tender-stack.profiles.walletBackend = {
               enable = true;
               network = "regtest";
             };
@@ -503,12 +504,12 @@ let
     testNothingBeyondLoopback = {
       expr =
         let
-          c = full "mutinynet" { services.lsp.profiles.walletBackend.fulcrum.enable = true; };
-          lsp = c.services.lsp;
+          c = full "mutinynet" { services.tender-stack.profiles.walletBackend.fulcrum.enable = true; };
+          stack = c.services.tender-stack;
         in
         {
           binds = lib.unique (
-            map (s: lsp.${s}.mutinynet.bindAddress) [
+            map (s: stack.${s}.mutinynet.bindAddress) [
               "esplora"
               "fulcrum"
               "ldk-server"
@@ -516,7 +517,7 @@ let
               "vss-server"
             ]
           );
-          fulcrum = lsp.fulcrum.mutinynet.enable;
+          fulcrum = stack.fulcrum.mutinynet.enable;
           tcp = c.networking.firewall.allowedTCPPorts;
           interfaces = lib.concatMap (i: i.allowedTCPPorts) (lib.attrValues c.networking.firewall.interfaces);
         };
@@ -531,7 +532,7 @@ let
     testLspsOffLeavesNoTerms = {
       expr =
         let
-          c = full "regtest" { services.lsp.ldk-server.regtest.lsps2.enable = false; };
+          c = full "regtest" { services.tender-stack.ldk-server.regtest.lsps2.enable = false; };
         in
         failing c;
       expected = [ ];
@@ -540,11 +541,11 @@ let
     testBackupDir = {
       expr =
         let
-          c = full "mutinynet" { services.lsp.profiles.fullLsp.backupDir = "/mnt/backup"; };
+          c = full "mutinynet" { services.tender-stack.profiles.fullLsp.backupDir = "/mnt/backup"; };
         in
         {
-          vss = c.services.lsp.vss-server.mutinynet.backup.directory;
-          rgs = c.services.lsp.rgs.mutinynet.backup.directory;
+          vss = c.services.tender-stack.vss-server.mutinynet.backup.directory;
+          rgs = c.services.tender-stack.rgs.mutinynet.backup.directory;
           failing = failing c;
         };
       expected = {
@@ -558,7 +559,7 @@ let
       expr =
         let
           c = full "regtest" {
-            services.lsp = {
+            services.tender-stack = {
               profiles.fullLsp.backupDir = "/mnt/backup";
               vss-server.regtest.backup = {
                 type = "s3";
@@ -576,7 +577,7 @@ let
               };
             };
           };
-          inherit (c.services.lsp.vss-server.regtest) backup;
+          inherit (c.services.tender-stack.vss-server.regtest) backup;
         in
         {
           inherit (backup) enable directory;
@@ -593,14 +594,14 @@ let
       expr =
         let
           c = full "mutinynet" {
-            services.lsp = {
+            services.tender-stack = {
               profiles.fullLsp.backupDir = "/mnt/backup";
               rgs.mutinynet.enable = false;
             };
           };
         in
         {
-          backup = c.services.lsp.rgs.mutinynet.backup.enable;
+          backup = c.services.tender-stack.rgs.mutinynet.backup.enable;
           failing = failing c;
         };
       expected = {
@@ -613,7 +614,7 @@ let
       expr =
         let
           c = full "mutinynet" {
-            services.lsp = {
+            services.tender-stack = {
               vss-server.mutinynet.port = 9000;
               rgs.mutinynet = {
                 bindAddress = "0.0.0.0";
@@ -623,8 +624,8 @@ let
           };
         in
         {
-          port = c.services.lsp.vss-server.mutinynet.port;
-          bind = c.services.lsp.rgs.mutinynet.bindAddress;
+          port = c.services.tender-stack.vss-server.mutinynet.port;
+          bind = c.services.tender-stack.rgs.mutinynet.bindAddress;
         };
       expected = {
         port = 9000;
@@ -636,10 +637,10 @@ let
       expr =
         let
           url = "http://127.0.0.1:38011/snapshot/v2";
-          c = full "mutinynet" { services.lsp.ldk-server.mutinynet.rgsServerUrl = url; };
+          c = full "mutinynet" { services.tender-stack.ldk-server.mutinynet.rgsServerUrl = url; };
         in
         {
-          url = c.services.lsp.ldk-server.mutinynet.rgsServerUrl;
+          url = c.services.tender-stack.ldk-server.mutinynet.rgsServerUrl;
           failing = failing c;
         };
       expected = {
@@ -650,12 +651,22 @@ let
 
     testRefusals = {
       expr = {
-        testnet4 = failing (wallet "testnet4" { services.lsp.profiles.walletBackend.rgs.enable = true; });
-        testnet4Full = failing (full "testnet4" { services.lsp.profiles.fullLsp.rgs.enable = true; });
-        regtest = failing (wallet "regtest" { services.lsp.profiles.walletBackend.rgs.enable = true; });
-        signet = failing (wallet "signet" { services.lsp.profiles.walletBackend.rgs.enable = true; });
-        direct = failing (wallet "regtest" { services.lsp.rgs.regtest.enable = true; });
-        mismatch = failing (full "regtest" { services.lsp.profiles.walletBackend.network = "mutinynet"; });
+        testnet4 = failing (
+          wallet "testnet4" { services.tender-stack.profiles.walletBackend.rgs.enable = true; }
+        );
+        testnet4Full = failing (
+          full "testnet4" { services.tender-stack.profiles.fullLsp.rgs.enable = true; }
+        );
+        regtest = failing (
+          wallet "regtest" { services.tender-stack.profiles.walletBackend.rgs.enable = true; }
+        );
+        signet = failing (
+          wallet "signet" { services.tender-stack.profiles.walletBackend.rgs.enable = true; }
+        );
+        direct = failing (wallet "regtest" { services.tender-stack.rgs.regtest.enable = true; });
+        mismatch = failing (
+          full "regtest" { services.tender-stack.profiles.walletBackend.network = "mutinynet"; }
+        );
       };
       expected = {
         testnet4 = [ testnet4Refusal ];
@@ -671,7 +682,7 @@ let
       expr = {
         profile = failing (
           wallet "regtest" {
-            services.lsp.profiles.walletBackend.rgs = {
+            services.tender-stack.profiles.walletBackend.rgs = {
               enable = true;
               peers = [ peer ];
             };
@@ -679,14 +690,14 @@ let
         );
         service = failing (
           wallet "signet" {
-            services.lsp.profiles.walletBackend.rgs.enable = true;
-            services.lsp.rgs.signet.peers = [ peer ];
+            services.tender-stack.profiles.walletBackend.rgs.enable = true;
+            services.tender-stack.rgs.signet.peers = [ peer ];
           }
         );
         off = failing (
           wallet "regtest" {
-            services.lsp.profiles.walletBackend.rgs.enable = true;
-            services.lsp.rgs.regtest.enable = false;
+            services.tender-stack.profiles.walletBackend.rgs.enable = true;
+            services.tender-stack.rgs.regtest.enable = false;
           }
         );
       };
@@ -704,12 +715,12 @@ let
             _: lsps2:
             (builtins.tryEval
               (eval {
-                services.lsp.profiles.fullLsp = {
+                services.tender-stack.profiles.fullLsp = {
                   enable = true;
                   network = "regtest";
                   inherit lsps2;
                 };
-              }).services.lsp.ldk-server.regtest.lsps2.openingFeePpm
+              }).services.tender-stack.ldk-server.regtest.lsps2.openingFeePpm
             ).success
           )
           {

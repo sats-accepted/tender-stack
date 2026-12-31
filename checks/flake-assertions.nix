@@ -55,7 +55,7 @@ let
     ((customPkgs bitcoindVersion).nixos [
       self.nixosModules.default
       {
-        services.lsp.useVersionLockedPkgs = locked;
+        services.tender-stack.useVersionLockedPkgs = locked;
         system.stateVersion = lib.trivial.release;
       }
     ]).config;
@@ -64,7 +64,7 @@ let
   overlaidWithSwap = pkgs.extend (
     lib.composeManyExtensions [
       self.overlays.default
-      (final: _prev: { bitcoind = final.lsp.bitcoind-mutinynet; })
+      (final: _prev: { bitcoind = final.tender-stack.bitcoind-mutinynet; })
     ]
   );
 
@@ -73,7 +73,7 @@ let
       self.nixosModules.default
       {
         services = {
-          lsp = {
+          tender-stack = {
             vss-server.mutinynet = {
               enable = true;
               backup = {
@@ -111,7 +111,7 @@ let
   allNetworks = pkgs.nixos [
     self.nixosModules.default
     {
-      services.lsp = {
+      services.tender-stack = {
         bitcoind = {
           mainnet = {
             enable = true;
@@ -319,28 +319,28 @@ let
       "regtest-lsp-grpc"
       "regtest-payer-grpc"
       "regtest-export"
-      "lsp-node-exporter"
-      "lsp-metrics-collect"
-      "lsp-vmagent"
+      "tender-stack-node-exporter"
+      "tender-stack-metrics-collect"
+      "tender-stack-vmagent"
     ];
 
   enabledFlags =
     cfg:
     let
-      lsp = cfg.services.lsp;
-      perNetwork = service: lib.mapAttrsToList (_: net: net.enable) lsp.${service};
+      stack = cfg.services.tender-stack;
+      perNetwork = service: lib.mapAttrsToList (_: net: net.enable) stack.${service};
     in
     [
-      lsp.regtest.enable
-      lsp.security.dbusHideProcessInformation
-      lsp.status.enable
-      lsp.metrics.enable
-      lsp.metrics.vmagent.enable
-      lsp.profiles.hardenedHost.enable
-      lsp.profiles.privateNode.enable
-      lsp.profiles.routingNode.enable
-      lsp.profiles.walletBackend.enable
-      lsp.profiles.fullLsp.enable
+      stack.regtest.enable
+      stack.security.dbusHideProcessInformation
+      stack.status.enable
+      stack.metrics.enable
+      stack.metrics.vmagent.enable
+      stack.profiles.hardenedHost.enable
+      stack.profiles.privateNode.enable
+      stack.profiles.routingNode.enable
+      stack.profiles.walletBackend.enable
+      stack.profiles.fullLsp.enable
     ]
     ++ perNetwork "bitcoind"
     ++ perNetwork "esplora"
@@ -349,12 +349,12 @@ let
     ++ perNetwork "rgs"
     ++ perNetwork "vss-server";
 
-  # templates/default as a deployment repository would evaluate it, with this tree as its lsp input.
+  # templates/default as a deployment repository would evaluate it, with this tree as its tender-stack input.
   template = lib.fix (
     this:
     (import ../templates/default/flake.nix).outputs {
       self = this;
-      lsp = self;
+      tender-stack = self;
       inherit nixpkgs;
     }
   );
@@ -396,7 +396,7 @@ let
     let
       base = (import ../templates/default/flake.nix).outputs {
         self = this;
-        lsp = self;
+        tender-stack = self;
         inherit nixpkgs;
       };
     in
@@ -407,7 +407,7 @@ let
           imports = [
             base.nixosModules.node
             {
-              services.lsp.proxy = {
+              services.tender-stack.proxy = {
                 enable = true;
                 acme.enable = false;
                 esplora.mutinynet = {
@@ -451,8 +451,8 @@ let
       expr = {
         failed = lib.filter (a: !a.assertion) templateHost.assertions;
         autologin = templateHost.services.getty.autologinUser;
-        esploraBind = templateHost.services.lsp.esplora.mutinynet.bindAddress;
-        esploraIfaces = templateHost.services.lsp.esplora.mutinynet.firewall.interfaces;
+        esploraBind = templateHost.services.tender-stack.esplora.mutinynet.bindAddress;
+        esploraIfaces = templateHost.services.tender-stack.esplora.mutinynet.firewall.interfaces;
       };
       expected = {
         failed = [ ];
@@ -463,18 +463,18 @@ let
     };
     testTemplateVmBindsClientServicesOnEth0 = {
       expr = {
-        esploraBind = templateVm.services.lsp.esplora.mutinynet.bindAddress;
-        esploraIfaces = templateVm.services.lsp.esplora.mutinynet.firewall.interfaces;
-        vssBind = templateVm.services.lsp.vss-server.mutinynet.bindAddress;
-        rgsBind = templateVm.services.lsp.rgs.mutinynet.bindAddress;
-        ldkBind = templateVm.services.lsp.ldk-server.mutinynet.bindAddress;
+        esploraBind = templateVm.services.tender-stack.esplora.mutinynet.bindAddress;
+        esploraIfaces = templateVm.services.tender-stack.esplora.mutinynet.firewall.interfaces;
+        vssBind = templateVm.services.tender-stack.vss-server.mutinynet.bindAddress;
+        rgsBind = templateVm.services.tender-stack.rgs.mutinynet.bindAddress;
+        ldkBind = templateVm.services.tender-stack.ldk-server.mutinynet.bindAddress;
         hostOverridesSafe =
           let
             cfg =
               (templateSystem [
                 {
                   networking.firewall.enable = false;
-                  services.lsp = {
+                  services.tender-stack = {
                     fulcrum.mutinynet = {
                       enable = true;
                       bindAddress = "127.0.0.1";
@@ -493,9 +493,9 @@ let
           in
           {
             failed = lib.filter (a: !a.assertion) cfg.assertions;
-            fulcrumBind = cfg.services.lsp.fulcrum.mutinynet.bindAddress;
-            fulcrumIfaces = cfg.services.lsp.fulcrum.mutinynet.firewall.interfaces;
-            esploraBind = cfg.services.lsp.esplora.mutinynet.bindAddress;
+            fulcrumBind = cfg.services.tender-stack.fulcrum.mutinynet.bindAddress;
+            fulcrumIfaces = cfg.services.tender-stack.fulcrum.mutinynet.firewall.interfaces;
+            esploraBind = cfg.services.tender-stack.esplora.mutinynet.bindAddress;
           };
       };
       expected = {
@@ -552,8 +552,8 @@ let
           in
           {
             failed = lib.filter (a: !a.assertion) cfg.assertions;
-            proxiedEsploraBind = cfg.services.lsp.esplora.mutinynet.bindAddress;
-            proxyBinds = cfg.services.lsp.proxy.bindAddresses;
+            proxiedEsploraBind = cfg.services.tender-stack.esplora.mutinynet.bindAddress;
+            proxyBinds = cfg.services.tender-stack.proxy.bindAddresses;
           };
       };
       expected = {
@@ -608,13 +608,13 @@ let
         };
       };
     };
-    testLspIsTheOneToolPackage = {
+    testTenderStackIsTheOneToolPackage = {
       expr = {
-        default = self.packages.${system}.default.drvPath == self.packages.${system}.lsp.drvPath;
-        aarch64 = builtins.isString self.packages.aarch64-linux.lsp.drvPath;
+        default = self.packages.${system}.default.drvPath == self.packages.${system}.tender-stack.drvPath;
+        aarch64 = builtins.isString self.packages.aarch64-linux.tender-stack.drvPath;
         standalone = lib.filter (name: self.packages.${system} ? ${name}) [
-          "lsp-bootstrap"
-          "lsp-init"
+          "tender-stack-bootstrap"
+          "tender-stack-init"
         ];
       };
       expected = {
@@ -624,7 +624,7 @@ let
       };
     };
     testCombinedOptionsExist = {
-      expr = lib.all (name: combined.options.services.lsp ? ${name}) [
+      expr = lib.all (name: combined.options.services.tender-stack ? ${name}) [
         "bitcoind"
         "deployment"
         "esplora"
@@ -650,8 +650,8 @@ let
           cfg = evalWith "99.0" true;
         in
         {
-          fulcrum = cfg.services.lsp.fulcrum.mainnet.package.drvPath;
-          mutinynet = cfg.services.lsp.bitcoind.mutinynet.package.drvPath;
+          fulcrum = cfg.services.tender-stack.fulcrum.mainnet.package.drvPath;
+          mutinynet = cfg.services.tender-stack.bitcoind.mutinynet.package.drvPath;
         };
       expected = {
         fulcrum = self.packages.${system}.fulcrum.drvPath;
@@ -659,29 +659,31 @@ let
       };
     };
     testUnlockedFulcrumLazy = {
-      expr = (evalWith "99.0" false).services.lsp.fulcrum.mainnet.package.drvPath;
+      expr = (evalWith "99.0" false).services.tender-stack.fulcrum.mainnet.package.drvPath;
       expected = markerFulcrum.drvPath;
     };
     testUnlockedMutinynetFailsAt99 = {
       expr =
-        (builtins.tryEval (evalWith "99.0" false).services.lsp.bitcoind.mutinynet.package.drvPath).success;
+        (builtins.tryEval (evalWith "99.0" false).services.tender-stack.bitcoind.mutinynet.package.drvPath)
+        .success;
       expected = false;
     };
     testUnlockedMutinynetControlAt32_1 = {
       expr =
-        (builtins.tryEval (evalWith "32.1" false).services.lsp.bitcoind.mutinynet.package.drvPath).success;
+        (builtins.tryEval (evalWith "32.1" false).services.tender-stack.bitcoind.mutinynet.package.drvPath)
+        .success;
       expected = true;
     };
     testUnlockedEsploraStaysPinned = {
-      expr = (evalWith "99.0" false).services.lsp.esplora.mainnet.package.drvPath;
+      expr = (evalWith "99.0" false).services.tender-stack.esplora.mainnet.package.drvPath;
       expected = self.packages.${system}.blockstream-electrs.drvPath;
     };
     testOverlayExportsAll = {
       expr = lib.all (
         name:
-        overlaid.lsp ? ${name}
-        && lib.isDerivation overlaid.lsp.${name}
-        && builtins.isString overlaid.lsp.${name}.drvPath
+        overlaid.tender-stack ? ${name}
+        && lib.isDerivation overlaid.tender-stack.${name}
+        && builtins.isString overlaid.tender-stack.${name}.drvPath
       ) servicePackages;
       expected = true;
     };
@@ -698,7 +700,7 @@ let
     testOverlaySwapNoRecursion = {
       expr =
         builtins.isString overlaidWithSwap.bitcoind.drvPath
-        && overlaidWithSwap.bitcoind.drvPath == overlaidWithSwap.lsp.bitcoind-mutinynet.drvPath;
+        && overlaidWithSwap.bitcoind.drvPath == overlaidWithSwap.tender-stack.bitcoind-mutinynet.drvPath;
       expected = true;
     };
     testAarch64LinuxEval = {
@@ -709,7 +711,7 @@ let
     };
     testDefaultLeavesHostResolverUntouched = {
       expr = {
-        mask = combined.config.services.lsp.internal.maskLocalResolvers;
+        mask = combined.config.services.tender-stack.internal.maskLocalResolvers;
         tmpfiles = lib.any (
           r: lib.hasInfix "/run/nscd" r || lib.hasInfix "/run/systemd/resolve" r || lib.hasInfix "/run/dbus" r
         ) combined.config.systemd.tmpfiles.rules;
@@ -759,7 +761,7 @@ let
           nscdPre = svcs.nscd.serviceConfig.ExecStartPre;
         in
         {
-          mask = resolverMasked.services.lsp.internal.maskLocalResolvers;
+          mask = resolverMasked.services.tender-stack.internal.maskLocalResolvers;
           rules = lib.all (r: lib.elem r resolverMasked.systemd.tmpfiles.rules) [
             "d /run/nscd :0755 :nscd :nscd -"
             "d /run/systemd/resolve :0755 :systemd-resolve :systemd-resolve -"
@@ -819,7 +821,7 @@ let
             directory: extra:
             overlapMsgs (
               lib.recursiveUpdate {
-                services.lsp.vss-server.regtest = {
+                services.tender-stack.vss-server.regtest = {
                   enable = true;
                   backup = {
                     enable = true;
@@ -832,7 +834,7 @@ let
             directory: extra:
             overlapMsgs (
               lib.recursiveUpdate {
-                services.lsp.rgs.regtest = {
+                services.tender-stack.rgs.regtest = {
                   enable = true;
                   peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
                   backup = {
@@ -842,7 +844,7 @@ let
                 };
               } extra
             );
-          vmagentOn.services.lsp = {
+          vmagentOn.services.tender-stack = {
             status.enable = true;
             metrics = {
               enable = true;
@@ -854,76 +856,82 @@ let
           };
         in
         {
-          ldk = vssIn "/var/lib/ldk-server-regtest" { services.lsp.ldk-server.regtest.enable = true; };
+          ldk = vssIn "/var/lib/ldk-server-regtest" {
+            services.tender-stack.ldk-server.regtest.enable = true;
+          };
           ldkChild = vssIn "/var/lib/ldk-server-regtest/sub" {
-            services.lsp.ldk-server.regtest.enable = true;
+            services.tender-stack.ldk-server.regtest.enable = true;
           };
           ldkAutoPw = vssIn "/var/lib/ldk-server-regtest-rpc-password" {
-            services.lsp.ldk-server.regtest.enable = true;
+            services.tender-stack.ldk-server.regtest.enable = true;
           };
           ldkAutoPwPrivate = vssIn "/var/lib/private/ldk-server-regtest-rpc-password" {
-            services.lsp.ldk-server.regtest.enable = true;
+            services.tender-stack.ldk-server.regtest.enable = true;
           };
           ldkManualPwAllowed = vssIn "/var/lib/ldk-server-regtest-rpc-password" {
-            services.lsp.ldk-server.regtest = {
+            services.tender-stack.ldk-server.regtest = {
               enable = true;
               rpc.passwordFile = "/run/secrets/ldk-rpc";
             };
           };
           ldkManualPwPrivateAllowed = vssIn "/var/lib/private/ldk-server-regtest-rpc-password" {
-            services.lsp.ldk-server.regtest = {
+            services.tender-stack.ldk-server.regtest = {
               enable = true;
               rpc.passwordFile = "/run/secrets/ldk-rpc";
             };
           };
-          esplora = vssIn "/var/lib/esplora-regtest" { services.lsp.esplora.regtest.enable = true; };
+          esplora = vssIn "/var/lib/esplora-regtest" { services.tender-stack.esplora.regtest.enable = true; };
           esploraPrivate = vssIn "/var/lib/private/esplora-regtest" {
-            services.lsp.esplora.regtest.enable = true;
+            services.tender-stack.esplora.regtest.enable = true;
           };
-          fulcrum = vssIn "/var/lib/fulcrum-regtest" { services.lsp.fulcrum.regtest.enable = true; };
+          fulcrum = vssIn "/var/lib/fulcrum-regtest" { services.tender-stack.fulcrum.regtest.enable = true; };
           fulcrumPrivate = vssIn "/var/lib/private/fulcrum-regtest" {
-            services.lsp.fulcrum.regtest.enable = true;
+            services.tender-stack.fulcrum.regtest.enable = true;
           };
-          regtestPayer = vssIn "/var/lib/regtest-payer" { services.lsp.regtest.enable = true; };
+          regtestPayer = vssIn "/var/lib/regtest-payer" { services.tender-stack.regtest.enable = true; };
           regtestPayerPrivate = vssIn "/var/lib/private/regtest-payer" {
-            services.lsp.regtest.enable = true;
+            services.tender-stack.regtest.enable = true;
           };
-          bitcoindData = vssIn "/var/lib/bitcoind-regtest" { services.lsp.bitcoind.regtest.enable = true; };
+          bitcoindData = vssIn "/var/lib/bitcoind-regtest" {
+            services.tender-stack.bitcoind.regtest.enable = true;
+          };
           bitcoindBlocks = vssIn "/mnt/blocks" {
-            services.lsp.bitcoind.regtest = {
+            services.tender-stack.bitcoind.regtest = {
               enable = true;
               blocksDir = "/mnt/blocks";
             };
           };
           bitcoindBlocksTrailingSlash = vssIn "/mnt/blocks/vss" {
-            services.lsp.bitcoind.regtest = {
+            services.tender-stack.bitcoind.regtest = {
               enable = true;
               blocksDir = "/mnt/blocks/";
             };
           };
           bitcoindBlocksNormalized = vssIn "/mnt/blocks/vss" {
-            services.lsp.bitcoind.regtest = {
+            services.tender-stack.bitcoind.regtest = {
               enable = true;
               blocksDir = "/mnt//tmp/../blocks/.";
             };
           };
           bitcoindBlocksRoot = vssIn "/mnt/backup/vss" {
-            services.lsp.bitcoind.regtest = {
+            services.tender-stack.bitcoind.regtest = {
               enable = true;
               blocksDir = "/";
             };
           };
           rgsBlocks = rgsIn "/mnt/blocks" {
-            services.lsp.bitcoind.regtest = {
+            services.tender-stack.bitcoind.regtest = {
               enable = true;
               blocksDir = "/mnt/blocks";
             };
           };
-          rgsLdk = rgsIn "/var/lib/ldk-server-regtest" { services.lsp.ldk-server.regtest.enable = true; };
-          vmagent = vssIn "/var/lib/lsp-vmagent" vmagentOn;
-          vmagentPrivate = vssIn "/var/lib/private/lsp-vmagent" vmagentOn;
+          rgsLdk = rgsIn "/var/lib/ldk-server-regtest" {
+            services.tender-stack.ldk-server.regtest.enable = true;
+          };
+          vmagent = vssIn "/var/lib/tender-stack-vmagent" vmagentOn;
+          vmagentPrivate = vssIn "/var/lib/private/tender-stack-vmagent" vmagentOn;
           s3SkipsOverlap = overlapMsgs {
-            services.lsp = {
+            services.tender-stack = {
               regtest.enable = true;
               fulcrum.regtest.enable = true;
               bitcoind.regtest.blocksDir = "/mnt/blocks";
@@ -947,69 +955,69 @@ let
         };
       expected = {
         ldk = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/ldk-server-regtest: /var/lib/ldk-server-regtest must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/ldk-server-regtest: /var/lib/ldk-server-regtest must be outside it, ideally on another disk."
         ];
         ldkChild = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/ldk-server-regtest: /var/lib/ldk-server-regtest/sub must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/ldk-server-regtest: /var/lib/ldk-server-regtest/sub must be outside it, ideally on another disk."
         ];
         ldkAutoPw = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/ldk-server-regtest-rpc-password: /var/lib/ldk-server-regtest-rpc-password must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/ldk-server-regtest-rpc-password: /var/lib/ldk-server-regtest-rpc-password must be outside it, ideally on another disk."
         ];
         ldkAutoPwPrivate = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/private/ldk-server-regtest-rpc-password: /var/lib/private/ldk-server-regtest-rpc-password must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/private/ldk-server-regtest-rpc-password: /var/lib/private/ldk-server-regtest-rpc-password must be outside it, ideally on another disk."
         ];
         ldkManualPwAllowed = [ ];
         ldkManualPwPrivateAllowed = [ ];
         esplora = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/esplora-regtest: /var/lib/esplora-regtest must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/esplora-regtest: /var/lib/esplora-regtest must be outside it, ideally on another disk."
         ];
         esploraPrivate = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/private/esplora-regtest: /var/lib/private/esplora-regtest must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/private/esplora-regtest: /var/lib/private/esplora-regtest must be outside it, ideally on another disk."
         ];
         fulcrum = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/fulcrum-regtest: /var/lib/fulcrum-regtest must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/fulcrum-regtest: /var/lib/fulcrum-regtest must be outside it, ideally on another disk."
         ];
         fulcrumPrivate = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/private/fulcrum-regtest: /var/lib/private/fulcrum-regtest must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/private/fulcrum-regtest: /var/lib/private/fulcrum-regtest must be outside it, ideally on another disk."
         ];
         regtestPayer = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/regtest-payer: /var/lib/regtest-payer must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/regtest-payer: /var/lib/regtest-payer must be outside it, ideally on another disk."
         ];
         regtestPayerPrivate = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/private/regtest-payer: /var/lib/private/regtest-payer must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/private/regtest-payer: /var/lib/private/regtest-payer must be outside it, ideally on another disk."
         ];
         bitcoindData = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/bitcoind-regtest: /var/lib/bitcoind-regtest must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/bitcoind-regtest: /var/lib/bitcoind-regtest must be outside it, ideally on another disk."
         ];
         bitcoindBlocks = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /mnt/blocks: /mnt/blocks must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /mnt/blocks: /mnt/blocks must be outside it, ideally on another disk."
         ];
         bitcoindBlocksTrailingSlash = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /mnt/blocks/: /mnt/blocks/vss must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /mnt/blocks/: /mnt/blocks/vss must be outside it, ideally on another disk."
         ];
         bitcoindBlocksNormalized = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /mnt//tmp/../blocks/.: /mnt/blocks/vss must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /mnt//tmp/../blocks/.: /mnt/blocks/vss must be outside it, ideally on another disk."
         ];
         bitcoindBlocksRoot = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /: /mnt/backup/vss must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /: /mnt/backup/vss must be outside it, ideally on another disk."
         ];
         rgsBlocks = [
-          "services.lsp.rgs.regtest.backup.directory overlaps /mnt/blocks: /mnt/blocks must be outside it, ideally on another disk."
+          "services.tender-stack.rgs.regtest.backup.directory overlaps /mnt/blocks: /mnt/blocks must be outside it, ideally on another disk."
         ];
         rgsLdk = [
-          "services.lsp.rgs.regtest.backup.directory overlaps /var/lib/ldk-server-regtest: /var/lib/ldk-server-regtest must be outside it, ideally on another disk."
+          "services.tender-stack.rgs.regtest.backup.directory overlaps /var/lib/ldk-server-regtest: /var/lib/ldk-server-regtest must be outside it, ideally on another disk."
         ];
         vmagent = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/lsp-vmagent: /var/lib/lsp-vmagent must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/tender-stack-vmagent: /var/lib/tender-stack-vmagent must be outside it, ideally on another disk."
         ];
         vmagentPrivate = [
-          "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/private/lsp-vmagent: /var/lib/private/lsp-vmagent must be outside it, ideally on another disk."
+          "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/private/tender-stack-vmagent: /var/lib/private/tender-stack-vmagent must be outside it, ideally on another disk."
         ];
         s3SkipsOverlap = [ ];
       };
     };
     testAllNetworksNetworkSets = {
-      expr = lib.mapAttrs (name: _: lib.attrNames allNetworks.options.services.lsp.${name}) {
+      expr = lib.mapAttrs (name: _: lib.attrNames allNetworks.options.services.tender-stack.${name}) {
         bitcoind = null;
         esplora = null;
         fulcrum = null;
@@ -1243,10 +1251,10 @@ let
       add_port "regtest-payer-grpc-fwd" "$payer_fwd"
       add_port "regtest-payer-p2p" "$payer_p2p"
       add_port "regtest-payer-grpc" "$payer_grpc"
-      port=$(printf '%s\n' ${lib.escapeShellArg allSvcs.lsp-node-exporter.serviceConfig.ExecStart} | grep -oE -- '--web.listen-address=[^" ]+' | sed 's/.*://')
-      add_port "lsp-node-exporter" "$port"
-      port=$(printf '%s\n' ${lib.escapeShellArg allSvcs.lsp-vmagent.serviceConfig.ExecStart} | grep -oE -- '-httpListenAddr=[^" ]+' | sed 's/.*://')
-      add_port "lsp-vmagent" "$port"
+      port=$(printf '%s\n' ${lib.escapeShellArg allSvcs.tender-stack-node-exporter.serviceConfig.ExecStart} | grep -oE -- '--web.listen-address=[^" ]+' | sed 's/.*://')
+      add_port "tender-stack-node-exporter" "$port"
+      port=$(printf '%s\n' ${lib.escapeShellArg allSvcs.tender-stack-vmagent.serviceConfig.ExecStart} | grep -oE -- '-httpListenAddr=[^" ]+' | sed 's/.*://')
+      add_port "tender-stack-vmagent" "$port"
 
       grep -qx 'listening_addresses = \["127.0.0.1:29735"\]' ${payerConf}
       grep -qx 'grpc_service_address = "127.0.0.1:23536"' ${payerConf}

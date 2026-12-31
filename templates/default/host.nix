@@ -1,4 +1,4 @@
-# What lsp.toml does not say about this host.
+# What tender-stack.toml does not say about this host.
 {
   # The release this host was first installed with; do not raise it on upgrade.
   system.stateVersion = "26.11";

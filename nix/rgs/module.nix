@@ -1,4 +1,4 @@
-# Spec: specs/architecture.md: RGS, one rapid gossip sync server per network over services.lsp.bitcoind's REST, its v2 snapshots optionally served by nginx.
+# Spec: specs/architecture.md: RGS, one rapid gossip sync server per network over services.tender-stack.bitcoind's REST, its v2 snapshots optionally served by nginx.
 {
   config,
   lib,
@@ -28,7 +28,7 @@ let
     types
     ;
 
-  cfg = config.services.lsp.rgs;
+  cfg = config.services.tender-stack.rgs;
   hardening = import ../hardening.nix;
   restartSec = 30;
 
@@ -86,7 +86,7 @@ let
 
   postgresql = import ../postgresql.nix {
     inherit lib pkgs hardening;
-    inaccessiblePaths = config.services.lsp.internal.localResolverPaths;
+    inaccessiblePaths = config.services.tender-stack.internal.localResolverPaths;
   };
 
   postgres = mapAttrs (
@@ -98,7 +98,7 @@ let
       cliName = "psql-rgs-${name}";
       inherit restartSec;
       inherit (cfg.${name}) backup;
-      backupOption = "services.lsp.rgs.${name}.backup";
+      backupOption = "services.tender-stack.rgs.${name}.backup";
     }
   ) enabled;
 
@@ -196,7 +196,7 @@ in
     ../backups.nix
     ../resolver-mask.nix
     {
-      options.services.lsp.rgs = mapAttrs (
+      options.services.tender-stack.rgs = mapAttrs (
         _: network:
         listener.options {
           bindAddress = "IPv4 or IPv6 address the snapshots are served on.";
@@ -212,13 +212,13 @@ in
     }
   ];
 
-  options.services.lsp.rgs = mapAttrs (name: network: {
-    enable = mkEnableOption "a rapid gossip sync server for ${name}, over services.lsp.bitcoind.${name}'s REST (enabled automatically when `bitcoind.remote` is unset), with its own PostgreSQL";
+  options.services.tender-stack.rgs = mapAttrs (name: network: {
+    enable = mkEnableOption "a rapid gossip sync server for ${name}, over services.tender-stack.bitcoind.${name}'s REST (enabled automatically when `bitcoind.remote` is unset), with its own PostgreSQL";
 
     package = mkOption {
       type = types.package;
-      default = config.services.lsp.internal.packages.rapid-gossip-sync-server;
-      defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`, or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false";
+      default = config.services.tender-stack.internal.packages.rapid-gossip-sync-server;
+      defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`, or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false";
       description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), which links each snapshot's reference timestamp for v2 too, and the cached-graph restart catch-up fix (7958856), which lets a restart from `network_graph.bin` resume snapshotting without waiting for a new channel announcement.";
     };
 
@@ -245,14 +245,14 @@ in
     bitcoind.remote = remoteBitcoind.option {
       withUser = false;
       withPasswordFile = false;
-      description = "Connect to a remote unpruned bitcoind REST endpoint over IPv4 instead of enabling local `services.lsp.bitcoind.${name}`.";
+      description = "Connect to a remote unpruned bitcoind REST endpoint over IPv4 instead of enabling local `services.tender-stack.bitcoind.${name}`.";
     };
 
     backup = postgresql.backupOptions "rgs-${name}-postgresql";
   }) networks;
 
   config = {
-    services.lsp.bitcoind = mapAttrs (_: _: {
+    services.tender-stack.bitcoind = mapAttrs (_: _: {
       enable = true;
       rest.enable = true;
     }) localEnabled;
@@ -286,7 +286,7 @@ in
             RAPID_GOSSIP_SYNC_SERVER_CACHES_PATH = "/var/lib/${user}";
             BITCOIN_REST_DOMAIN = if remote != null then remote.address else "127.0.0.1";
             BITCOIN_REST_PORT = toString (
-              if remote != null then remote.port else config.services.lsp.bitcoind.${name}.rpc.port
+              if remote != null then remote.port else config.services.tender-stack.bitcoind.${name}.rpc.port
             );
             LN_PEERS = concatStringsSep "," cfg.${name}.peers;
           };
@@ -336,7 +336,7 @@ in
               "AF_INET6"
               "AF_UNIX"
             ];
-            InaccessiblePaths = config.services.lsp.internal.localResolverPaths;
+            InaccessiblePaths = config.services.tender-stack.internal.localResolverPaths;
             SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
           };
         }
@@ -387,7 +387,7 @@ in
       ) enabled)
     ];
 
-    services.lsp.internal = {
+    services.tender-stack.internal = {
       maskLocalResolvers = mkIf (enabled != { }) true;
       backupDirectories = mkMerge (map (p: p.backupDirectories) (attrValues postgres));
       # RGS's state is 0750 to rgs-<network>, which no cluster's user can traverse.
@@ -405,28 +405,28 @@ in
           listener.assertions {
             cfg = cfg.${name};
             firewallEnabled = config.networking.firewall.enable;
-            path = "services.lsp.rgs.${name}";
+            path = "services.tender-stack.rgs.${name}";
             server = "rgs-${name}-http";
           }
         )
         ++ [
           {
             assertion = cfg.${name}.http.enable || cfg.${name}.firewall.interfaces == [ ];
-            message = "services.lsp.rgs.${name}.firewall.interfaces names interfaces, but http.enable is off: enable http.enable or clear firewall.interfaces.";
+            message = "services.tender-stack.rgs.${name}.firewall.interfaces names interfaces, but http.enable is off: enable http.enable or clear firewall.interfaces.";
           }
           {
             assertion =
               cfg.${name}.bitcoind.remote == null || !address.isIPv6 cfg.${name}.bitcoind.remote.address;
-            message = "services.lsp.rgs.${name}.bitcoind.remote.address does not support IPv6 (lightning-block-sync 0.1.0 omits brackets in its HTTP Host header): supply an IPv4 address.";
+            message = "services.tender-stack.rgs.${name}.bitcoind.remote.address does not support IPv6 (lightning-block-sync 0.1.0 omits brackets in its HTTP Host header): supply an IPv4 address.";
           }
           {
             assertion =
-              cfg.${name}.bitcoind.remote != null || config.services.lsp.bitcoind.${name}.prune == null;
-            message = "services.lsp.rgs.${name} requires an unpruned bitcoind to verify historical channel funding blocks: unset services.lsp.bitcoind.${name}.prune.";
+              cfg.${name}.bitcoind.remote != null || config.services.tender-stack.bitcoind.${name}.prune == null;
+            message = "services.tender-stack.rgs.${name} requires an unpruned bitcoind to verify historical channel funding blocks: unset services.tender-stack.bitcoind.${name}.prune.";
           }
           {
             assertion = cfg.${name}.freshnessCheck.maxAge > 10800;
-            message = "services.lsp.rgs.${name}.freshnessCheck.maxAge (${
+            message = "services.tender-stack.rgs.${name}.freshnessCheck.maxAge (${
               toString cfg.${name}.freshnessCheck.maxAge
             }) must exceed RGS's 10,800 s snapshot interval; set it above 10800.";
           }

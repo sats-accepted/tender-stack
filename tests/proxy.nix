@@ -1,4 +1,4 @@
-# Spec: specs/architecture.md: nginx TLS proxy VM test covering late bindAddresses, LoadCredential keys and failure, VSS unbuffered streaming, IPv6 /64 rate limits, Esplora privacy, direct RGS symlink serving, and lsp status integration.
+# Spec: specs/architecture.md: nginx TLS proxy VM test covering late bindAddresses, LoadCredential keys and failure, VSS unbuffered streaming, IPv6 /64 rate limits, Esplora privacy, direct RGS symlink serving, and tender-stack status integration.
 { module, statusModule }:
 let
   mkCertService =
@@ -58,7 +58,7 @@ in
 
         services.nginx.logError = "stderr warn";
 
-        services.lsp = {
+        services.tender-stack = {
           vss-server.regtest = {
             enable = true;
             maxRequestBodySize = 4 * 1024 * 1024;
@@ -131,7 +131,7 @@ in
           names = [ "vss" ];
         };
 
-        services.lsp = {
+        services.tender-stack = {
           status.enable = true;
           vss-server.regtest = {
             enable = true;
@@ -332,7 +332,7 @@ in
     import json
 
     def status_report(expected_rc):
-        rc, out = status.execute("lsp status --json --check")
+        rc, out = status.execute("tender-stack status --json --check")
         assert rc == expected_rc, (rc, out)
         return json.loads(out)
 

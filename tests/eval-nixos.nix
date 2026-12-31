@@ -1,4 +1,4 @@
-# Spec: specs/architecture.md: narrow NixOS module evaluator for *-assertions checks, importing only the nixpkgs modules referenced by services.lsp and their dependencies.
+# Spec: specs/architecture.md: narrow NixOS module evaluator for *-assertions checks, importing only the nixpkgs modules referenced by services.tender-stack and their dependencies.
 pkgs:
 let
   inherit (pkgs) lib;

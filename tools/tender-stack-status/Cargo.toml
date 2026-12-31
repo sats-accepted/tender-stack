@@ -1,0 +1,10 @@
+[package]
+name = "tender-stack-status"
+version = "0.1.0"
+edition = "2024"
+description = "Reports the health and state of the enabled services' units (specs/deployment-and-bootstrap.md)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+tender-stack-core = { path = "../tender-stack-core" }

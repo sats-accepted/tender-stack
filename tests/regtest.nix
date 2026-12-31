@@ -18,7 +18,7 @@ in
           # electrs' and PostgreSQL's files outgrow the default 1 GiB.
           diskSize = 4096;
         };
-        services.lsp.regtest = {
+        services.tender-stack.regtest = {
           enable = true;
           firewall.interfaces = [ "eth1" ];
           rpcAllowFrom = [ nodes.client.networking.primaryIPAddress ];
@@ -46,7 +46,7 @@ in
           memorySize = 1536;
         };
         environment.systemPackages = [
-          nodes.network.services.lsp.ldk-server.regtest.package
+          nodes.network.services.tender-stack.ldk-server.regtest.package
           pkgs.bitcoind
           pkgs.curl
           pkgs.jq
@@ -57,7 +57,7 @@ in
           # The client's own node; the test writes its config.
           ldk-client.serviceConfig = {
             Type = "notify";
-            ExecStart = "${lib.getExe nodes.network.services.lsp.ldk-server.regtest.package} /var/lib/ldk-client/config.toml";
+            ExecStart = "${lib.getExe nodes.network.services.tender-stack.ldk-server.regtest.package} /var/lib/ldk-client/config.toml";
             StateDirectory = "ldk-client";
           };
         };
@@ -70,7 +70,9 @@ in
       address = nodes.network.networking.primaryIPAddress;
       # A build with LSPS2 service requires the section of every node.
       section =
-        if nodes.network.services.lsp.ldk-server.regtest.package.lsp.lsps2Service or false then
+        if
+          nodes.network.services.tender-stack.ldk-server.regtest.package.tender-stack.lsps2Service or false
+        then
           ''
             [liquidity.lsps2_service]
             advertise_service = false
@@ -86,7 +88,9 @@ in
           ''
           # The fork's splice keys make this one required.
           + (
-            if nodes.network.services.lsp.ldk-server.regtest.package.lsp.lsps2Splice or false then
+            if
+              nodes.network.services.tender-stack.ldk-server.regtest.package.tender-stack.lsps2Splice or false
+            then
               ''
                 existing_client_buys = "open"
               ''

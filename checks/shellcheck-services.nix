@@ -6,7 +6,7 @@ let
     self.nixosModules.default
     {
       services = {
-        lsp = {
+        tender-stack = {
           vss-server = {
             mutinynet = {
               enable = true;
@@ -254,7 +254,7 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-unit-script-regtest-export-start/bin/regtest-export-start'
     '*-unit-script-regtest-payer-pre-start/bin/regtest-payer-pre-start'
     '*-proxy-await-binds'
-    '*-lsp-metrics-collect'
+    '*-tender-stack-metrics-collect'
   )
 
   for pat in "''${expected_patterns[@]}"; do

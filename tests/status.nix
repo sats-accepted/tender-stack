@@ -1,4 +1,4 @@
-# Spec: specs/deployment-and-bootstrap.md: lsp status on the full LSP profile on regtest, healthy and with each failure it must report.
+# Spec: specs/deployment-and-bootstrap.md: tender-stack status on the full LSP profile on regtest, healthy and with each failure it must report.
 { module }:
 let
   disk = "/mnt/backup";
@@ -8,7 +8,7 @@ in
 
   nodes.server = {
     imports = [ module ];
-    services.lsp.profiles.fullLsp = {
+    services.tender-stack.profiles.fullLsp = {
       enable = true;
       network = "regtest";
       backupDir = disk;
@@ -42,7 +42,7 @@ in
 
 
     def report(expected_status):
-        status, out = server.execute("lsp status --json --check")
+        status, out = server.execute("tender-stack status --json --check")
         assert status == expected_status, (status, out)
         return json.loads(out)
 
@@ -98,7 +98,7 @@ in
         assert len(node["node"]["node_id"]) == 66, node
         assert node["channels"] == {"count": 0}, node
         assert node["balances"]["total_lightning_balance_sats"] == 0, node
-        server.succeed("lsp status --check | grep -E '^vss-server-regtest.service +active +ok$'")
+        server.succeed("tender-stack status --check | grep -E '^vss-server-regtest.service +active +ok$'")
 
     with subtest("a stopped cluster under a running server"):
         server.succeed(f"systemctl stop {PG}.service")
@@ -138,7 +138,7 @@ in
         report(0)
 
     with subtest("an unprivileged user gets a report and no secret"):
-        status, out = server.execute("runuser -u nobody -- lsp status --json 2>&1")
+        status, out = server.execute("runuser -u nobody -- tender-stack status --json 2>&1")
         assert status == 0 and "panicked" not in out, (status, out)
         result = json.loads(out)
         assert result["healthy"] is True, result
@@ -151,8 +151,8 @@ in
             assert secret and secret not in out, "a secret is in the report"
 
     with subtest("pairing output emits copy-pasteable endpoints"):
-        node_id = json.loads(server.succeed("lsp status --json"))["services"]["ldk-server"]["regtest"]["node"]["node_id"]
-        pairing_text = server.succeed("lsp status --pairing --check")
+        node_id = json.loads(server.succeed("tender-stack status --json"))["services"]["ldk-server"]["regtest"]["node"]["node_id"]
+        pairing_text = server.succeed("tender-stack status --pairing --check")
         expected_lines = [
             "# regtest",
             "ESPLORA_URL=http://127.0.0.1:3002",
@@ -162,7 +162,7 @@ in
             f"LSP_PEER={node_id}@127.0.0.1:19735",
         ]
         assert pairing_text.strip().splitlines() == expected_lines, pairing_text
-        pairing_json = json.loads(server.succeed("lsp status --pairing --json --check"))
+        pairing_json = json.loads(server.succeed("tender-stack status --pairing --json --check"))
         assert pairing_json == {
             "healthy": True,
             "pairing": [
@@ -177,7 +177,7 @@ in
                 }
             ],
         }, pairing_json
-        unpriv_pairing = server.succeed("runuser -u nobody -- lsp status --pairing")
+        unpriv_pairing = server.succeed("runuser -u nobody -- tender-stack status --pairing")
         assert "LSP_NODE_ID=" not in unpriv_pairing and "LSP_PEER=" not in unpriv_pairing, unpriv_pairing
         assert "ESPLORA_URL=http://127.0.0.1:3002" in unpriv_pairing, unpriv_pairing
         assert "LSP_ADDRESS=127.0.0.1:19735" in unpriv_pairing, unpriv_pairing

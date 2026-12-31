@@ -51,7 +51,7 @@ in
       let
         certs = mkCerts pkgs;
         bitcoind = config.services.bitcoind.regtest;
-        inherit (config.services.lsp.bitcoind.regtest) rpc;
+        inherit (config.services.tender-stack.bitcoind.regtest) rpc;
         bitcoin-cli = pkgs.writeShellScript "bitcoin-cli" ''
           exec ${bitcoind.package}/bin/bitcoin-cli -rpccookiefile=${rpc.cookieFile} "$@"
         '';
@@ -76,7 +76,7 @@ in
             enable = true;
             settings.Resolve.DNSSEC = "false";
           };
-          lsp = {
+          tender-stack = {
             profiles.fullLsp = {
               enable = true;
               network = "regtest";
@@ -115,8 +115,8 @@ in
         systemd.services = {
           # Random per boot, so the token is in no store path.
           metrics-test-token = {
-            requiredBy = [ "lsp-vmagent.service" ];
-            before = [ "lsp-vmagent.service" ];
+            requiredBy = [ "tender-stack-vmagent.service" ];
+            before = [ "tender-stack-vmagent.service" ];
             serviceConfig = {
               Type = "oneshot";
               RemainAfterExit = true;
@@ -237,7 +237,7 @@ in
       {
         imports = [ module ];
         virtualisation.vlans = [ ];
-        services.lsp = {
+        services.tender-stack = {
           status.enable = true;
           metrics = {
             enable = true;
@@ -260,7 +260,7 @@ in
       import json
       import shlex
 
-      UNITS = ["lsp-node-exporter.service", "lsp-vmagent.service", "lsp-metrics-collect.timer"]
+      UNITS = ["tender-stack-node-exporter.service", "tender-stack-vmagent.service", "tender-stack-metrics-collect.timer"]
       ESPLORA_METRICS = "http://127.0.0.1:4228/metrics"
 
 
@@ -296,7 +296,7 @@ in
           assert "${receiverIp}" in resolved, resolved
           ahosts = server.succeed("getent ahostsv4 ${collectorFqdn}")
           assert "${receiverIp}" in ahosts, ahosts
-          families = server.succeed("systemctl show -P RestrictAddressFamilies lsp-vmagent.service").split()
+          families = server.succeed("systemctl show -P RestrictAddressFamilies tender-stack-vmagent.service").split()
           assert families == ["AF_INET", "AF_INET6"], families
 
       # Withheld until the receiver has refused a write, so a resend is observed.
@@ -324,35 +324,35 @@ in
       # Each generation links every 3-hour timestamp since 2022.
       server.wait_until_succeeds("test -s /var/lib/rgs-regtest/symlinks/update_time.txt", timeout=900)
 
-      with subtest("units are active and lsp status watches the daemons, not the collection"):
+      with subtest("units are active and tender-stack status watches the daemons, not the collection"):
           for unit in UNITS:
               server.wait_for_unit(unit)
-          server.wait_until_succeeds("lsp status --check", timeout=120)
-          status, out = server.execute("lsp status --json --check")
+          server.wait_until_succeeds("tender-stack status --check", timeout=120)
+          status, out = server.execute("tender-stack status --json --check")
           assert status == 0, (status, out)
           report = json.loads(out)
           watched = [e["unit"] for e in report["units"] + report["checks"]]
-          assert "lsp-node-exporter.service" in watched and "lsp-vmagent.service" in watched, watched
-          assert not any(u.startswith("lsp-metrics-collect") for u in watched), watched
+          assert "tender-stack-node-exporter.service" in watched and "tender-stack-vmagent.service" in watched, watched
+          assert not any(u.startswith("tender-stack-metrics-collect") for u in watched), watched
 
-      with subtest("node_exporter serves the host's metrics and lsp's"):
-          server.wait_until_succeeds("curl -sSf http://127.0.0.1:9100/metrics | grep -x 'lsp_healthy 1'", timeout=60)
-          assert server.succeed("stat -c '%a %U' /run/lsp-metrics/lsp.prom").split() == ["644", "root"]
+      with subtest("node_exporter serves the host's metrics and tender-stack's"):
+          server.wait_until_succeeds("curl -sSf http://127.0.0.1:9100/metrics | grep -x 'tender_stack_healthy 1'", timeout=60)
+          assert server.succeed("stat -c '%a %U' /run/tender-stack-metrics/tender-stack.prom").split() == ["644", "root"]
           # A collection from before the block or snapshot may still be served.
-          for series in ["^lsp_esplora_tip_height{.* 107$", "^lsp_rgs_update_timestamp_seconds{"]:
+          for series in ["^tender_stack_esplora_tip_height{.* 107$", "^tender_stack_rgs_update_timestamp_seconds{"]:
               server.wait_until_succeeds(f"curl -sSf http://127.0.0.1:9100/metrics | grep '{series}'", timeout=60)
           text = scrape()
           for name in [
               "node_cpu_seconds_total",
               "node_memory_MemTotal_bytes",
               "node_network_receive_bytes_total",
-              "lsp_status_scrape_timestamp_seconds",
-              "lsp_unit_healthy",
-              "lsp_bitcoind_blocks",
-              "lsp_esplora_tip_height",
-              "lsp_rgs_update_timestamp_seconds",
-              "lsp_ldk_best_block_height",
-              "lsp_ldk_spendable_onchain_balance_sats",
+              "tender_stack_status_scrape_timestamp_seconds",
+              "tender_stack_unit_healthy",
+              "tender_stack_bitcoind_blocks",
+              "tender_stack_esplora_tip_height",
+              "tender_stack_rgs_update_timestamp_seconds",
+              "tender_stack_ldk_best_block_height",
+              "tender_stack_ldk_spendable_onchain_balance_sats",
           ]:
               sample(text, name)
           assert sample(text, "node_textfile_scrape_error") == 0
@@ -362,9 +362,9 @@ in
           assert len(node_id) == 66 and node_id not in text and "node_id" not in text
 
       with subtest("the timer collects again"):
-          first = int(sample(scrape(), "lsp_status_scrape_timestamp_seconds"))
+          first = int(sample(scrape(), "tender_stack_status_scrape_timestamp_seconds"))
           server.wait_until_succeeds(
-              f"awk '$1 == \"lsp_status_scrape_timestamp_seconds\" && $2 > {first} {{ found = 1 }} END {{ exit !found }}' /run/lsp-metrics/lsp.prom",
+              f"awk '$1 == \"tender_stack_status_scrape_timestamp_seconds\" && $2 > {first} {{ found = 1 }} END {{ exit !found }}' /run/tender-stack-metrics/tender-stack.prom",
               timeout=60,
           )
 
@@ -378,7 +378,7 @@ in
           pushed = "grep -aq {} /var/lib/receiver/payload"
           for needle in [
               "node_cpu_seconds_total",
-              "lsp_healthy",
+              "tender_stack_healthy",
               "electrs_",
               "vss-server",
               "esplora",
@@ -388,7 +388,7 @@ in
           targets = json.loads(server.succeed("curl -sSf http://127.0.0.1:8429/api/v1/targets"))["data"]["activeTargets"]
           health = {t["labels"]["job"]: t["health"] for t in targets}
           assert health == {"node": "up", "vss-server": "up", "esplora": "up"}, targets
-          assert server.succeed("stat -c %a /var/lib/private/lsp-vmagent").strip() == "700"
+          assert server.succeed("stat -c %a /var/lib/private/tender-stack-vmagent").strip() == "700"
           seen = requests()
           assert {r["status"] for r in seen} == {204, 503} and all(r["bytes"] > 0 for r in seen), seen
           refused = {r["sha256"] for r in seen if r["status"] == 503}
@@ -407,7 +407,7 @@ in
               receiver.fail(f"curl -s --max-time 5 http://server:{port}/metrics")
 
       with subtest("the token is in no unit, argument, config or log"):
-          pid = server.succeed("systemctl show -P MainPID lsp-vmagent.service").strip()
+          pid = server.succeed("systemctl show -P MainPID tender-stack-vmagent.service").strip()
           cmdline = server.succeed(f"tr '\\0' '\\n' < /proc/{pid}/cmdline").splitlines()
           assert "-remoteWrite.url=https://${collectorFqdn}:8428/api/v1/write" in cmdline, cmdline
           assert not any("tlsInsecureSkipVerify" in a for a in cmdline), cmdline
@@ -428,7 +428,7 @@ in
 
           sources = scanned()
           for needle, source in [
-              ("lsp-vmagent", "units"),
+              ("tender-stack-vmagent", "units"),
               ("scanner-self-test", "journal"),
               ("-remoteWrite.bearerTokenFile", "cmdline"),
               ("regtest-test", "config"),
@@ -437,20 +437,20 @@ in
           assert holding(token, sources) == [], holding(token, sources)
 
       with subtest("the units' exposure"):
-          for unit, threshold in [("lsp-node-exporter.service", 14), ("lsp-vmagent.service", 12)]:
+          for unit, threshold in [("tender-stack-node-exporter.service", 14), ("tender-stack-vmagent.service", 12)]:
               print(server.succeed(f"systemd-analyze security --no-pager --threshold={threshold} {shlex.quote(unit)}"))
 
       with subtest("node_exporter recovers when its non-loopback address appears after boot"):
           lateBind.wait_for_unit("multi-user.target")
           lateBind.wait_until_succeeds(
-              "[ \"$(systemctl show -P SubState lsp-node-exporter.service)\" = auto-restart ]",
+              "[ \"$(systemctl show -P SubState tender-stack-node-exporter.service)\" = auto-restart ]",
               timeout=30,
           )
           state = lateBind.succeed(
-              "systemctl show -P ActiveState -P SubState lsp-node-exporter.service"
+              "systemctl show -P ActiveState -P SubState tender-stack-node-exporter.service"
           ).splitlines()
           assert state == ["activating", "auto-restart"], state
-          journal = lateBind.succeed("journalctl -u lsp-node-exporter.service --no-pager")
+          journal = lateBind.succeed("journalctl -u tender-stack-node-exporter.service --no-pager")
           assert "cannot assign requested address" in journal, journal
 
           lateBind.succeed(
@@ -458,9 +458,9 @@ in
               " && ip addr add 192.0.2.21/24 dev dummy0"
               " && ip link set dummy0 up"
           )
-          lateBind.wait_until_succeeds("systemctl is-active lsp-node-exporter.service", timeout=30)
+          lateBind.wait_until_succeeds("systemctl is-active tender-stack-node-exporter.service", timeout=30)
           recovered = lateBind.succeed(
-              "systemctl show -P ActiveState -P SubState -P NRestarts lsp-node-exporter.service"
+              "systemctl show -P ActiveState -P SubState -P NRestarts tender-stack-node-exporter.service"
           ).splitlines()
           assert recovered[0] == "active" and recovered[1] == "running" and int(recovered[2]) >= 1, recovered
           body = lateBind.succeed("curl -sSf http://192.0.2.21:9100/metrics")

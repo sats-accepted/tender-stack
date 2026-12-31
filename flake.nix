@@ -642,24 +642,24 @@
 
           init-roundtrip = import ./checks/init-roundtrip.nix {
             inherit pkgs;
-            inherit (self.packages.${system}) lsp;
+            inherit (self.packages.${system}) tender-stack;
           };
 
-          lsp-lint =
+          tender-stack-lint =
             let
               craneLib = crane.mkLib pkgs;
-              inherit (self.packages.${system}.lsp.passthru) cargoArtifacts cargoVendorDir src;
+              inherit (self.packages.${system}.tender-stack.passthru) cargoArtifacts cargoVendorDir src;
             in
             craneLib.cargoClippy {
-              pname = "lsp";
-              inherit (self.packages.${system}.lsp) version;
+              pname = "tender-stack";
+              inherit (self.packages.${system}.tender-stack) version;
               inherit src cargoArtifacts cargoVendorDir;
               strictDeps = true;
               doInstallCargoArtifacts = false;
               cargoExtraArgs = "--workspace --locked";
               cargoClippyExtraArgs = "--all-targets -- -D warnings";
-              env.LSP_TEMPLATE_DIR = "${./templates/default}";
-              env.LSP_SKILL_PATH = "${./skills/deploy-lsp/SKILL.md}";
+              env.TENDER_STACK_TEMPLATE_DIR = "${./templates/default}";
+              env.TENDER_STACK_SKILL_PATH = "${./skills/deploy-tender-stack/SKILL.md}";
               nativeBuildInputs = [ pkgs.rustfmt ];
               preBuild = ''
                 cargo fmt --all --check
@@ -712,17 +712,17 @@
 
       templates.default = {
         path = ./templates/default;
-        description = "One host described by lsp.toml, with a local VM";
+        description = "One host described by tender-stack.toml, with a local VM";
       };
 
       overlays.default = _final: prev: {
-        lsp = mkPackages prev;
+        tender-stack = mkPackages prev;
       };
 
       nixosModules = {
         default = {
           _file = ./flake.nix;
-          key = "lsp#default";
+          key = "tender-stack#default";
           imports = [
             self.nixosModules.bitcoind
             self.nixosModules.deployment
@@ -742,7 +742,7 @@
 
         bitcoind = {
           _file = ./nix/bitcoind/module.nix;
-          key = "lsp#bitcoind";
+          key = "tender-stack#bitcoind";
           imports = [
             packagesOption
             ./nix/bitcoind/module.nix
@@ -751,7 +751,7 @@
 
         deployment = {
           _file = ./nix/deployment/module.nix;
-          key = "lsp#deployment";
+          key = "tender-stack#deployment";
           imports = [
             self.nixosModules.metrics
             self.nixosModules.profiles
@@ -762,7 +762,7 @@
 
         esplora = {
           _file = ./nix/esplora/module.nix;
-          key = "lsp#esplora";
+          key = "tender-stack#esplora";
           imports = [
             packagesOption
             self.nixosModules.bitcoind
@@ -772,7 +772,7 @@
 
         fulcrum = {
           _file = ./nix/fulcrum/module.nix;
-          key = "lsp#fulcrum";
+          key = "tender-stack#fulcrum";
           imports = [
             packagesOption
             self.nixosModules.bitcoind
@@ -782,7 +782,7 @@
 
         ldk-server = {
           _file = ./nix/ldk-server/module.nix;
-          key = "lsp#ldk-server";
+          key = "tender-stack#ldk-server";
           imports = [
             packagesOption
             self.nixosModules.bitcoind
@@ -792,7 +792,7 @@
 
         metrics = {
           _file = ./nix/metrics/module.nix;
-          key = "lsp#metrics";
+          key = "tender-stack#metrics";
           imports = [
             packagesOption
             self.nixosModules.esplora
@@ -804,7 +804,7 @@
 
         profiles = {
           _file = ./nix/profiles/module.nix;
-          key = "lsp#profiles";
+          key = "tender-stack#profiles";
           imports = [
             self.nixosModules.bitcoind
             self.nixosModules.esplora
@@ -820,7 +820,7 @@
 
         proxy = {
           _file = ./nix/proxy/module.nix;
-          key = "lsp#proxy";
+          key = "tender-stack#proxy";
           imports = [
             packagesOption
             self.nixosModules.esplora
@@ -832,7 +832,7 @@
 
         rgs = {
           _file = ./nix/rgs/module.nix;
-          key = "lsp#rgs";
+          key = "tender-stack#rgs";
           imports = [
             packagesOption
             self.nixosModules.bitcoind
@@ -842,7 +842,7 @@
 
         regtest = {
           _file = ./nix/regtest/module.nix;
-          key = "lsp#regtest";
+          key = "tender-stack#regtest";
           imports = [
             packagesOption
             self.nixosModules.esplora
@@ -855,13 +855,13 @@
 
         security = {
           _file = ./nix/security/module.nix;
-          key = "lsp#security";
+          key = "tender-stack#security";
           imports = [ ./nix/security/module.nix ];
         };
 
         status = {
           _file = ./nix/status/module.nix;
-          key = "lsp#status";
+          key = "tender-stack#status";
           imports = [
             self.nixosModules.bitcoind
             self.nixosModules.esplora
@@ -875,7 +875,7 @@
 
         vss-server = {
           _file = ./nix/vss-server/module.nix;
-          key = "lsp#vss-server";
+          key = "tender-stack#vss-server";
           imports = [
             packagesOption
             ./nix/vss-server/module.nix
@@ -890,7 +890,7 @@
         in
         mkPackages pkgs
         // {
-          default = self.packages.${system}.lsp;
+          default = self.packages.${system}.tender-stack;
 
           regtest-vm = pkgs.writeShellApplication {
             name = "regtest-vm";

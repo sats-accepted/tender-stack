@@ -1,4 +1,4 @@
-# Spec: specs/architecture.md: metrics, node_exporter over lsp status's textfile and an optional vmagent that pushes them.
+# Spec: specs/architecture.md: metrics, node_exporter over tender-stack status's textfile and an optional vmagent that pushes them.
 {
   config,
   lib,
@@ -29,18 +29,18 @@ let
     types
     ;
 
-  cfg = config.services.lsp.metrics;
+  cfg = config.services.tender-stack.metrics;
   inherit (cfg) nodeExporter vmagent;
   inherit (vmagent) remoteWrite;
   inherit (remoteWrite) basicAuth bearerTokenFile;
-  lsp = config.services.lsp;
+  stack = config.services.tender-stack;
   address = import ../address.nix lib;
   listener = import ../listener.nix lib;
   hardening = import ../hardening.nix;
 
-  textfileDir = "/run/lsp-metrics";
-  textfile = "${textfileDir}/lsp.prom";
-  credential = name: "/run/credentials/lsp-vmagent.service/${name}";
+  textfileDir = "/run/tender-stack-metrics";
+  textfile = "${textfileDir}/tender-stack.prom";
+  credential = name: "/run/credentials/tender-stack-vmagent.service/${name}";
 
   # Clear of bitcoind's, electrs' API and Fulcrum's ports.
   monitoringPorts = {
@@ -51,7 +51,7 @@ let
     regtest = 4228;
   };
 
-  enabled = service: filterAttrs (_: c: c.enable) lsp.${service};
+  enabled = service: filterAttrs (_: c: c.enable) stack.${service};
 
   durationType = types.strMatching "[1-9][0-9]*(s|m|h)";
 
@@ -64,11 +64,11 @@ let
       description = "absolute path outside /nix/store without '%'";
     };
 
-  collect = pkgs.writeShellScript "lsp-metrics-collect" ''
+  collect = pkgs.writeShellScript "tender-stack-metrics-collect" ''
     set -euo pipefail
     export HOME=/var/empty
     trap 'rm -f ${textfile}.tmp' EXIT
-    ${getExe lsp.internal.packages.lsp} status --prometheus > ${textfile}.tmp
+    ${getExe stack.internal.packages.tender-stack} status --prometheus > ${textfile}.tmp
     chmod 0644 ${textfile}.tmp
     mv -f ${textfile}.tmp ${textfile}
   '';
@@ -118,7 +118,7 @@ let
     (getExe' pkgs.victoriametrics "vmagent")
     "-promscrape.config=${scrapeConfig}"
     "-httpListenAddr=127.0.0.1:${toString vmagent.listenPort}"
-    "-remoteWrite.tmpDataPath=/var/lib/lsp-vmagent"
+    "-remoteWrite.tmpDataPath=/var/lib/tender-stack-vmagent"
     "-remoteWrite.maxDiskUsagePerURL=${vmagent.maxDiskUsagePerUrl}"
   ]
   ++ optional (remoteWrite.url != null) "-remoteWrite.url=${remoteWrite.url}"
@@ -139,13 +139,13 @@ in
 {
   imports = [ ../backups.nix ];
 
-  options.services.lsp.metrics = {
-    enable = mkEnableOption "Prometheus metrics: a node_exporter that serves host metrics and `lsp status --prometheus`";
+  options.services.tender-stack.metrics = {
+    enable = mkEnableOption "Prometheus metrics: a node_exporter that serves host metrics and `tender-stack status --prometheus`";
 
     collectInterval = mkOption {
       type = durationType;
       default = "60s";
-      description = "How often `lsp status --prometheus` is written for node_exporter's textfile collector, as `<n>s`, `<n>m` or `<n>h`.";
+      description = "How often `tender-stack status --prometheus` is written for node_exporter's textfile collector, as `<n>s`, `<n>m` or `<n>h`.";
     };
 
     nodeExporter = {
@@ -243,15 +243,15 @@ in
 
   config = mkIf cfg.enable (mkMerge [
     {
-      services.lsp.esplora = mapAttrs (net: port: {
-        monitoringPort = mkIf lsp.esplora.${net}.enable (mkDefault port);
+      services.tender-stack.esplora = mapAttrs (net: port: {
+        monitoringPort = mkIf stack.esplora.${net}.enable (mkDefault port);
       }) monitoringPorts;
 
       systemd = {
         tmpfiles.rules = [ "d ${textfileDir} 0755 root root -" ];
 
-        services.lsp-node-exporter = {
-          description = "Prometheus node_exporter with lsp status's metrics";
+        services.tender-stack-node-exporter = {
+          description = "Prometheus node_exporter with tender-stack status's metrics";
           wantedBy = [ "multi-user.target" ];
           after = [ "network.target" ];
           serviceConfig = hardening // {
@@ -276,9 +276,9 @@ in
           };
         };
 
-        # Root, because lsp status's wrappers drop to each service's user.
-        services.lsp-metrics-collect = {
-          description = "Write lsp status's metrics for node_exporter";
+        # Root, because tender-stack status's wrappers drop to each service's user.
+        services.tender-stack-metrics-collect = {
+          description = "Write tender-stack status's metrics for node_exporter";
           serviceConfig = {
             Type = "oneshot";
             ExecStart = collect;
@@ -289,7 +289,7 @@ in
           };
         };
 
-        timers.lsp-metrics-collect = {
+        timers.tender-stack-metrics-collect = {
           wantedBy = [ "timers.target" ];
           timerConfig = {
             OnActiveSec = "0";
@@ -303,40 +303,40 @@ in
 
       assertions = [
         {
-          assertion = lsp.status.enable;
-          message = "services.lsp.metrics requires lsp status: set services.lsp.status.enable = true.";
+          assertion = stack.status.enable;
+          message = "services.tender-stack.metrics requires tender-stack status: set services.tender-stack.status.enable = true.";
         }
         {
           assertion = loopback || !nodeExporter.firewall.managed || nodeExporter.firewall.interfaces != [ ];
-          message = "services.lsp.metrics.nodeExporter.bind is beyond loopback with no interface admitted: set services.lsp.metrics.nodeExporter.firewall.interfaces, or set firewall.managed = false if an external firewall filters the port.";
+          message = "services.tender-stack.metrics.nodeExporter.bind is beyond loopback with no interface admitted: set services.tender-stack.metrics.nodeExporter.firewall.interfaces, or set firewall.managed = false if an external firewall filters the port.";
         }
         {
           assertion = nodeExporter.firewall.interfaces == [ ] || !loopback;
-          message = "services.lsp.metrics.nodeExporter.firewall.interfaces opens a port node_exporter does not listen on: set services.lsp.metrics.nodeExporter.bind to an address those interfaces reach, or clear interfaces.";
+          message = "services.tender-stack.metrics.nodeExporter.firewall.interfaces opens a port node_exporter does not listen on: set services.tender-stack.metrics.nodeExporter.bind to an address those interfaces reach, or clear interfaces.";
         }
         {
           assertion = loopback || !nodeExporter.firewall.managed || config.networking.firewall.enable;
-          message = "services.lsp.metrics.nodeExporter.bind is beyond loopback while networking.firewall.enable is off: enable the firewall, set services.lsp.metrics.nodeExporter.firewall.managed = false if an external firewall filters the port, or bind to loopback.";
+          message = "services.tender-stack.metrics.nodeExporter.bind is beyond loopback while networking.firewall.enable is off: enable the firewall, set services.tender-stack.metrics.nodeExporter.firewall.managed = false if an external firewall filters the port, or bind to loopback.";
         }
         {
           assertion = nodeExporter.firewall.managed || nodeExporter.firewall.interfaces == [ ];
-          message = "services.lsp.metrics.nodeExporter.firewall.interfaces cannot be set while firewall.managed is false: clear interfaces or set services.lsp.metrics.nodeExporter.firewall.managed = true.";
+          message = "services.tender-stack.metrics.nodeExporter.firewall.interfaces cannot be set while firewall.managed is false: clear interfaces or set services.tender-stack.metrics.nodeExporter.firewall.managed = true.";
         }
       ];
     }
 
     (mkIf vmagent.enable {
-      systemd.services.lsp-vmagent = {
+      systemd.services.tender-stack-vmagent = {
         description = "vmagent, scraping this host and writing to a remote endpoint";
         wantedBy = [ "multi-user.target" ];
         after = [ "network.target" ];
-        unitConfig.RequiresMountsFor = [ "/var/lib/private/lsp-vmagent" ];
+        unitConfig.RequiresMountsFor = [ "/var/lib/private/tender-stack-vmagent" ];
         serviceConfig =
           hardening
           // {
             ExecStart = utils.escapeSystemdExecArgs vmagentArgs;
             DynamicUser = true;
-            StateDirectory = "lsp-vmagent";
+            StateDirectory = "tender-stack-vmagent";
             StateDirectoryMode = "0700";
             Restart = "on-failure";
             RestartSec = "5s";
@@ -349,28 +349,28 @@ in
           // optionalAttrs (credentials != [ ]) { LoadCredential = credentials; };
       };
 
-      services.lsp.internal.stateDirectories = [
-        "/var/lib/lsp-vmagent"
-        "/var/lib/private/lsp-vmagent"
+      services.tender-stack.internal.stateDirectories = [
+        "/var/lib/tender-stack-vmagent"
+        "/var/lib/private/tender-stack-vmagent"
       ];
 
       assertions = [
         {
           assertion = remoteWrite.url != null;
-          message = "services.lsp.metrics.vmagent needs somewhere to write: set services.lsp.metrics.vmagent.remoteWrite.url.";
+          message = "services.tender-stack.metrics.vmagent needs somewhere to write: set services.tender-stack.metrics.vmagent.remoteWrite.url.";
         }
         {
           assertion = (basicAuth.username == null) == (basicAuth.passwordFile == null);
-          message = "services.lsp.metrics.vmagent.remoteWrite.basicAuth needs both username and passwordFile: set both or neither.";
+          message = "services.tender-stack.metrics.vmagent.remoteWrite.basicAuth needs both username and passwordFile: set both or neither.";
         }
         {
           assertion =
             bearerTokenFile == null || (basicAuth.username == null && basicAuth.passwordFile == null);
-          message = "services.lsp.metrics.vmagent.remoteWrite takes one kind of auth: unset bearerTokenFile or basicAuth.";
+          message = "services.tender-stack.metrics.vmagent.remoteWrite takes one kind of auth: unset bearerTokenFile or basicAuth.";
         }
         {
           assertion = all (n: match "[a-zA-Z_][a-zA-Z0-9_]*" n != null) (attrNames vmagent.externalLabels);
-          message = "services.lsp.metrics.vmagent.externalLabels has an invalid label name: each must match [a-zA-Z_][a-zA-Z0-9_]*.";
+          message = "services.tender-stack.metrics.vmagent.externalLabels has an invalid label name: each must match [a-zA-Z_][a-zA-Z0-9_]*.";
         }
       ];
     })

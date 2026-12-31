@@ -1,4 +1,4 @@
-# Spec: specs/architecture.md: Esplora, one Blockstream electrs per network over services.lsp.bitcoind's RPC.
+# Spec: specs/architecture.md: Esplora, one Blockstream electrs per network over services.tender-stack.bitcoind's RPC.
 {
   config,
   lib,
@@ -32,7 +32,7 @@ let
     types
     ;
 
-  cfg = config.services.lsp.esplora;
+  cfg = config.services.tender-stack.esplora;
   hardening = import ../hardening.nix;
 
   # electrs' --network and HTTP port (a5e1bd6 src/config.rs:542-552); signet moves from 3003 to 3005 because mutinynet holds 3003.
@@ -77,7 +77,7 @@ let
         optionalString (network.electrsNetwork != "mainnet") "/${network.electrsNetwork}"
       }
       mkdir -p "$dir"
-      ln -sfn ${config.services.lsp.bitcoind.${name}.rpc.cookieFile} "$dir/.cookie"
+      ln -sfn ${config.services.tender-stack.bitcoind.${name}.rpc.cookieFile} "$dir/.cookie"
     '';
 
   # electrs reads .cookie verbatim via fs::read (a5e1bd6 src/config.rs:931-938); omit trailing newline.
@@ -110,7 +110,7 @@ let
         if c.bitcoind.remote != null then
           address.formatHostPort c.bitcoind.remote.address c.bitcoind.remote.port
         else
-          "127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}";
+          "127.0.0.1:${toString config.services.tender-stack.bitcoind.${name}.rpc.port}";
     in
     [
       "--network=${network.electrsNetwork}"
@@ -141,7 +141,7 @@ in
   imports = [
     ../backups.nix
     {
-      options.services.lsp.esplora = mapAttrs (
+      options.services.tender-stack.esplora = mapAttrs (
         _: network:
         listener.options {
           bindAddress = "IPv4 or IPv6 address electrs' Esplora HTTP port listens on.";
@@ -155,12 +155,12 @@ in
     }
   ];
 
-  options.services.lsp.esplora = mapAttrs (name: _: {
-    enable = mkEnableOption "Blockstream's electrs, an Esplora server over services.lsp.bitcoind.${name} (enabled automatically when `bitcoind.remote` is unset)";
+  options.services.tender-stack.esplora = mapAttrs (name: _: {
+    enable = mkEnableOption "Blockstream's electrs, an Esplora server over services.tender-stack.bitcoind.${name} (enabled automatically when `bitcoind.remote` is unset)";
 
     package = mkOption {
       type = types.package;
-      default = config.services.lsp.internal.packages.blockstream-electrs;
+      default = config.services.tender-stack.internal.packages.blockstream-electrs;
       defaultText = literalMD "this flake's `packages.blockstream-electrs`";
       description = "electrs for ${name}, run as its `bin/electrs`. The default is Blockstream's new-index, linked against the RocksDB its crate was built for; its script history pages hold at most 25 confirmed entries after the mempool's, as ldk-node's wallet sync expects.";
     };
@@ -212,12 +212,12 @@ in
     bitcoind.remote = remoteBitcoind.option {
       withUser = true;
       withPasswordFile = true;
-      description = "Connect to a remote unpruned bitcoind over HTTP Basic Auth JSON-RPC instead of enabling local `services.lsp.bitcoind.${name}`.";
+      description = "Connect to a remote unpruned bitcoind over HTTP Basic Auth JSON-RPC instead of enabling local `services.tender-stack.bitcoind.${name}`.";
     };
   }) networks;
 
   config = {
-    services.lsp.bitcoind = mapAttrs (_: _: { enable = true; }) localEnabled;
+    services.tender-stack.bitcoind = mapAttrs (_: _: { enable = true; }) localEnabled;
 
     systemd.services = mapAttrs' (
       name: network:
@@ -240,7 +240,9 @@ in
             ExecStartPre = if isRemote then remoteCookie name network else cookieLink name network;
             ExecStart = "${c.package}/bin/electrs ${concatStringsSep " " (args name network)}";
             DynamicUser = true;
-            SupplementaryGroups = optionals (!isRemote) [ config.services.lsp.bitcoind.${name}.rpc.group ];
+            SupplementaryGroups = optionals (!isRemote) [
+              config.services.tender-stack.bitcoind.${name}.rpc.group
+            ];
             RuntimeDirectory = stateDir name;
             RuntimeDirectoryMode = "0700";
             StateDirectory = stateDir name;
@@ -267,7 +269,7 @@ in
       mapAttrsToList (name: _: listener.rules cfg.${name}) enabled
     );
 
-    services.lsp.internal.stateDirectories = concatMap (name: [
+    services.tender-stack.internal.stateDirectories = concatMap (name: [
       "/var/lib/${stateDir name}"
       (privateDir name)
     ]) (attrNames enabled);
@@ -283,22 +285,22 @@ in
       listener.assertions {
         cfg = cfg.${name};
         firewallEnabled = config.networking.firewall.enable;
-        path = "services.lsp.esplora.${name}";
+        path = "services.tender-stack.esplora.${name}";
         server = "electrs";
       }
       ++ [
         {
           assertion =
-            cfg.${name}.bitcoind.remote != null || config.services.lsp.bitcoind.${name}.prune == null;
-          message = "services.lsp.esplora.${name} requires an unpruned bitcoind (electrs refuses pruned nodes): unset services.lsp.bitcoind.${name}.prune.";
+            cfg.${name}.bitcoind.remote != null || config.services.tender-stack.bitcoind.${name}.prune == null;
+          message = "services.tender-stack.esplora.${name} requires an unpruned bitcoind (electrs refuses pruned nodes): unset services.tender-stack.bitcoind.${name}.prune.";
         }
         {
           assertion = mPort == null || portColliders == [ ];
-          message = "services.lsp.esplora.${name}.monitoringPort (${toString mPort}) collides with services.lsp.esplora.${head portColliders}.port (${toString mPort}): pick distinct ports.";
+          message = "services.tender-stack.esplora.${name}.monitoringPort (${toString mPort}) collides with services.tender-stack.esplora.${head portColliders}.port (${toString mPort}): pick distinct ports.";
         }
         {
           assertion = mPort == null || monColliders == [ ];
-          message = "services.lsp.esplora.${name}.monitoringPort (${toString mPort}) collides with services.lsp.esplora.${head monColliders}.monitoringPort: pick distinct ports.";
+          message = "services.tender-stack.esplora.${name}.monitoringPort (${toString mPort}) collides with services.tender-stack.esplora.${head monColliders}.monitoringPort: pick distinct ports.";
         }
         {
           # DynamicUser keeps the first a symlink; a mount below the second escapes RequiresMountsFor and, for a mode's directory, a mode switch.
@@ -310,7 +312,7 @@ in
               in
               under "/var/lib/${stateDir name}" || hasPrefix "${privateDir name}/" fs.mountPoint
             ) (attrValues config.fileSystems));
-          message = "services.lsp.esplora.${name}: fileSystems mounts /var/lib/${stateDir name}, ${privateDir name}'s contents, or a path below either: mount ${privateDir name} itself instead.";
+          message = "services.tender-stack.esplora.${name}: fileSystems mounts /var/lib/${stateDir name}, ${privateDir name}'s contents, or a path below either: mount ${privateDir name} itself instead.";
         }
       ]
     ) (attrNames enabled);

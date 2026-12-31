@@ -33,7 +33,7 @@ let
       };
       ldk-server.regtest = {
         enable = true;
-        package = config.services.lsp.internal.packages.ldk-server-upstream;
+        package = config.services.tender-stack.internal.packages.ldk-server-upstream;
         inherit bindAddress;
         firewall.managed = managed;
       };
@@ -52,7 +52,7 @@ in
           # electrs and two PostgreSQL clusters outgrow the default 1 GiB.
           diskSize = 4096;
         };
-        services.lsp =
+        services.tender-stack =
           listenerServices {
             inherit config;
             bindAddress = "::1";
@@ -86,7 +86,7 @@ in
           diskSize = 4096;
         };
         networking.firewall.enable = false;
-        services.lsp =
+        services.tender-stack =
           listenerServices {
             inherit config;
             bindAddress = "::";
@@ -115,7 +115,7 @@ in
       { lib, pkgs, ... }:
       {
         imports = [ module ];
-        services.lsp.bitcoind.regtest = {
+        services.tender-stack.bitcoind.regtest = {
           enable = true;
           rest.enable = true;
           wallet = false;

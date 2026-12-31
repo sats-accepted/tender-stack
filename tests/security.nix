@@ -6,7 +6,7 @@ let
     { pkgs, ... }:
     {
       imports = [ module ];
-      services.lsp.security.dbusHideProcessInformation = hide;
+      services.tender-stack.security.dbusHideProcessInformation = hide;
       # Gives the test a loaded .swap unit.
       zramSwap.enable = true;
       environment.systemPackages = [

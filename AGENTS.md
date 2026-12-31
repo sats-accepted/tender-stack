@@ -27,8 +27,8 @@ is permanent: files, commit messages and their history.
 `specs/architecture.md` (cross-service boundaries, networking, security,
 backups, regtest, profiles and metrics), `specs/ldk-server-fork.md` (the
 LDK Server fork, LSPS2 contract and upgrade/downgrade safety),
-`specs/deployment-and-bootstrap.md` (`lsp.toml`, `lsp init`, `lsp status`
-and `lsp bootstrap`), and `specs/upstream-evidence.md` (pinned external and
+`specs/deployment-and-bootstrap.md` (`tender-stack.toml`, `tender-stack init`, `tender-stack status`
+and `tender-stack bootstrap`), and `specs/upstream-evidence.md` (pinned external and
 third-party facts). NixOS `mkOption` descriptions, `assertions`, and
 `tests/*.nix` own per-service options and wiring; `specs/` owns
 cross-service boundaries, safety and protocol invariants, CLI contracts, and

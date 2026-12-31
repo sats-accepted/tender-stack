@@ -20,7 +20,7 @@ in
         1
         2
       ];
-      services.lsp.vss-server.mainnet = {
+      services.tender-stack.vss-server.mainnet = {
         enable = true;
         bindAddress = "0.0.0.0";
         firewall.interfaces = [ "eth1" ];

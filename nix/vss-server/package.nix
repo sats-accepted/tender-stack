@@ -22,7 +22,7 @@ rustPlatform.buildRustPackage {
   # The workspace's tests need a live PostgreSQL.
   doCheck = false;
 
-  passthru.lsp.signatureAuth = true;
+  passthru.tender-stack.signatureAuth = true;
 
   meta = {
     description = "Versioned Storage Service, LDK's remote store for Lightning node state";

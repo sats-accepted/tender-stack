@@ -1,0 +1,14 @@
+[package]
+name = "tender-stack"
+version = "0.1.0"
+edition = "2024"
+description = "The one command over status, init and bootstrap (specs/deployment-and-bootstrap.md)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+clap = { workspace = true }
+tender-stack-bootstrap = { path = "../tender-stack-bootstrap" }
+tender-stack-core = { path = "../tender-stack-core" }
+tender-stack-init = { path = "../tender-stack-init" }
+tender-stack-status = { path = "../tender-stack-status" }

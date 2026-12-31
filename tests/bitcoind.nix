@@ -34,7 +34,7 @@ in
     { pkgs, ... }:
     {
       imports = [ module ];
-      services.lsp.bitcoind = builtins.mapAttrs (_: _: { enable = true; }) networks // {
+      services.tender-stack.bitcoind = builtins.mapAttrs (_: _: { enable = true; }) networks // {
         regtest = {
           enable = true;
           package = pkgs.bitcoind;
@@ -77,7 +77,7 @@ in
         isNormalUser = true;
         extraGroups = map (name: "bitcoind-${name}-rpc") (builtins.attrNames networks);
       };
-      specialisation.wallet.configuration.services.lsp.bitcoind.regtest.wallet = true;
+      specialisation.wallet.configuration.services.tender-stack.bitcoind.regtest.wallet = true;
     };
 
   testScript =
@@ -87,7 +87,7 @@ in
         name: network:
         let
           bitcoind = nodes.machine.services.bitcoind.${name};
-          inherit (nodes.machine.services.lsp.bitcoind.${name}) rpc;
+          inherit (nodes.machine.services.tender-stack.bitcoind.${name}) rpc;
         in
         network
         // {
@@ -201,7 +201,7 @@ in
 
       # The same from a password file: its HMAC, never the password, in a file bitcoind's user alone reads.
       authFile = "/run/bitcoind-mutinynet/rpcauth.conf"
-      fileProbe = "runuser -u nobody -- ${mutinynet.package}/bin/bitcoin-cli -signet -rpcport=${toString nodes.machine.services.lsp.bitcoind.mutinynet.rpc.port} -rpcuser=probe -rpcpassword=${password}"
+      fileProbe = "runuser -u nobody -- ${mutinynet.package}/bin/bitcoin-cli -signet -rpcport=${toString nodes.machine.services.tender-stack.bitcoind.mutinynet.rpc.port} -rpcuser=probe -rpcpassword=${password}"
       assert machine.succeed(f"{fileProbe} getblockcount").strip() == "0"
       status, out = machine.execute(f"{fileProbe} stop 2>&1")
       assert status != 0 and "server returned HTTP error 403" in out, out
@@ -211,7 +211,7 @@ in
       # A missing or empty password file skips its user alone: bitcoind starts, refuses the user, serves the cookie.
       machine.succeed("mv ${passwordFile} ${passwordFile}.aside")
       def refused(credentials):
-          return machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' -u {credentials} -d '{{\"method\":\"getblockcount\"}}' http://127.0.0.1:${toString nodes.machine.services.lsp.bitcoind.mutinynet.rpc.port}/") == "401"
+          return machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' -u {credentials} -d '{{\"method\":\"getblockcount\"}}' http://127.0.0.1:${toString nodes.machine.services.tender-stack.bitcoind.mutinynet.rpc.port}/") == "401"
 
       for setup, reasons in [
           ("true", ["${passwordFile}: No such file or directory", "skipping RPC user probe: cannot read ${passwordFile}"]),

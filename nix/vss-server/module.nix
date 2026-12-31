@@ -26,7 +26,7 @@ let
     types
     ;
 
-  cfg = config.services.lsp.vss-server;
+  cfg = config.services.tender-stack.vss-server;
   listener = import ../listener.nix lib;
   hardening = import ../hardening.nix;
   restartSec = 5;
@@ -72,7 +72,7 @@ let
 
   postgresql = import ../postgresql.nix {
     inherit lib pkgs hardening;
-    inaccessiblePaths = config.services.lsp.internal.localResolverPaths;
+    inaccessiblePaths = config.services.tender-stack.internal.localResolverPaths;
   };
 
   postgres = mapAttrs (
@@ -87,7 +87,7 @@ let
       legacyStateDir = "/var/lib/vss-postgresql";
       inherit restartSec;
       inherit (cfg.${name}) backup;
-      backupOption = "services.lsp.vss-server.${name}.backup";
+      backupOption = "services.tender-stack.vss-server.${name}.backup";
     }
   ) enabled;
 
@@ -101,10 +101,10 @@ in
     ../backups.nix
     ../resolver-mask.nix
     (mkRemovedOptionModule [ "services" "vss-server" ]
-      "Use services.lsp.vss-server.<network> (mainnet, regtest, mutinynet, testnet4, or signet) instead; see specs/architecture.md for migrating an existing cluster."
+      "Use services.tender-stack.vss-server.<network> (mainnet, regtest, mutinynet, testnet4, or signet) instead; see specs/architecture.md for migrating an existing cluster."
     )
     {
-      options.services.lsp.vss-server = mapAttrs (
+      options.services.tender-stack.vss-server = mapAttrs (
         name: defaultPort:
         listener.options {
           bindAddress = "IPv4 or IPv6 address vss-server for ${name} listens on.";
@@ -118,14 +118,14 @@ in
     }
   ];
 
-  options.services.lsp.vss-server = mapAttrs (name: _: {
+  options.services.tender-stack.vss-server = mapAttrs (name: _: {
     enable = mkEnableOption "vss-server for ${name}, LDK's Versioned Storage Service, with signature auth and its own PostgreSQL";
 
     package = mkOption {
       type = types.package;
-      default = config.services.lsp.internal.packages.vss-server;
-      defaultText = literalMD "this flake's `packages.vss-server`, or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false";
-      description = "vss-server for ${name}, run as its `bin/vss-server`. The default is this flake's fork, built with the `sigs` feature alone. Evaluation fails for a package that does not declare `passthru.lsp.signatureAuth`, the claim that it is built with `sigs`: under `--cfg noop_authorizer` a build without it and without a JWT key serves every request unauthenticated. A build with `jwt` too keeps signatures while no `VSS_JWT_RSA_PEM` reaches the unit, which evaluation checks.";
+      default = config.services.tender-stack.internal.packages.vss-server;
+      defaultText = literalMD "this flake's `packages.vss-server`, or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false";
+      description = "vss-server for ${name}, run as its `bin/vss-server`. The default is this flake's fork, built with the `sigs` feature alone. Evaluation fails for a package that does not declare `passthru.tender-stack.signatureAuth`, the claim that it is built with `sigs`: under `--cfg noop_authorizer` a build without it and without a JWT key serves every request unauthenticated. A build with `jwt` too keeps signatures while no `VSS_JWT_RSA_PEM` reaches the unit, which evaluation checks.";
     };
 
     logLevel = mkOption {
@@ -153,7 +153,7 @@ in
   config = {
     systemd.timers = mkMerge (map (p: p.timers) (attrValues postgres));
 
-    services.lsp.internal = {
+    services.tender-stack.internal = {
       maskLocalResolvers = mkIf (enabled != { }) true;
       backupDirectories = mkMerge (map (p: p.backupDirectories) (attrValues postgres));
       stateDirectories = concatMap (p: p.stateDirectories) (attrValues postgres);
@@ -209,7 +209,7 @@ in
               "AF_INET6"
               "AF_UNIX"
             ];
-            InaccessiblePaths = config.services.lsp.internal.localResolverPaths;
+            InaccessiblePaths = config.services.tender-stack.internal.localResolverPaths;
           };
         }
       ) enabled)
@@ -224,13 +224,13 @@ in
         listener.assertions {
           cfg = c;
           firewallEnabled = config.networking.firewall.enable;
-          path = "services.lsp.vss-server.${name}";
+          path = "services.tender-stack.vss-server.${name}";
           server = "vss-server-${name}";
         }
         ++ [
           {
-            assertion = c.package.lsp.signatureAuth or false == true;
-            message = "services.lsp.vss-server.${name}.package does not declare passthru.lsp.signatureAuth = true, and a build without sigs either exits or, under --cfg noop_authorizer, serves every client's store without auth: use packages.vss-server, or a build with sigs that declares it.";
+            assertion = c.package.tender-stack.signatureAuth or false == true;
+            message = "services.tender-stack.vss-server.${name}.package does not declare passthru.tender-stack.signatureAuth = true, and a build without sigs either exits or, under --cfg noop_authorizer, serves every client's store without auth: use packages.vss-server, or a build with sigs that declares it.";
           }
         ]
         ++ mapAttrsToList (route: sets: {

@@ -10,7 +10,7 @@
         1
         2
       ];
-      services.lsp.ldk-server.regtest = {
+      services.tender-stack.ldk-server.regtest = {
         enable = true;
         bindAddress = "0.0.0.0";
         firewall.interfaces = [ "eth1" ];
@@ -40,7 +40,7 @@
     { nodes, ... }:
     let
       eth2 = (builtins.head nodes.server.networking.interfaces.eth2.ipv4.addresses).address;
-      port = toString nodes.server.services.lsp.ldk-server.regtest.port;
+      port = toString nodes.server.services.tender-stack.ldk-server.regtest.port;
     in
     ''
       start_all()

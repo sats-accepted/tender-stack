@@ -1,5 +1,5 @@
 [workspace]
-members = ["lsp", "lsp-bootstrap", "lsp-core", "lsp-init", "lsp-status"]
+members = ["tender-stack", "tender-stack-bootstrap", "tender-stack-core", "tender-stack-init", "tender-stack-status"]
 resolver = "3"
 
 [workspace.dependencies]

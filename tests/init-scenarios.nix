@@ -1,4 +1,4 @@
-# Spec: specs/deployment-and-bootstrap.md: the lsp init command lines that checks.init-roundtrip runs and deployment-assertions evaluates.
+# Spec: specs/deployment-and-bootstrap.md: the tender-stack init command lines that checks.init-roundtrip runs and deployment-assertions evaluates.
 let
   accept = name: args: expected: {
     inherit name args expected;
@@ -70,7 +70,7 @@ let
     "--metrics-remote-write-url"
     remoteWriteUrl
   ];
-  # A value lsp.toml's types refuse, beside a file that differs only in it.
+  # A value tender-stack.toml's types refuse, beside a file that differs only in it.
   badMetric = name: args: cliError: toml: twin: {
     inherit name cliError;
     args = flags "private-node" "regtest" ++ args;
@@ -84,7 +84,7 @@ let
     cliError = "metrics.${key} requires metrics.remote_write_url";
     toml = head "private-node" "regtest" + toml;
     nixMessages = [
-      "lsp.toml: metrics.${key} requires metrics.remote_write_url: set it, or remove ${key}."
+      "tender-stack.toml: metrics.${key} requires metrics.remote_write_url: set it, or remove ${key}."
     ];
   };
   badPortPeer = "02${builtins.concatStringsSep "" (builtins.genList (_: "00") 32)}@127.0.0.1:65536";
@@ -339,7 +339,7 @@ in
     )
   ];
 
-  # Refused by lsp init and by the module; nixMessages = null marks a type error, which has a twin instead.
+  # Refused by tender-stack init and by the module; nixMessages = null marks a type error, which has a twin instead.
   sharedRefused = [
     {
       name = "mainnetFull";
@@ -347,7 +347,7 @@ in
       cliError = "network mainnet is not offered with profile full-lsp";
       toml = head "full-lsp" "mainnet" + lsps2;
       nixMessages = [
-        "lsp.toml: network = \"mainnet\" is not offered with profile = \"full-lsp\", since ldk-server has no mainnet instance: set network to mutinynet, testnet4, signet or regtest."
+        "tender-stack.toml: network = \"mainnet\" is not offered with profile = \"full-lsp\", since ldk-server has no mainnet instance: set network to mutinynet, testnet4, signet or regtest."
       ];
     }
     {
@@ -377,7 +377,7 @@ in
         domain = "vss.example.test"
       '';
       nixMessages = [
-        "services.lsp.proxy HTTP-01 ACME requires at least one non-loopback address in services.lsp.proxy.bindAddresses."
+        "services.tender-stack.proxy HTTP-01 ACME requires at least one non-loopback address in services.tender-stack.proxy.bindAddresses."
       ];
     }
     {
@@ -416,7 +416,7 @@ in
           path_prefix = "/node-a"
         '';
       nixMessages = [
-        "services.lsp.vss-server.regtest.backup.s3.uriStyle \"host\" cannot be used with a dotted bucket name (lsp.backups): set services.lsp.vss-server.regtest.backup.s3.uriStyle = \"path\" or use a bucket name without dots."
+        "services.tender-stack.vss-server.regtest.backup.s3.uriStyle \"host\" cannot be used with a dotted bucket name (lsp.backups): set services.tender-stack.vss-server.regtest.backup.s3.uriStyle = \"path\" or use a bucket name without dots."
       ];
     }
     {
@@ -431,7 +431,7 @@ in
         firewall_interfaces = ["eth0"]
       '';
       nixMessages = [
-        "services.lsp.ldk-server.regtest.firewall.interfaces opens a port ldk-server-regtest does not listen on: set services.lsp.ldk-server.regtest.bindAddress to an address those interfaces reach, such as 0.0.0.0 or ::."
+        "services.tender-stack.ldk-server.regtest.firewall.interfaces opens a port ldk-server-regtest does not listen on: set services.tender-stack.ldk-server.regtest.bindAddress to an address those interfaces reach, such as 0.0.0.0 or ::."
       ];
     }
     {
@@ -446,7 +446,7 @@ in
         bind = ["192.0.2.1"]
       '';
       nixMessages = [
-        "services.lsp.bitcoind.regtest.p2p.bind sets addresses, but p2p.listen is off (Core refuses -bind with -listen=0): enable p2p.listen or clear p2p.bind."
+        "services.tender-stack.bitcoind.regtest.p2p.bind sets addresses, but p2p.listen is off (Core refuses -bind with -listen=0): enable p2p.listen or clear p2p.bind."
       ];
     }
     {
@@ -458,7 +458,7 @@ in
       cliError = ''over "/var/lib/bitcoind-regtest"'';
       toml = head "wallet-backend" "regtest" + posix "/var/lib/bitcoind-regtest";
       nixMessages = [
-        "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/bitcoind-regtest: /var/lib/bitcoind-regtest/vss-regtest-postgresql must be outside it, ideally on another disk."
+        "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/bitcoind-regtest: /var/lib/bitcoind-regtest/vss-regtest-postgresql must be outside it, ideally on another disk."
       ];
     }
     {
@@ -472,7 +472,7 @@ in
           client_trusts_lsp = true
         '';
       nixMessages = [
-        "lsp.toml: lsps2.client_trusts_lsp = true requires lsps2.existing_client_buys = \"open\" or \"splice_or_open\": unset, it is \"splice_or_fail\", which the build refuses with client_trusts_lsp on."
+        "tender-stack.toml: lsps2.client_trusts_lsp = true requires lsps2.existing_client_buys = \"open\" or \"splice_or_open\": unset, it is \"splice_or_fail\", which the build refuses with client_trusts_lsp on."
       ];
     }
     {
@@ -484,7 +484,7 @@ in
         enable = true
       '';
       nixMessages = [
-        "lsp.toml: wallet_backend.rgs.enable = true is not allowed with network = \"testnet4\", which RGS does not serve: remove it."
+        "tender-stack.toml: wallet_backend.rgs.enable = true is not allowed with network = \"testnet4\", which RGS does not serve: remove it."
       ];
     }
     {
@@ -508,7 +508,7 @@ in
         domain = "ggg"
       '';
       nixMessages = [
-        "lsp.toml: proxy.vss.domain = \"ggg\" is a single label: ACME needs a fully qualified domain name."
+        "tender-stack.toml: proxy.vss.domain = \"ggg\" is a single label: ACME needs a fully qualified domain name."
       ];
     }
     {
@@ -532,7 +532,7 @@ in
         domain = "vss.example.test"
       '';
       nixMessages = [
-        "lsp.toml: proxy.acme.email is not an address such as admin@example.com."
+        "tender-stack.toml: proxy.acme.email is not an address such as admin@example.com."
       ];
     }
     {
@@ -556,7 +556,7 @@ in
         domain = "vss.example.test"
       '';
       nixMessages = [
-        "lsp.toml: proxy.acme.dns_provider is not a lego provider code, such as cloudflare, route53 or rfc2136."
+        "tender-stack.toml: proxy.acme.dns_provider is not a lego provider code, such as cloudflare, route53 or rfc2136."
       ];
     }
     {
@@ -573,7 +573,7 @@ in
         + peerTable "capacity_sats = 100000"
         + peerTable "capacity_sats = 200000";
       nixMessages = [
-        "lsp.toml: [[peers]] lists node ${nodeId} more than once: keep one entry for each node."
+        "tender-stack.toml: [[peers]] lists node ${nodeId} more than once: keep one entry for each node."
       ];
     }
     {
@@ -590,7 +590,7 @@ in
           min_channel_sats = 100001
         '';
       nixMessages = [
-        "lsp.toml: [[peers]] ${nodeId}: capacity_sats 100000 is below min_channel_sats 100001."
+        "tender-stack.toml: [[peers]] ${nodeId}: capacity_sats 100000 is below min_channel_sats 100001."
       ];
     }
     {
@@ -607,7 +607,7 @@ in
           announce = true
         '';
       nixMessages = [
-        "lsp.toml: [[peers]] ${nodeId}: announce = true needs a node that can announce: set node.alias on routing-node or full-lsp, or remove announce."
+        "tender-stack.toml: [[peers]] ${nodeId}: announce = true needs a node that can announce: set node.alias on routing-node or full-lsp, or remove announce."
       ];
     }
     {
@@ -628,7 +628,7 @@ in
           announce = true
         '';
       nixMessages = [
-        "lsp.toml: [[peers]] ${nodeId}: announce = true needs a node that can announce: set node.alias on routing-node or full-lsp, or remove announce."
+        "tender-stack.toml: [[peers]] ${nodeId}: announce = true needs a node that can announce: set node.alias on routing-node or full-lsp, or remove announce."
       ];
     }
     {
@@ -793,7 +793,7 @@ in
       cliError = "metrics.external_labels name \"bad-name\"";
       toml = head "private-node" "regtest" + pushTable "external_labels = { bad-name = \"b\" }";
       nixMessages = [
-        "lsp.toml: metrics.external_labels name \"bad-name\" must be a letter, then letters, digits and '_'."
+        "tender-stack.toml: metrics.external_labels name \"bad-name\" must be a letter, then letters, digits and '_'."
       ];
     }
     {
@@ -808,7 +808,7 @@ in
       cliError = "metrics.external_labels.a must hold no control character";
       toml = head "private-node" "regtest" + pushTable ''external_labels = { a = "b\nc" }'';
       nixMessages = [
-        "lsp.toml: metrics.external_labels.a must hold no control character."
+        "tender-stack.toml: metrics.external_labels.a must hold no control character."
       ];
     }
     {
@@ -818,17 +818,17 @@ in
         ++ pushFlags
         ++ [
           "--backup-posix"
-          "/var/lib/lsp-vmagent"
+          "/var/lib/tender-stack-vmagent"
         ];
-      cliError = ''over "/var/lib/lsp-vmagent"'';
-      toml = head "wallet-backend" "regtest" + posix "/var/lib/lsp-vmagent" + pushTable "";
+      cliError = ''over "/var/lib/tender-stack-vmagent"'';
+      toml = head "wallet-backend" "regtest" + posix "/var/lib/tender-stack-vmagent" + pushTable "";
       nixMessages = [
-        "services.lsp.vss-server.regtest.backup.directory overlaps /var/lib/lsp-vmagent: /var/lib/lsp-vmagent/vss-regtest-postgresql must be outside it, ideally on another disk."
+        "services.tender-stack.vss-server.regtest.backup.directory overlaps /var/lib/tender-stack-vmagent: /var/lib/tender-stack-vmagent/vss-regtest-postgresql must be outside it, ideally on another disk."
       ];
     }
   ];
 
-  # Refused by lsp init, accepted by the module (specs/deployment-and-bootstrap.md).
+  # Refused by tender-stack init, accepted by the module (specs/deployment-and-bootstrap.md).
   cliStricter = [
     {
       name = "unhashedStoreSecret";

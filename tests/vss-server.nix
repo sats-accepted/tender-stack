@@ -28,7 +28,7 @@ in
       { config, pkgs, ... }:
       {
         imports = [ module ];
-        services.lsp.vss-server = {
+        services.tender-stack.vss-server = {
           regtest.enable = true;
           mainnet = {
             enable = true;
@@ -71,7 +71,7 @@ in
       {
         imports = [ module ];
 
-        options.lspTest.legacyVss = lib.mkOption {
+        options.stackTest.legacyVss = lib.mkOption {
           type = lib.types.bool;
           default = true;
         };
@@ -85,8 +85,8 @@ in
             ];
             specialisation = {
               migrated.configuration = {
-                lspTest.legacyVss = lib.mkForce false;
-                services.lsp.vss-server.regtest = {
+                stackTest.legacyVss = lib.mkForce false;
+                services.tender-stack.vss-server.regtest = {
                   enable = true;
                   port = 8080;
                   backup = {
@@ -96,8 +96,8 @@ in
                 };
               };
               migratedMulti.configuration = {
-                lspTest.legacyVss = lib.mkForce false;
-                services.lsp.vss-server = {
+                stackTest.legacyVss = lib.mkForce false;
+                services.tender-stack.vss-server = {
                   testnet4 = {
                     enable = true;
                     backup = {
@@ -116,7 +116,7 @@ in
               };
             };
           }
-          (lib.mkIf config.lspTest.legacyVss {
+          (lib.mkIf config.stackTest.legacyVss {
             users = {
               users = lib.genAttrs [ "vss" "vss-postgresql" ] (name: {
                 isSystemUser = true;
@@ -159,7 +159,7 @@ in
                 };
                 serviceConfig = {
                   User = "vss";
-                  ExecStart = "${config.services.lsp.internal.packages.vss-server}/bin/vss-server";
+                  ExecStart = "${config.services.tender-stack.internal.packages.vss-server}/bin/vss-server";
                 };
               };
             };

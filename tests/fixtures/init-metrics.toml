@@ -1,4 +1,4 @@
-# Written by lsp init (specs/deployment-and-bootstrap.md). Secrets are named by file path, never written here.
+# Written by tender-stack init (specs/deployment-and-bootstrap.md). Secrets are named by file path, never written here.
 schema_version = 1
 profile = "private-node"
 network = "regtest"

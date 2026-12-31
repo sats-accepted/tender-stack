@@ -1,4 +1,4 @@
-# Spec: specs/deployment-and-bootstrap.md: lsp bootstrap takes a full-lsp on regtest through two channel opens to ready, and a wallet-backend to ready at once.
+# Spec: specs/deployment-and-bootstrap.md: tender-stack bootstrap takes a full-lsp on regtest through two channel opens to ready, and a wallet-backend to ready at once.
 { module, ldkServer }:
 let
   # An LDK peer on its own bitcoind, which follows the node's chain.
@@ -14,7 +14,7 @@ let
       imports = [ ldkServer ];
       environment.systemPackages = [ pkgs.jq ];
       virtualisation.memorySize = 1024;
-      services.lsp.ldk-server.regtest = {
+      services.tender-stack.ldk-server.regtest = {
         enable = true;
         alias = name;
         bindAddress = "::";
@@ -41,7 +41,7 @@ let
 
 
     def bootstrap(machine, flags=""):
-        status, out = machine.execute(f"lsp bootstrap --once --json {flags}")
+        status, out = machine.execute(f"tender-stack bootstrap --once --json {flags}")
         lines = out.splitlines()
         t.assertEqual(len(lines), 1, out)
         return status, json.loads(lines[0])
@@ -63,8 +63,8 @@ in
         { pkgs, ... }:
         {
           imports = [ module ];
-          services.lsp.deployment.configFile = ./fixtures/bootstrap-full.toml;
-          services.lsp.bitcoind.regtest.p2p = {
+          services.tender-stack.deployment.configFile = ./fixtures/bootstrap-full.toml;
+          services.tender-stack.bitcoind.regtest.p2p = {
             listen = true;
             firewall.interfaces = [ "eth1" ];
           };
@@ -80,7 +80,7 @@ in
         {
           imports = [ (peer "peer1" (words 23 "abandon" "art")) ];
           # The node's Core has no wallet, so the coins come from this one.
-          services.lsp.bitcoind.regtest = {
+          services.tender-stack.bitcoind.regtest = {
             wallet = true;
             package = pkgs.bitcoind;
           };
@@ -174,7 +174,7 @@ in
           node.wait_until_succeeds(f"{BTC} getblockcount | grep -x 101 >/dev/null")
           mine(1)
           node.wait_until_succeeds(
-              "{ lsp bootstrap --once --json || true; } | jq -e '.stages.sync == \"done\"'", timeout=300
+              "{ tender-stack bootstrap --once --json || true; } | jq -e '.stages.sync == \"done\"'", timeout=300
           )
           for machine, pubkey in [(peer1, PEER1), (peer2, PEER2)]:
               t.assertEqual(cli(machine, "get-node-info")["node_id"], pubkey)
@@ -265,7 +265,7 @@ in
     nodes = {
       walletBackend = {
         imports = [ module ];
-        services.lsp.deployment.configFile = ./fixtures/deployment-wallet.toml;
+        services.tender-stack.deployment.configFile = ./fixtures/deployment-wallet.toml;
         virtualisation = {
           memorySize = 2048;
           diskSize = 4096;
@@ -282,7 +282,7 @@ in
       walletBackend.wait_for_unit("esplora-regtest.service")
       walletBackend.wait_for_unit("vss-server-regtest.service")
       walletBackend.succeed("systemctl start vss-regtest-postgresql-backup-check.service")
-      walletBackend.wait_until_succeeds("lsp bootstrap --once --json", timeout=300)
+      walletBackend.wait_until_succeeds("tender-stack bootstrap --once --json", timeout=300)
       report = ready(walletBackend)
       t.assertEqual(
           report["stages"],
@@ -300,10 +300,10 @@ in
         { lib, pkgs, ... }:
         {
           imports = [ module ];
-          services.lsp.deployment.configFile = ./fixtures/bootstrap-edge.toml;
-          specialisation.raised.configuration.services.lsp.deployment.configFile =
+          services.tender-stack.deployment.configFile = ./fixtures/bootstrap-edge.toml;
+          specialisation.raised.configuration.services.tender-stack.deployment.configFile =
             lib.mkForce ./fixtures/bootstrap-edge-raised.toml;
-          services.lsp.bitcoind.regtest.p2p = {
+          services.tender-stack.bitcoind.regtest.p2p = {
             listen = true;
             firewall.interfaces = [ "eth1" ];
           };
@@ -323,7 +323,7 @@ in
         }:
         let
           bitcoind = config.services.bitcoind.regtest;
-          inherit (config.services.lsp.bitcoind.regtest) rpc;
+          inherit (config.services.tender-stack.bitcoind.regtest) rpc;
           seedSecret = pkgs.writeShellScript "cln-seed-secret" ''
             mkdir -p /var/lib/cln/regtest
             if [ ! -f /var/lib/cln/regtest/hsm_secret ]; then
@@ -342,7 +342,7 @@ in
             pkgs.jq
           ];
           virtualisation.memorySize = 1024;
-          services.lsp.bitcoind.regtest = {
+          services.tender-stack.bitcoind.regtest = {
             enable = true;
             wallet = true;
             package = pkgs.bitcoind;
@@ -372,7 +372,7 @@ in
       CLN = "0205b8d007c289d78758bf5050da97cd4c93a70d8120ec76e69af6d06baf9ae1e4"
       CLI = "ldk-server-cli-regtest"
       CLN_CLI = "lightning-cli --network=regtest --lightning-dir=/var/lib/cln"
-      STATE_FILE = "/var/lib/lsp-bootstrap/regtest/state.json"
+      STATE_FILE = "/var/lib/tender-stack-bootstrap/regtest/state.json"
       # Raised capacity (2500000), 2000 sat fee buffer and 25000 sat anchor reserve.
       NEEDED = 2500000 + 2000 + 25000
 
@@ -431,7 +431,7 @@ in
       node.wait_until_succeeds(f"{BTC} getblockcount | grep -x 101 >/dev/null")
       mine(1)
       node.wait_until_succeeds(
-          "{ lsp bootstrap --once --json || true; } | jq -e '.stages.sync == \"done\"'", timeout=300
+          "{ tender-stack bootstrap --once --json || true; } | jq -e '.stages.sync == \"done\"'", timeout=300
       )
       cln.wait_until_succeeds(f"{CLN_CLI} getinfo | jq -e '.id == \"{CLN}\" and .warning_bitcoind_sync == null'", timeout=180)
 
@@ -473,7 +473,7 @@ in
               "exec /run/current-system/sw/bin/ldk-server-cli-regtest \"$@\"\n"
               "EOF\n"
               "chmod +x /tmp/stalled-cli\n"
-              "jq '.tools.ldk_server_cli = \"/tmp/stalled-cli\"' /etc/lsp/bootstrap.json > /tmp/stalled-bootstrap.json"
+              "jq '.tools.ldk_server_cli = \"/tmp/stalled-cli\"' /etc/tender-stack/bootstrap.json > /tmp/stalled-bootstrap.json"
           )
           report = paused("--manifest /tmp/stalled-bootstrap.json", "channels", "open_outcome_unknown")
           t.assertEqual(report["pause"]["pubkey"], CLN, report)

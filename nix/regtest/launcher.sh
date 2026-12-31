@@ -17,7 +17,7 @@ down    powers the guest off.
 ssh     runs a command in the guest as root, over a key made at each up.
 ports   prints the forwards for N and checks them, starting nothing.
 
-DIR defaults to $XDG_STATE_HOME/lsp-regtest (~/.local/state/lsp-regtest).
+DIR defaults to $XDG_STATE_HOME/tender-stack-regtest (~/.local/state/tender-stack-regtest).
 EOF
   exit 2
 }
@@ -81,7 +81,7 @@ host_port() {
   die "no forward named $want"
 }
 
-dir=${XDG_STATE_HOME:-$HOME/.local/state}/lsp-regtest
+dir=${XDG_STATE_HOME:-$HOME/.local/state}/tender-stack-regtest
 offset=0
 client_bind=127.0.0.1
 keep=0

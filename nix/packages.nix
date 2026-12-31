@@ -8,7 +8,7 @@ in
   bitcoind = (pkgs.bitcoind.override { withWallet = false; }).overrideAttrs (
     finalAttrs: old: {
       passthru = old.passthru // {
-        lsp.noWallet = import ./bitcoind/no-wallet.nix pkgs.lib finalAttrs.cmakeFlags;
+        tender-stack.noWallet = import ./bitcoind/no-wallet.nix pkgs.lib finalAttrs.cmakeFlags;
       };
     }
   );
@@ -23,7 +23,7 @@ in
         RUST_TEST_THREADS = "2";
       };
   inherit (pkgs) fulcrum;
-  lsp = pkgs.callPackage ./cli/package.nix { inherit craneLib; };
+  tender-stack = pkgs.callPackage ./cli/package.nix { inherit craneLib; };
   ldk-server = pkgs.callPackage ./ldk-server/package.nix {
     src = sources.ldk-server;
     version = "0.1.0-unstable-2026-12-25";

@@ -83,7 +83,7 @@ in
       }:
       let
         bitcoind = config.services.bitcoind.regtest;
-        inherit (config.services.lsp.bitcoind.regtest) rpc;
+        inherit (config.services.tender-stack.bitcoind.regtest) rpc;
         bitcoin-cli = pkgs.writeShellScript "bitcoin-cli" ''
           exec ${bitcoind.package}/bin/bitcoin-cli -rpccookiefile=${rpc.cookieFile} "$@"
         '';
@@ -103,7 +103,7 @@ in
             clnNodes.alice.port
           ];
         };
-        services.lsp.bitcoind.regtest = {
+        services.tender-stack.bitcoind.regtest = {
           enable = true;
           rest.enable = true;
           txindex = true;
@@ -190,7 +190,7 @@ in
             prefixLength = 64;
           }
         ];
-        services.lsp = {
+        services.tender-stack = {
           esplora.regtest = {
             enable = true;
             bitcoind.remote = {

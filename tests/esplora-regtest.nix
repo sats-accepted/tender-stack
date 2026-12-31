@@ -13,12 +13,12 @@
           pkgs.curl
           pkgs.python3
         ];
-        services.lsp.esplora.regtest = {
+        services.tender-stack.esplora.regtest = {
           enable = true;
           bindAddress = "0.0.0.0";
           firewall.interfaces = [ "eth1" ];
         };
-        specialisation.tuned.configuration.services.lsp.esplora.regtest = {
+        specialisation.tuned.configuration.services.tender-stack.esplora.regtest = {
           monitoringPort = 4224;
           dbBlockCacheMb = 16;
           dbWriteBufferSizeMb = 32;
@@ -39,9 +39,9 @@
   testScript =
     { nodes, ... }:
     let
-      inherit (nodes.server.services.lsp.bitcoind.regtest) rpc;
+      inherit (nodes.server.services.tender-stack.bitcoind.regtest) rpc;
       bitcoind = nodes.server.services.bitcoind.regtest;
-      inherit (nodes.server.services.lsp.esplora.regtest) port;
+      inherit (nodes.server.services.tender-stack.esplora.regtest) port;
       url = "http://${nodes.server.networking.primaryIPAddress}:${toString port}";
       cli = "runuser -u ${bitcoind.user} -- ${bitcoind.package}/bin/bitcoin-cli -regtest -rpcwait -datadir=${bitcoind.dataDir} -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile}";
     in

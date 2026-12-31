@@ -11,7 +11,7 @@ in
     { pkgs, ... }:
     {
       imports = [ module ];
-      services.lsp.fulcrum.mainnet = {
+      services.tender-stack.fulcrum.mainnet = {
         enable = true;
         dbMem = 256;
       };
@@ -48,9 +48,9 @@ in
   testScript =
     { nodes, ... }:
     let
-      inherit (nodes.server.services.lsp.bitcoind.mainnet) rpc;
+      inherit (nodes.server.services.tender-stack.bitcoind.mainnet) rpc;
       bitcoind = nodes.server.services.bitcoind.mainnet;
-      inherit (nodes.server.services.lsp.fulcrum.mainnet) port;
+      inherit (nodes.server.services.tender-stack.fulcrum.mainnet) port;
       call = "electrum-call 127.0.0.1 ${toString port}";
       cli = "runuser -u ${bitcoind.user} -- ${bitcoind.package}/bin/bitcoin-cli -datadir=${bitcoind.dataDir} -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile}";
     in

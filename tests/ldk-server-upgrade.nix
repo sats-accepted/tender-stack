@@ -24,7 +24,7 @@ in
     }:
     {
       imports = [ module ];
-      services.lsp.ldk-server.regtest = {
+      services.tender-stack.ldk-server.regtest = {
         enable = true;
         # Base config runs package so server.crash()/start() boots the upgraded build directly onto the WAL database.
         inherit package;
@@ -39,7 +39,7 @@ in
           overProvisioningPpm = 1000000;
         };
       };
-      specialisation.previous.configuration.services.lsp.ldk-server.regtest.package =
+      specialisation.previous.configuration.services.tender-stack.ldk-server.regtest.package =
         lib.mkForce previous;
       environment.etc."ldk-server-regtest-rpc-password".text = password;
       virtualisation.memorySize = 2048;

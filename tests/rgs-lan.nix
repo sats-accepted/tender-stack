@@ -10,7 +10,7 @@
         1
         2
       ];
-      services.lsp.rgs.regtest = {
+      services.tender-stack.rgs.regtest = {
         enable = true;
         # The test writes the snapshot itself.
         peers = [ "020000000000000000000000000000000000000000000000000000000000000000@127.0.0.1:9735" ];
@@ -40,7 +40,7 @@
       {
         imports = [ module ];
         virtualisation.vlans = [ ];
-        services.lsp.rgs.regtest = {
+        services.tender-stack.rgs.regtest = {
           enable = true;
           peers = [ "020000000000000000000000000000000000000000000000000000000000000000@127.0.0.1:9735" ];
           bitcoind.remote = {

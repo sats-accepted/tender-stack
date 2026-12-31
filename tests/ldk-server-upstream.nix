@@ -5,7 +5,7 @@
 
   nodes.server = {
     imports = [ module ];
-    services.lsp.ldk-server.regtest = {
+    services.tender-stack.ldk-server.regtest = {
       enable = true;
       inherit package;
       rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";

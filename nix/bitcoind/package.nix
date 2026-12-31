@@ -21,7 +21,7 @@ assert lib.assertMsg (bitcoind.version == "32.1")
     # nixpkgs' test runs its bitcoind module against stock Core.
     passthru = old.passthru // {
       tests = { };
-      lsp = {
+      tender-stack = {
         signetBlockTime = true;
         noWallet = import ./no-wallet.nix lib finalAttrs.cmakeFlags;
       };

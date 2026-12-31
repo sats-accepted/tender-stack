@@ -1,4 +1,4 @@
-# Spec: specs/deployment-and-bootstrap.md: what lsp status's manifest lists, evaluated without a VM, and that the built command reads it.
+# Spec: specs/deployment-and-bootstrap.md: what tender-stack status's manifest lists, evaluated without a VM, and that the built command reads it.
 { pkgs, module }:
 let
   inherit (pkgs) lib;
@@ -12,8 +12,9 @@ let
       { system.stateVersion = lib.trivial.release; }
     ]).config;
 
-  lspPackages = config: lib.filter (p: lib.getName p == "lsp") config.environment.systemPackages;
-  manifestFile = config: config.environment.etc."lsp/status.json".source;
+  cliPackages =
+    config: lib.filter (p: lib.getName p == "tender-stack") config.environment.systemPackages;
+  manifestFile = config: config.environment.etc."tender-stack/status.json".source;
   parsed = config: builtins.fromJSON (builtins.unsafeDiscardStringContext (manifestFile config).text);
   manifestOf = settings: parsed (configWith settings);
 
@@ -23,7 +24,7 @@ let
   };
 
   everythingConfig = configWith {
-    services.lsp = {
+    services.tender-stack = {
       status.enable = true;
       fulcrum.mutinynet.enable = true;
       esplora.mutinynet = {
@@ -57,7 +58,7 @@ let
   everything = parsed everythingConfig;
 
   bare = manifestOf {
-    services.lsp = {
+    services.tender-stack = {
       status.enable = true;
       rgs.mutinynet = {
         enable = true;
@@ -130,7 +131,9 @@ let
       );
       expected = {
         "bitcoind.cli" = "/run/current-system/sw/bin/bitcoin-cli-mutinynet";
-        "esplora.url" = "http://127.0.0.1:${toString (configWith { }).services.lsp.esplora.mutinynet.port}";
+        "esplora.url" = "http://127.0.0.1:${
+          toString (configWith { }).services.tender-stack.esplora.mutinynet.port
+        }";
         "vss-server.pgbackrest" = "/run/current-system/sw/bin/pgbackrest-vss-mutinynet-postgresql";
         "rgs.update_time" = "/var/lib/rgs-mutinynet/symlinks/update_time.txt";
         "ldk-server.cli" = "/run/current-system/sw/bin/ldk-server-cli-mutinynet";
@@ -142,33 +145,33 @@ let
           config = configWith { };
         in
         {
-          manifest = config.environment.etc ? "lsp/status.json";
-          packages = lspPackages config;
+          manifest = config.environment.etc ? "tender-stack/status.json";
+          packages = cliPackages config;
         };
       expected = {
         manifest = false;
         packages = [ ];
       };
     };
-    testInstallsLsp = {
-      expr = lib.length (lspPackages everythingConfig);
+    testInstallsTenderStack = {
+      expr = lib.length (cliPackages everythingConfig);
       expected = 1;
     };
     testProfileEnables = {
       expr =
         (configWith {
-          services.lsp.profiles.walletBackend = {
+          services.tender-stack.profiles.walletBackend = {
             enable = true;
             network = "mutinynet";
           };
-        }).services.lsp.status.enable;
+        }).services.tender-stack.status.enable;
       expected = true;
     };
     testPairingEndpoints = {
       expr =
         let
           ipv6AndAnnounced = manifestOf {
-            services.lsp = {
+            services.tender-stack = {
               status.enable = true;
               esplora.mutinynet = {
                 enable = true;
@@ -257,19 +260,19 @@ if wrong != [ ] then
 else
   # No systemd runs here, so every unit is unhealthy: the report still lists each one.
   pkgs.runCommand "status-assertions" { nativeBuildInputs = [ pkgs.jq ]; } ''
-    ${lib.getExe (lib.head (lspPackages everythingConfig))} status --json \
+    ${lib.getExe (lib.head (cliPackages everythingConfig))} status --json \
       --manifest ${manifestFile everythingConfig} > out
     jq -r '.units[].unit' out > units
     printf '%s\n' ${lib.escapeShellArgs (map (d: d.unit) everything.daemons)} | diff -u - units
 
-    ${lib.getExe (lib.head (lspPackages everythingConfig))} status --pairing \
+    ${lib.getExe (lib.head (cliPackages everythingConfig))} status --pairing \
       --manifest ${manifestFile everythingConfig} > pairing.txt
     grep -qx 'ESPLORA_URL=http://127.0.0.1:3003' pairing.txt
     grep -qx 'VSS_URL=https://vss.example.test/vss' pairing.txt
     grep -qx 'RGS_URL=http://127.0.0.1:38011/snapshot/v2' pairing.txt
     grep -qx 'LSP_ADDRESS=127.0.0.1:39735' pairing.txt
 
-    ${lib.getExe (lib.head (lspPackages everythingConfig))} status --pairing --json \
+    ${lib.getExe (lib.head (cliPackages everythingConfig))} status --pairing --json \
       --manifest ${manifestFile everythingConfig} > pairing.json
     jq -e '.pairing[0].vss == "https://vss.example.test/vss"' pairing.json > /dev/null
     touch $out

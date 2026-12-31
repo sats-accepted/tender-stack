@@ -53,7 +53,7 @@ in
           settings.Resolve.DNSSEC = "false";
         };
 
-        lsp.vss-server.regtest = {
+        tender-stack.vss-server.regtest = {
           enable = true;
           backup = {
             enable = true;

@@ -27,7 +27,7 @@ in
       { config, pkgs, ... }:
       {
         imports = [ module ];
-        services.lsp.vss-server.regtest = {
+        services.tender-stack.vss-server.regtest = {
           enable = true;
           backup = {
             enable = true;
@@ -58,7 +58,7 @@ in
       { config, pkgs, ... }:
       {
         imports = [ module ];
-        services.lsp.vss-server.regtest = {
+        services.tender-stack.vss-server.regtest = {
           enable = true;
           backup = {
             enable = true;
@@ -97,7 +97,7 @@ in
       { pkgs, ... }:
       {
         imports = [ module ];
-        services.lsp.vss-server.regtest = {
+        services.tender-stack.vss-server.regtest = {
           enable = true;
           backup = {
             enable = true;

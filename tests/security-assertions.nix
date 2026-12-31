@@ -13,9 +13,9 @@ let
     ]).config;
 
   default = eval { };
-  hardened = eval { services.lsp.security.dbusHideProcessInformation = true; };
+  hardened = eval { services.tender-stack.security.dbusHideProcessInformation = true; };
 
-  isPolicy = p: lib.getName p == "lsp-hide-proc.conf";
+  isPolicy = p: lib.getName p == "tender-stack-hide-proc.conf";
 
   expectedRules =
     verb:
@@ -58,7 +58,7 @@ let
   wrong = lib.runTests {
     testDefaultAddsNothing = {
       expr = {
-        option = default.services.lsp.security.dbusHideProcessInformation;
+        option = default.services.tender-stack.security.dbusHideProcessInformation;
         group = default.users.groups ? proc;
         policy = lib.any isPolicy default.services.dbus.packages;
       };
@@ -105,7 +105,7 @@ in
 pkgs.runCommand "security-assertions" { } (
   if wrong == [ ] then
     ''
-      diff ${expected} ${policy}/etc/dbus-1/system.d/lsp-hide-proc.conf
+      diff ${expected} ${policy}/etc/dbus-1/system.d/tender-stack-hide-proc.conf
       touch $out
     ''
   else

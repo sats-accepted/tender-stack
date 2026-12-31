@@ -1,4 +1,4 @@
-# Spec: specs/deployment-and-bootstrap.md: one typed lsp.toml, interpreted into the profiles and service options.
+# Spec: specs/deployment-and-bootstrap.md: one typed tender-stack.toml, interpreted into the profiles and service options.
 {
   config,
   lib,
@@ -16,7 +16,7 @@ let
     types
     ;
 
-  cfg = config.services.lsp.deployment;
+  cfg = config.services.tender-stack.deployment;
   schema = import ./schema.nix { inherit lib options; };
 
   # No schema key starts with "_", and the module system would obey `_module` or `_type` from the file.
@@ -36,7 +36,7 @@ let
       raw = builtins.fromTOML (builtins.readFile file);
       bad = reserved raw;
     in
-    if bad == [ ] then raw else throw "lsp.toml: unknown key ${lib.concatStringsSep ", " bad}";
+    if bad == [ ] then raw else throw "tender-stack.toml: unknown key ${lib.concatStringsSep ", " bad}";
 
   d = if cfg.configFile != null then builtins.deepSeq cfg._settings cfg._settings else null;
   problems = if d == null then [ ] else schema.problems d;
@@ -84,10 +84,10 @@ let
 
   # Bootstrap manifest (specs/deployment-and-bootstrap.md), read only once `active` holds: `d` is null or unchecked before that.
   isNode = !isWallet;
-  node = config.services.lsp.ldk-server.${d.network};
+  node = config.services.tender-stack.ldk-server.${d.network};
   alias = if isNode then node.alias else null;
   announced = peer: if peer.announce != null then peer.announce else alias != null;
-  stateDirectory = "/var/lib/lsp-bootstrap/${d.network}";
+  stateDirectory = "/var/lib/tender-stack-bootstrap/${d.network}";
   # The running system's wrappers, as the status manifest names them.
   bin = name: "/run/current-system/sw/bin/${name}";
   nodeBin = name: if isNode then bin "${name}-${d.network}" else null;
@@ -111,7 +111,7 @@ let
     peers = map (peer: peer // { announce = announced peer; }) d.peers;
     state_dir = stateDirectory;
     tools = {
-      lsp = bin "lsp";
+      tender_stack = bin "tender-stack";
       bitcoin_cli = bin "bitcoin-cli-${d.network}";
       ldk_server_cli = nodeBin "ldk-server-cli";
       ldk_server_export_seed = nodeBin "ldk-server-export-seed";
@@ -129,12 +129,12 @@ let
     };
 in
 {
-  options.services.lsp.deployment = {
+  options.services.tender-stack.deployment = {
     configFile = mkOption {
       type = types.nullOr types.path;
       default = null;
-      example = lib.literalExpression "./lsp.toml";
-      description = "The deployment's `lsp.toml` (specs/deployment-and-bootstrap.md). Its contents are copied to the Nix store, so it names secret files and holds no secret.";
+      example = lib.literalExpression "./tender-stack.toml";
+      description = "The deployment's `tender-stack.toml` (specs/deployment-and-bootstrap.md). Its contents are copied to the Nix store, so it names secret files and holds no secret.";
     };
 
     _settings = mkOption {
@@ -145,7 +145,7 @@ in
   };
 
   config = {
-    services.lsp.deployment._settings = mkIf (cfg.configFile != null) (parse cfg.configFile);
+    services.tender-stack.deployment._settings = mkIf (cfg.configFile != null) (parse cfg.configFile);
 
     assertions =
       map (message: {
@@ -155,26 +155,28 @@ in
       ++ lib.optionals active (
         [
           {
-            assertion = config.services.lsp.status.enable;
-            message = "lsp.toml: lsp bootstrap reads lsp status: set services.lsp.status.enable = true.";
+            assertion = config.services.tender-stack.status.enable;
+            message = "tender-stack.toml: tender-stack bootstrap reads tender-stack status: set services.tender-stack.status.enable = true.";
           }
         ]
         ++ map (peer: {
           assertion = peer.announce != true || alias != null;
-          message = "lsp.toml: [[peers]] ${peer.uri} has announce = true, but the node has no alias: set services.lsp.ldk-server.${d.network}.alias, or remove announce.";
+          message = "tender-stack.toml: [[peers]] ${peer.uri} has announce = true, but the node has no alias: set services.tender-stack.ldk-server.${d.network}.alias, or remove announce.";
         }) d.peers
       );
 
     environment = mkIf active {
-      etc."lsp/bootstrap.json".source = pkgs.writeText "lsp-bootstrap.json" (builtins.toJSON manifest);
-      systemPackages = [ config.services.lsp.internal.packages.lsp ];
+      etc."tender-stack/bootstrap.json".source = pkgs.writeText "tender-stack-bootstrap.json" (
+        builtins.toJSON manifest
+      );
+      systemPackages = [ config.services.tender-stack.internal.packages.tender-stack ];
     };
 
     # 900: above the mkDefault that cloud images and the VM test framework give it.
     networking.hostName = mkIf (active && d.host.hostname != null) (mkOverride 900 d.host.hostname);
 
     # Attribute names keyed by the network sit under optionalAttrs, and never under mkIf.
-    services.lsp = {
+    services.tender-stack = {
       internal.stateDirectories = mkIf active [ stateDirectory ];
 
       profiles = {
@@ -239,7 +241,7 @@ in
       ldk-server = optionalAttrs (active && d.network != "mainnet") {
         ${d.network} =
           let
-            node = config.services.lsp.ldk-server.${d.network};
+            node = config.services.tender-stack.ldk-server.${d.network};
             # A definition left behind with lsps2 off would trip ldk-server's downgrade guard.
             term =
               key:
@@ -274,7 +276,7 @@ in
       };
 
       rgs = optionalAttrs (active && d.network != "testnet4") {
-        ${d.network}.backup = mkIf config.services.lsp.rgs.${d.network}.enable (
+        ${d.network}.backup = mkIf config.services.tender-stack.rgs.${d.network}.enable (
           backup "rgs-${d.network}-postgresql"
         );
       };

@@ -9,7 +9,7 @@ let
     (evalNixos [
       module
       {
-        services.lsp.vss-server.regtest.enable = true;
+        services.tender-stack.vss-server.regtest.enable = true;
         system.stateVersion = lib.trivial.release;
       }
       settings
@@ -24,7 +24,7 @@ let
         a:
         !a.assertion
         && (
-          lib.hasPrefix "services.lsp.vss-server." a.message
+          lib.hasPrefix "services.tender-stack.vss-server." a.message
           || lib.hasPrefix "systemd.services.vss-server-" a.message
           || lib.hasPrefix "systemd.globalEnvironment " a.message
           || lib.hasPrefix "systemd.settings.Manager." a.message
@@ -32,14 +32,14 @@ let
       ) (configWith settings).assertions
     );
 
-  # Named unlike its binary, so getExe would point at bin/vss-server-stand-in; no passthru.lsp.
+  # Named unlike its binary, so getExe would point at bin/vss-server-stand-in; no passthru.tender-stack.
   stand-in =
     pkgs.runCommand "vss-server-stand-in" { }
       "mkdir -p $out/bin && touch $out/bin/vss-server";
-  signing = stand-in.overrideAttrs { passthru.lsp.signatureAuth = true; };
+  signing = stand-in.overrideAttrs { passthru.tender-stack.signatureAuth = true; };
 
   backupIn = directory: {
-    services.lsp.vss-server.regtest.backup = {
+    services.tender-stack.vss-server.regtest.backup = {
       enable = true;
       inherit directory;
     };
@@ -58,7 +58,7 @@ let
         config
         ;
     in
-    (builtins.tryEval config.services.lsp.vss-server.regtest.backup.directory).success;
+    (builtins.tryEval config.services.tender-stack.vss-server.regtest.backup.directory).success;
 
   bodySizeAdmitted =
     size:
@@ -68,13 +68,13 @@ let
           module
           {
             system.stateVersion = lib.trivial.release;
-            services.lsp.vss-server.regtest.maxRequestBodySize = size;
+            services.tender-stack.vss-server.regtest.maxRequestBodySize = size;
           }
         ])
         config
         ;
     in
-    (builtins.tryEval config.services.lsp.vss-server.regtest.maxRequestBodySize).success;
+    (builtins.tryEval config.services.tender-stack.vss-server.regtest.maxRequestBodySize).success;
 
   admittedEndpoint =
     endpoint:
@@ -84,7 +84,7 @@ let
           module
           {
             system.stateVersion = lib.trivial.release;
-            services.lsp.vss-server.regtest.backup = {
+            services.tender-stack.vss-server.regtest.backup = {
               enable = true;
               type = "s3";
               encryption = {
@@ -104,7 +104,7 @@ let
         config
         ;
     in
-    (builtins.tryEval config.services.lsp.vss-server.regtest.backup.s3.endpoint).success;
+    (builtins.tryEval config.services.tender-stack.vss-server.regtest.backup.s3.endpoint).success;
 
   admittedS3Path =
     path:
@@ -114,7 +114,7 @@ let
           module
           {
             system.stateVersion = lib.trivial.release;
-            services.lsp.vss-server.regtest.backup = {
+            services.tender-stack.vss-server.regtest.backup = {
               enable = true;
               type = "s3";
               encryption = {
@@ -135,7 +135,7 @@ let
         config
         ;
     in
-    (builtins.tryEval config.services.lsp.vss-server.regtest.backup.s3.path).success;
+    (builtins.tryEval config.services.tender-stack.vss-server.regtest.backup.s3.path).success;
 
   admittedSecretPath =
     field: val:
@@ -176,16 +176,16 @@ let
           module
           {
             system.stateVersion = lib.trivial.release;
-            services.lsp.vss-server.regtest.backup = backup;
+            services.tender-stack.vss-server.regtest.backup = backup;
           }
         ])
         config
         ;
       target =
         if field == "passphraseFile" then
-          config.services.lsp.vss-server.regtest.backup.encryption.passphraseFile
+          config.services.tender-stack.vss-server.regtest.backup.encryption.passphraseFile
         else
-          config.services.lsp.vss-server.regtest.backup.s3.${field};
+          config.services.tender-stack.vss-server.regtest.backup.s3.${field};
     in
     (builtins.tryEval target).success;
 
@@ -217,8 +217,8 @@ let
     };
   };
 
-  posixCfg = configWith { services.lsp.vss-server.regtest.backup = encPosixBackup; };
-  s3Cfg = configWith { services.lsp.vss-server.regtest.backup = s3Backup; };
+  posixCfg = configWith { services.tender-stack.vss-server.regtest.backup = encPosixBackup; };
+  s3Cfg = configWith { services.tender-stack.vss-server.regtest.backup = s3Backup; };
 
   wrapperOf =
     cfg:
@@ -231,7 +231,7 @@ let
 
   wrong = lib.runTests {
     testDefaultPorts = {
-      expr = lib.mapAttrs (_: c: c.port) (configWith { }).services.lsp.vss-server;
+      expr = lib.mapAttrs (_: c: c.port) (configWith { }).services.tender-stack.vss-server;
       expected = {
         mainnet = 8080;
         regtest = 18080;
@@ -256,16 +256,16 @@ let
     };
     testExecStart = {
       expr =
-        (configWith { services.lsp.vss-server.regtest.package = signing; })
+        (configWith { services.tender-stack.vss-server.regtest.package = signing; })
         .systemd.services.vss-server-regtest.serviceConfig.ExecStart;
       expected = "${signing}/bin/vss-server";
     };
     testUndeclaredPackage = {
-      expr = failing { services.lsp.vss-server.regtest.package = stand-in; };
-      expected = [ "services.lsp.vss-server.regtest.package" ];
+      expr = failing { services.tender-stack.vss-server.regtest.package = stand-in; };
+      expected = [ "services.tender-stack.vss-server.regtest.package" ];
     };
     testDeclaredPackage = {
-      expr = failing { services.lsp.vss-server.regtest.package = signing; };
+      expr = failing { services.tender-stack.vss-server.regtest.package = signing; };
       expected = [ ];
     };
     testJwtKey = {
@@ -294,7 +294,7 @@ let
     };
     testJwtSecondNetwork = {
       expr = failing {
-        services.lsp.vss-server.mainnet.enable = true;
+        services.tender-stack.vss-server.mainnet.enable = true;
         systemd.services.vss-server-mainnet.environment.VSS_JWT_RSA_PEM = "key";
       };
       expected = [ "systemd.services.vss-server-mainnet.environment" ];
@@ -316,7 +316,7 @@ let
         unset =
           (configWith { }).systemd.services.vss-server-regtest.environment ? VSS_MAX_REQUEST_BODY_SIZE;
         set =
-          (configWith { services.lsp.vss-server.regtest.maxRequestBodySize = 1024; })
+          (configWith { services.tender-stack.vss-server.regtest.maxRequestBodySize = 1024; })
           .systemd.services.vss-server-regtest.environment.VSS_MAX_REQUEST_BODY_SIZE;
         bounds = map bodySizeAdmitted [
           null
@@ -340,34 +340,34 @@ let
     };
     testLoopbackWithoutFirewall = {
       expr = failing {
-        services.lsp.vss-server.regtest.bindAddress = "127.0.0.2";
+        services.tender-stack.vss-server.regtest.bindAddress = "127.0.0.2";
         networking.firewall.enable = false;
       };
       expected = [ ];
     };
     testBeyondLoopbackWithFirewall = {
-      expr = failing { services.lsp.vss-server.regtest.bindAddress = "0.0.0.0"; };
+      expr = failing { services.tender-stack.vss-server.regtest.bindAddress = "0.0.0.0"; };
       expected = [ ];
     };
     testBeyondLoopbackWithoutFirewall = {
       expr = failing {
         # RFC 5737's documentation range: any address outside 127/8 counts.
-        services.lsp.vss-server.regtest.bindAddress = "192.0.2.1";
+        services.tender-stack.vss-server.regtest.bindAddress = "192.0.2.1";
         networking.firewall.enable = false;
       };
-      expected = [ "services.lsp.vss-server.regtest.bindAddress" ];
+      expected = [ "services.tender-stack.vss-server.regtest.bindAddress" ];
     };
     testBeyondLoopbackWithFirewalldAlone = {
       expr = failing {
-        services.lsp.vss-server.regtest.bindAddress = "0.0.0.0";
+        services.tender-stack.vss-server.regtest.bindAddress = "0.0.0.0";
         networking.firewall.enable = false;
         services.firewalld.enable = true;
       };
-      expected = [ "services.lsp.vss-server.regtest.bindAddress" ];
+      expected = [ "services.tender-stack.vss-server.regtest.bindAddress" ];
     };
     testUnmanagedFirewallBeyondLoopback = {
       expr = failing {
-        services.lsp.vss-server.regtest = {
+        services.tender-stack.vss-server.regtest = {
           bindAddress = "0.0.0.0";
           firewall.managed = false;
         };
@@ -377,7 +377,7 @@ let
     };
     testUnmanagedFirewallWithFirewalld = {
       expr = failing {
-        services.lsp.vss-server.regtest = {
+        services.tender-stack.vss-server.regtest = {
           bindAddress = "::";
           firewall.managed = false;
         };
@@ -388,7 +388,7 @@ let
     };
     testUnmanagedFirewallWithInterfaces = {
       expr = failing {
-        services.lsp.vss-server.regtest = {
+        services.tender-stack.vss-server.regtest = {
           bindAddress = "0.0.0.0";
           firewall = {
             managed = false;
@@ -396,16 +396,16 @@ let
           };
         };
       };
-      expected = [ "services.lsp.vss-server.regtest.firewall.interfaces" ];
+      expected = [ "services.tender-stack.vss-server.regtest.firewall.interfaces" ];
     };
     testIpv6LoopbackWithoutFirewall = {
       expr = map failing [
         {
-          services.lsp.vss-server.regtest.bindAddress = "::1";
+          services.tender-stack.vss-server.regtest.bindAddress = "::1";
           networking.firewall.enable = false;
         }
         {
-          services.lsp.vss-server.regtest.bindAddress = "0::1";
+          services.tender-stack.vss-server.regtest.bindAddress = "0::1";
           networking.firewall.enable = false;
         }
       ];
@@ -416,26 +416,26 @@ let
     };
     testIpv6InterfaceOnLoopback = {
       expr = failing {
-        services.lsp.vss-server.regtest = {
+        services.tender-stack.vss-server.regtest = {
           bindAddress = "0::1";
           firewall.interfaces = [ "eth1" ];
         };
       };
-      expected = [ "services.lsp.vss-server.regtest.firewall.interfaces" ];
+      expected = [ "services.tender-stack.vss-server.regtest.firewall.interfaces" ];
     };
     testIpv6BindAddressFormatted = {
       expr =
-        (configWith { services.lsp.vss-server.regtest.bindAddress = "::1"; })
+        (configWith { services.tender-stack.vss-server.regtest.bindAddress = "::1"; })
         .systemd.services.vss-server-regtest.environment.VSS_BIND_ADDRESS;
       expected = "[::1]:18080";
     };
     testInterfaceOnLoopback = {
-      expr = failing { services.lsp.vss-server.regtest.firewall.interfaces = [ "eth1" ]; };
-      expected = [ "services.lsp.vss-server.regtest.firewall.interfaces" ];
+      expr = failing { services.tender-stack.vss-server.regtest.firewall.interfaces = [ "eth1" ]; };
+      expected = [ "services.tender-stack.vss-server.regtest.firewall.interfaces" ];
     };
     testInterfaceBeyondLoopback = {
       expr = failing {
-        services.lsp.vss-server.regtest = {
+        services.tender-stack.vss-server.regtest = {
           bindAddress = "0.0.0.0";
           firewall.interfaces = [ "eth1" ];
         };
@@ -448,28 +448,28 @@ let
     };
     testBackupInState = {
       expr = failing (backupIn "/var/lib/vss-regtest-postgresql/backup");
-      expected = [ "services.lsp.vss-server.regtest.backup.directory" ];
+      expected = [ "services.tender-stack.vss-server.regtest.backup.directory" ];
     };
     testBackupAboveState = {
       expr = failing (backupIn "/var/lib");
-      expected = [ "services.lsp.vss-server.regtest.backup.directory" ];
+      expected = [ "services.tender-stack.vss-server.regtest.backup.directory" ];
     };
     # Each unit has its own /tmp, and /run's directories go at stop.
     testBackupInTmp = {
       expr = failing (backupIn "/tmp/vss");
-      expected = [ "services.lsp.vss-server.regtest.backup.directory" ];
+      expected = [ "services.tender-stack.vss-server.regtest.backup.directory" ];
     };
     testBackupInRun = {
       expr = failing (backupIn "/run/vss");
-      expected = [ "services.lsp.vss-server.regtest.backup.directory" ];
+      expected = [ "services.tender-stack.vss-server.regtest.backup.directory" ];
     };
     testBackupsShareDirectoryAcrossNetworks = {
       expr = failing {
-        services.lsp.vss-server.regtest.backup = {
+        services.tender-stack.vss-server.regtest.backup = {
           enable = true;
           directory = "/mnt/backup/vss";
         };
-        services.lsp.vss-server.mainnet = {
+        services.tender-stack.vss-server.mainnet = {
           enable = true;
           backup = {
             enable = true;
@@ -478,13 +478,13 @@ let
         };
       };
       expected = [
-        "services.lsp.vss-server.mainnet.backup.directory"
-        "services.lsp.vss-server.regtest.backup.directory"
+        "services.tender-stack.vss-server.mainnet.backup.directory"
+        "services.tender-stack.vss-server.regtest.backup.directory"
       ];
     };
     testBackupInOtherNetworkState = {
       expr = failing {
-        services.lsp.vss-server.mainnet = {
+        services.tender-stack.vss-server.mainnet = {
           enable = true;
           backup = {
             enable = true;
@@ -492,7 +492,7 @@ let
           };
         };
       };
-      expected = [ "services.lsp.vss-server.mainnet.backup.directory" ];
+      expected = [ "services.tender-stack.vss-server.mainnet.backup.directory" ];
     };
     testBackupTypes = {
       expr = map admitted [
@@ -588,21 +588,21 @@ let
     };
     testBackupTaggedUnionAssertions = {
       expr = {
-        posixMissingDir = failing { services.lsp.vss-server.regtest.backup.enable = true; };
+        posixMissingDir = failing { services.tender-stack.vss-server.regtest.backup.enable = true; };
         posixWithS3 = failing {
-          services.lsp.vss-server.regtest.backup = {
+          services.tender-stack.vss-server.regtest.backup = {
             enable = true;
             directory = "/mnt/backup/vss";
             inherit (s3Backup) s3;
           };
         };
         s3WithDir = failing {
-          services.lsp.vss-server.regtest.backup = s3Backup // {
+          services.tender-stack.vss-server.regtest.backup = s3Backup // {
             directory = "/mnt/backup/vss";
           };
         };
         s3MissingS3 = failing {
-          services.lsp.vss-server.regtest.backup = {
+          services.tender-stack.vss-server.regtest.backup = {
             enable = true;
             type = "s3";
             encryption = {
@@ -612,7 +612,7 @@ let
           };
         };
         s3WithoutEncryption = failing {
-          services.lsp.vss-server.regtest.backup = s3Backup // {
+          services.tender-stack.vss-server.regtest.backup = s3Backup // {
             encryption = {
               enable = false;
               passphraseFile = null;
@@ -620,14 +620,14 @@ let
           };
         };
         encryptionMissingPassphrase = failing {
-          services.lsp.vss-server.regtest.backup = {
+          services.tender-stack.vss-server.regtest.backup = {
             enable = true;
             directory = "/mnt/backup/vss";
             encryption.enable = true;
           };
         };
         passphraseWithoutEncryption = failing {
-          services.lsp.vss-server.regtest.backup = {
+          services.tender-stack.vss-server.regtest.backup = {
             enable = true;
             directory = "/mnt/backup/vss";
             encryption = {
@@ -636,10 +636,10 @@ let
             };
           };
         };
-        validEncryptedPosix = failing { services.lsp.vss-server.regtest.backup = encPosixBackup; };
-        validS3 = failing { services.lsp.vss-server.regtest.backup = s3Backup; };
+        validEncryptedPosix = failing { services.tender-stack.vss-server.regtest.backup = encPosixBackup; };
+        validS3 = failing { services.tender-stack.vss-server.regtest.backup = s3Backup; };
         s3HostStyleValid = failing {
-          services.lsp.vss-server.regtest.backup = s3Backup // {
+          services.tender-stack.vss-server.regtest.backup = s3Backup // {
             s3 = s3Backup.s3 // {
               endpoint = "s3.example.test";
               uriStyle = "host";
@@ -647,7 +647,7 @@ let
           };
         };
         s3HostStyleIpv4 = failing {
-          services.lsp.vss-server.regtest.backup = s3Backup // {
+          services.tender-stack.vss-server.regtest.backup = s3Backup // {
             s3 = s3Backup.s3 // {
               endpoint = "127.0.0.1:7070";
               uriStyle = "host";
@@ -655,7 +655,7 @@ let
           };
         };
         s3HostStyleIpv6 = failing {
-          services.lsp.vss-server.regtest.backup = s3Backup // {
+          services.tender-stack.vss-server.regtest.backup = s3Backup // {
             s3 = s3Backup.s3 // {
               endpoint = "[::1]:7070";
               uriStyle = "host";
@@ -663,7 +663,7 @@ let
           };
         };
         s3HostStyleDottedBucket = failing {
-          services.lsp.vss-server.regtest.backup = s3Backup // {
+          services.tender-stack.vss-server.regtest.backup = s3Backup // {
             s3 = s3Backup.s3 // {
               endpoint = "s3.example.test";
               bucket = "vss.backups";
@@ -673,23 +673,23 @@ let
         };
       };
       expected = {
-        posixMissingDir = [ "services.lsp.vss-server.regtest.backup.directory" ];
-        posixWithS3 = [ "services.lsp.vss-server.regtest.backup.s3" ];
-        s3WithDir = [ "services.lsp.vss-server.regtest.backup.directory" ];
-        s3MissingS3 = [ "services.lsp.vss-server.regtest.backup.s3" ];
-        s3WithoutEncryption = [ "services.lsp.vss-server.regtest.backup.encryption.enable" ];
+        posixMissingDir = [ "services.tender-stack.vss-server.regtest.backup.directory" ];
+        posixWithS3 = [ "services.tender-stack.vss-server.regtest.backup.s3" ];
+        s3WithDir = [ "services.tender-stack.vss-server.regtest.backup.directory" ];
+        s3MissingS3 = [ "services.tender-stack.vss-server.regtest.backup.s3" ];
+        s3WithoutEncryption = [ "services.tender-stack.vss-server.regtest.backup.encryption.enable" ];
         encryptionMissingPassphrase = [
-          "services.lsp.vss-server.regtest.backup.encryption.passphraseFile"
+          "services.tender-stack.vss-server.regtest.backup.encryption.passphraseFile"
         ];
         passphraseWithoutEncryption = [
-          "services.lsp.vss-server.regtest.backup.encryption.passphraseFile"
+          "services.tender-stack.vss-server.regtest.backup.encryption.passphraseFile"
         ];
         validEncryptedPosix = [ ];
         validS3 = [ ];
         s3HostStyleValid = [ ];
-        s3HostStyleIpv4 = [ "services.lsp.vss-server.regtest.backup.s3.uriStyle" ];
-        s3HostStyleIpv6 = [ "services.lsp.vss-server.regtest.backup.s3.uriStyle" ];
-        s3HostStyleDottedBucket = [ "services.lsp.vss-server.regtest.backup.s3.uriStyle" ];
+        s3HostStyleIpv4 = [ "services.tender-stack.vss-server.regtest.backup.s3.uriStyle" ];
+        s3HostStyleIpv6 = [ "services.tender-stack.vss-server.regtest.backup.s3.uriStyle" ];
+        s3HostStyleDottedBucket = [ "services.tender-stack.vss-server.regtest.backup.s3.uriStyle" ];
       };
     };
     testBackupIsolationAndCredentials = {
@@ -817,7 +817,8 @@ let
           );
         in
         lib.any (
-          m: lib.hasInfix "services.vss-server" m && lib.hasInfix "services.lsp.vss-server.<network>" m
+          m:
+          lib.hasInfix "services.vss-server" m && lib.hasInfix "services.tender-stack.vss-server.<network>" m
         ) msgs;
       expected = true;
     };

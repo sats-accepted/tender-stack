@@ -16,7 +16,7 @@ a firewall port or moves a listener off loopback. Host definitions override
 profile defaults, except local `bitcoind`. Dependent modules (`esplora`,
 `fulcrum`, `rgs`, and `ldk-server`) enable local `bitcoind` at normal priority
 unless `bitcoind.remote` is set. `privateNode`, `routingNode`, `walletBackend`,
-and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
+and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix`).
 
 - **Service profiles (`privateNode`, `routingNode`, `walletBackend`, `fullLsp`).**
   Every enabled service profile enables `networking.firewall.enable` via
@@ -44,13 +44,13 @@ and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
   network, or setting a different `walletBackend.network`, fails evaluation.
   Disabling `lsps2.enable` or switching to a node profile on the same network
   runs upstream `ldk-server` over the fork's state directory, which is unsafe.
-- **`hardenedHost`.** Enables `services.lsp.security.dbusHideProcessInformation`
+- **`hardenedHost`.** Enables `services.tender-stack.security.dbusHideProcessInformation`
   via `mkDefault`, and sets ten kernel sysctls (`nix/profiles/module.nix`) at
   priority 900 (above nixpkgs' `mkDefault`, below a host's plain setting).
   `kernel.core_pattern = "|/bin/false"` drops core dumps even when
   `systemd.coredump.enable = true`.
 - **D-Bus process listing (`nix/security/module.nix`).**
-  `services.lsp.security.dbusHideProcessInformation` (default `false`) creates
+  `services.tender-stack.security.dbusHideProcessInformation` (default `false`) creates
   group `proc` and loads a `dbus-broker` policy after systemd's own. That
   policy denies the seven `org.freedesktop.systemd1` process-listing methods
   (`Manager.GetUnitProcesses`, plus `GetProcesses` on `Service`, `Slice`,
@@ -68,7 +68,7 @@ and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
   themselves bind loopback behind `regtest-*-grpc` forwarders, and
   `regtest-export` clears bitcoind IBD and exports `0600` TLS certificates and
   `0400` macaroons.
-  - On a NixOS host, empty `services.lsp.regtest.firewall.interfaces` keeps
+  - On a NixOS host, empty `services.tender-stack.regtest.firewall.interfaces` keeps
     every service on loopback. Setting it binds every regtest service,
     including the `regtest-*-grpc` forwarders, on `0.0.0.0`, opens every
     regtest port including `13537` and `23537` on those interfaces, and
@@ -115,7 +115,7 @@ and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
   can only reserve those RPC ports in `net.ipv4.ip_local_reserved_ports`. Other
   ephemeral-range ports can be reserved or overridden.
 - **Package provenance (`nix/packages-option.nix`).**
-  `services.lsp.useVersionLockedPkgs` defaults to `true`, using this flake's
+  `services.tender-stack.useVersionLockedPkgs` defaults to `true`, using this flake's
   pinned `packages.<system>`. Setting it to `false` builds default service
   packages from host `pkgs`, with two exceptions. `blockstream-electrs` always
   builds from this flake's `electrs` input to keep its crate and RocksDB
@@ -141,7 +141,7 @@ and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
 - **VSS signature-auth boundary (`nix/vss-server/module.nix`).** VSS stores
   payloads verbatim and assumes clients (such as `ldk-node`) encrypt values and
   obfuscate keys. The module enforces signature auth alone:
-  - `package` must declare `passthru.lsp.signatureAuth` to assert `sigs` is
+  - `package` must declare `passthru.tender-stack.signatureAuth` to assert `sigs` is
     built. Without `sigs` and a JWT key, `--cfg noop_authorizer` serves
     unauthenticated and commingles storage by store id.
   - On every enabled network, evaluation forbids `VSS_JWT_RSA_PEM` across unit
@@ -176,9 +176,9 @@ and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
   snapshots have no auth and strip node signatures, so clients trust server
   verification and the transport. VSS `/metrics` answers without auth (blocked
   by the proxy allowlist). Electrs' Prometheus monitoring port stays on
-  loopback. `node_exporter` `/metrics` and `/run/lsp-metrics/lsp.prom` have no
+  loopback. `node_exporter` `/metrics` and `/run/tender-stack-metrics/tender-stack.prom` have no
   auth and are readable by any local user, exposing channel counts and balances
-  that `lsp status` hides from unprivileged users.
+  that `tender-stack status` hides from unprivileged users.
 - **Reverse proxy boundaries (`nix/proxy/module.nix`).** Every service vhost is
   TLS-only (`onlySSL = true`), with separate port-80 redirect vhosts when
   `httpRedirect` is on. Backends must be enabled and bound to loopback unless
@@ -193,8 +193,8 @@ and `fullLsp` each enable `services.lsp.status` (`nix/status/module.nix`).
   `PrivateIPC=true`, `LimitCORE=0`, `UMask=0077`, and read-only `/dev`
   including `/dev/shm`, `/dev/mqueue`, and `/dev/hugepages`, plus `/run`
   outside declared `RuntimeDirectory` and `ReadWritePaths`), with five explicit
-  exceptions: `lsp-node-exporter` sets `ProcSubset=all`, `rgs-<net>` sets
-  `UMask=0027`, `regtest-export` sets `UMask=0022`, `lsp-metrics-collect` runs
+  exceptions: `tender-stack-node-exporter` sets `ProcSubset=all`, `rgs-<net>` sets
+  `UMask=0027`, `regtest-export` sets `UMask=0022`, `tender-stack-metrics-collect` runs
   as root with `PrivateTmp`, `ProtectHome`, and `ProtectSystem=full`, and
   `proxy` uses nixpkgs' `services.nginx` unit. Privileged `+` `ExecStartPre`
   commands export `HOME=/var/empty`, and PostgreSQL forces
@@ -278,7 +278,7 @@ drop-in, and point-in-time restores with `--type=time` need
 - **Non-overlapping repositories (`nix/backups.nix`).** POSIX `backup.directory`
   forbids `.` and `..` and fails evaluation if it overlaps `/tmp`, `/var/tmp`,
   `/run`, another cluster's repository, or any enabled service's state or blocks
-  directory (including `/var/lib/private/*`, `lsp-vmagent`, and auto-generated
+  directory (including `/var/lib/private/*`, `tender-stack-vmagent`, and auto-generated
   `ldk-server` RPC password paths).
 - **WAL conversion and disk mounts.** To convert a cluster made with another
   WAL segment size, stop PostgreSQL cleanly, run `pg_resetwal --wal-segsize=1`,
@@ -325,7 +325,7 @@ only at step 4:
    `(umask 077; runuser -u vss-postgresql -- "$PG_BIN/pg_dump" --host=/run/vss-postgresql --dbname=vss --no-owner --no-privileges > /root/vss-migration.sql)`
 3. Stop `vss-postgresql.service` and keep `/var/lib/vss-postgresql` in place
    through step 4.
-4. Switch config to `services.lsp.vss-server.<net>` (keeping port, bind, and
+4. Switch config to `services.tender-stack.vss-server.<net>` (keeping port, bind, and
    firewall, with a fresh `backup.directory`) and run `nixos-rebuild switch`.
    Expect a non-zero exit from the orphan guard.
 5. Stop `vss-server-<net>` and `vss-<net>-postgresql`, move
@@ -443,13 +443,13 @@ network before starting any `vss-server-<net>`.
   `default_server`. `RefreshOnReload = "extensions credentials"` refreshes
   `LoadCredential=` TLS keys on `systemctl reload nginx`. Non-loopback
   `bindAddresses` wait up to 60 s for IPv6 DAD before `nginx -t`.
-- **Status and metrics (`nix/metrics/module.nix`).** `lsp-node-exporter`
+- **Status and metrics (`nix/metrics/module.nix`).** `tender-stack-node-exporter`
   disables `timex` because `adjtimex` sits in `@clock` (`@privileged`).
-  `lsp-vmagent` raises `maxDiskUsagePerUrl` below 512 MiB to its 512 MiB floor
-  and drops oldest samples when full. `lsp status` excludes
-  `lsp-metrics-collect.service` and its timer from `/etc/lsp/status.json` to
+  `tender-stack-vmagent` raises `maxDiskUsagePerUrl` below 512 MiB to its 512 MiB floor
+  and drops oldest samples when full. `tender-stack status` excludes
+  `tender-stack-metrics-collect.service` and its timer from `/etc/tender-stack/status.json` to
   avoid self-referential failures. Stopped collection appears through an ageing
-  `lsp_status_scrape_timestamp_seconds`. `lsp status --check` judges units and
+  `tender_stack_status_scrape_timestamp_seconds`. `tender-stack status --check` judges units and
   monotonic timer triggers, not sync readiness. `dependency_failed_trigger`
   stays until any run of the service completes (scheduled, or manual via
   `systemctl start <service>` after fixing the cause).
@@ -477,7 +477,7 @@ network before starting any `vss-server-<net>`.
 | Regtest | Named `ldk-server` instances for payer, mining to payer | Named instances complicate all `ldk-server` options for one test node. Clients fund via `bitcoind` wallet RPCs. |
 | Proxy | Embedding nginx and ACME in service modules, shared port 80 and 443 blocks, disabling TLS or store TLS keys | Couples services, risks plaintext serving or Esplora URL logging, and exposes private keys. |
 | Hardening | Mounting `/proc` with `hidepid` | Restricts the entire host, which is separate from unit sandboxing. |
-| Status and metrics | `OnFailure=` unit alerting, HTTP listener in `lsp status`, Prometheus server on the host | No local alert consumer exists. `node_exporter` textfile collector serves host and LSP metrics. Storing history on the monitored host fails with that host. |
+| Status and metrics | `OnFailure=` unit alerting, HTTP listener in `tender-stack status`, Prometheus server on the host | No local alert consumer exists. `node_exporter` textfile collector serves host and LSP metrics. Storing history on the monitored host fails with that host. |
 
 ## Open questions
 
@@ -493,6 +493,6 @@ network before starting any `vss-server-<net>`.
 - **Off-LAN TLS and test gaps.** Whether off-LAN Fulcrum, Esplora, or
   `node_exporter` deployments need built-in TLS and auth. Untested VM paths
   include live ACME HTTP-01/DNS-01 issuance.
-- **Health checks on service facts.** Whether `lsp status --check` should fail
+- **Health checks on service facts.** Whether `tender-stack status --check` should fail
   on service facts (such as an Esplora tip lagging `bitcoind`) once a monitor
   exists that can act on them.

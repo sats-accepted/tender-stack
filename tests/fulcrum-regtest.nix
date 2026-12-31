@@ -7,7 +7,7 @@
     { pkgs, ... }:
     {
       imports = [ module ];
-      services.lsp.fulcrum.regtest.enable = true;
+      services.tender-stack.fulcrum.regtest.enable = true;
       environment.systemPackages = [
         (pkgs.writers.writePython3Bin "electrum-call" { } (builtins.readFile ./electrum-call.py))
       ];
@@ -16,9 +16,9 @@
   testScript =
     { nodes, ... }:
     let
-      inherit (nodes.server.services.lsp.bitcoind.regtest) rpc;
+      inherit (nodes.server.services.tender-stack.bitcoind.regtest) rpc;
       bitcoind = nodes.server.services.bitcoind.regtest;
-      inherit (nodes.server.services.lsp.fulcrum.regtest) port;
+      inherit (nodes.server.services.tender-stack.fulcrum.regtest) port;
       call = "electrum-call 127.0.0.1 ${toString port}";
       cli = "runuser -u ${bitcoind.user} -- ${bitcoind.package}/bin/bitcoin-cli -regtest -datadir=${bitcoind.dataDir} -rpcport=${toString rpc.port} -rpccookiefile=${rpc.cookieFile}";
     in

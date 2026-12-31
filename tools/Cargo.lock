@@ -53,42 +53,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "lsp"
-version = "0.1.0"
-dependencies = [
- "clap",
- "lsp-bootstrap",
- "lsp-core",
- "lsp-init",
- "lsp-status",
-]
-
-[[package]]
-name = "lsp-bootstrap"
-version = "0.1.0"
-dependencies = [
- "lsp-core",
-]
-
-[[package]]
-name = "lsp-core"
-version = "0.1.0"
-
-[[package]]
-name = "lsp-init"
-version = "0.1.0"
-dependencies = [
- "lsp-core",
-]
-
-[[package]]
-name = "lsp-status"
-version = "0.1.0"
-dependencies = [
- "lsp-core",
-]
-
-[[package]]
 name = "proc-macro2"
 version = "1.0.112"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -115,6 +79,42 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "tender-stack"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "tender-stack-bootstrap",
+ "tender-stack-core",
+ "tender-stack-init",
+ "tender-stack-status",
+]
+
+[[package]]
+name = "tender-stack-bootstrap"
+version = "0.1.0"
+dependencies = [
+ "tender-stack-core",
+]
+
+[[package]]
+name = "tender-stack-core"
+version = "0.1.0"
+
+[[package]]
+name = "tender-stack-init"
+version = "0.1.0"
+dependencies = [
+ "tender-stack-core",
+]
+
+[[package]]
+name = "tender-stack-status"
+version = "0.1.0"
+dependencies = [
+ "tender-stack-core",
 ]
 
 [[package]]

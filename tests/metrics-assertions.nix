@@ -14,7 +14,7 @@ let
 
   base = extra: {
     imports = [ extra ];
-    services.lsp = {
+    services.tender-stack = {
       status.enable = true;
       metrics.enable = true;
     };
@@ -25,19 +25,20 @@ let
   withVmagent =
     vmagent:
     base {
-      services.lsp.metrics.vmagent = {
+      services.tender-stack.metrics.vmagent = {
         enable = true;
         remoteWrite.url = url;
       }
       // vmagent;
     };
 
-  # The option named first by each failing services.lsp.metrics assertion; other messages may not evaluate while their assertions hold.
+  # The option named first by each failing services.tender-stack.metrics assertion; other messages may not evaluate while their assertions hold.
   failing =
     settings:
     map (a: lib.head (lib.splitString " " a.message)) (
-      lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.metrics" a.message)
-        (configWith settings).assertions
+      lib.filter (
+        a: !a.assertion && lib.hasPrefix "services.tender-stack.metrics" a.message
+      ) (configWith settings).assertions
     );
 
   storeFile = "${builtins.storeDir}/00000000000000000000000000000000-secret";
@@ -51,20 +52,20 @@ let
             lib.setAttrByPath (
               [
                 "services"
-                "lsp"
+                "tender-stack"
                 "metrics"
               ]
               ++ path
             ) value
           )
-        )).services.lsp.metrics
+        )).services.tender-stack.metrics
       ) true
     )).success;
 
   unit = name: config: config.systemd.services.${name}.serviceConfig;
 
   everything = configWith {
-    services.lsp = {
+    services.tender-stack = {
       status.enable = true;
       esplora = {
         mutinynet.enable = true;
@@ -95,16 +96,16 @@ let
     };
   });
 
-  off = configWith { services.lsp.status.enable = true; };
+  off = configWith { services.tender-stack.status.enable = true; };
 
   nodeOnly = configWith (base { });
 
   helpers =
     config:
-    lib.filter (lib.hasPrefix "lsp-") (
+    lib.filter (lib.hasPrefix "tender-stack-") (
       map (d: d.unit)
         (builtins.fromJSON (
-          builtins.unsafeDiscardStringContext config.environment.etc."lsp/status.json".source.text
+          builtins.unsafeDiscardStringContext config.environment.etc."tender-stack/status.json".source.text
         )).daemons
     );
 
@@ -119,7 +120,7 @@ let
   wrong = lib.runTests {
     testOffByDefault = {
       expr = {
-        units = lib.filter (lib.hasPrefix "lsp-") (lib.attrNames off.systemd.services);
+        units = lib.filter (lib.hasPrefix "tender-stack-") (lib.attrNames off.systemd.services);
         helpers = helpers off;
       };
       expected = {
@@ -128,8 +129,8 @@ let
       };
     };
     testNeedsStatus = {
-      expr = failing { services.lsp.metrics.enable = true; };
-      expected = [ "services.lsp.metrics" ];
+      expr = failing { services.tender-stack.metrics.enable = true; };
+      expected = [ "services.tender-stack.metrics" ];
     };
     testDefaultsHold = {
       expr = failing (base { });
@@ -137,29 +138,29 @@ let
     };
     testWideBindNeedsInterfaces = {
       expr = failing (base {
-        services.lsp.metrics.nodeExporter.bind = "0.0.0.0";
+        services.tender-stack.metrics.nodeExporter.bind = "0.0.0.0";
       });
-      expected = [ "services.lsp.metrics.nodeExporter.bind" ];
+      expected = [ "services.tender-stack.metrics.nodeExporter.bind" ];
     };
     testWideBindNeedsFirewall = {
       expr = failing (base {
         networking.firewall.enable = false;
-        services.lsp.metrics.nodeExporter = {
+        services.tender-stack.metrics.nodeExporter = {
           bind = "::";
           firewall.interfaces = [ "lan" ];
         };
       });
-      expected = [ "services.lsp.metrics.nodeExporter.bind" ];
+      expected = [ "services.tender-stack.metrics.nodeExporter.bind" ];
     };
     testLoopbackRefusesInterfaces = {
       expr = failing (base {
-        services.lsp.metrics.nodeExporter.firewall.interfaces = [ "lan" ];
+        services.tender-stack.metrics.nodeExporter.firewall.interfaces = [ "lan" ];
       });
-      expected = [ "services.lsp.metrics.nodeExporter.firewall.interfaces" ];
+      expected = [ "services.tender-stack.metrics.nodeExporter.firewall.interfaces" ];
     };
     testUnmanagedRefusesInterfaces = {
       expr = failing (base {
-        services.lsp.metrics.nodeExporter = {
+        services.tender-stack.metrics.nodeExporter = {
           bind = "192.0.2.1";
           firewall = {
             managed = false;
@@ -167,11 +168,11 @@ let
           };
         };
       });
-      expected = [ "services.lsp.metrics.nodeExporter.firewall.interfaces" ];
+      expected = [ "services.tender-stack.metrics.nodeExporter.firewall.interfaces" ];
     };
     testExternalFirewall = {
       expr = failing (base {
-        services.lsp.metrics.nodeExporter = {
+        services.tender-stack.metrics.nodeExporter = {
           bind = "0.0.0.0";
           firewall.managed = false;
         };
@@ -182,7 +183,7 @@ let
       expr =
         let
           config = configWith (base {
-            services.lsp.metrics.nodeExporter = {
+            services.tender-stack.metrics.nodeExporter = {
               bind = "0.0.0.0";
               firewall.interfaces = [ "lan" ];
             };
@@ -199,9 +200,9 @@ let
     };
     testVmagentNeedsUrl = {
       expr = failing (base {
-        services.lsp.metrics.vmagent.enable = true;
+        services.tender-stack.metrics.vmagent.enable = true;
       });
-      expected = [ "services.lsp.metrics.vmagent" ];
+      expected = [ "services.tender-stack.metrics.vmagent" ];
     };
     testBasicAuthNeedsBoth = {
       expr =
@@ -216,7 +217,7 @@ let
             { username = "writer"; }
             { passwordFile = "/run/secrets/metrics-password"; }
           ];
-      expected = lib.genList (_: [ "services.lsp.metrics.vmagent.remoteWrite.basicAuth" ]) 2;
+      expected = lib.genList (_: [ "services.tender-stack.metrics.vmagent.remoteWrite.basicAuth" ]) 2;
     };
     testOneKindOfAuth = {
       expr = failing (withVmagent {
@@ -229,13 +230,13 @@ let
           };
         };
       });
-      expected = [ "services.lsp.metrics.vmagent.remoteWrite" ];
+      expected = [ "services.tender-stack.metrics.vmagent.remoteWrite" ];
     };
     testLabelNames = {
       expr = failing (withVmagent {
         externalLabels."bad-name" = "x";
       });
-      expected = [ "services.lsp.metrics.vmagent.externalLabels" ];
+      expected = [ "services.tender-stack.metrics.vmagent.externalLabels" ];
     };
     testTypes = {
       expr = {
@@ -272,34 +273,34 @@ let
         everything = helpers everything;
       };
       expected = {
-        nodeOnly = [ "lsp-node-exporter.service" ];
+        nodeOnly = [ "tender-stack-node-exporter.service" ];
         everything = [
-          "lsp-node-exporter.service"
-          "lsp-vmagent.service"
+          "tender-stack-node-exporter.service"
+          "tender-stack-vmagent.service"
         ];
       };
     };
     testMonitoringPorts = {
       expr =
         let
-          ports = config: lib.mapAttrs (_: c: c.monitoringPort) config.services.lsp.esplora;
+          ports = config: lib.mapAttrs (_: c: c.monitoringPort) config.services.tender-stack.esplora;
         in
         {
           on = ports (
             configWith (base {
-              services.lsp.esplora = everyNetwork (_: {
+              services.tender-stack.esplora = everyNetwork (_: {
                 enable = true;
               });
             })
           );
           disabled = ports nodeOnly;
           metricsOff = ports (configWith {
-            services.lsp.esplora.mutinynet.enable = true;
+            services.tender-stack.esplora.mutinynet.enable = true;
           });
           overridden =
             (ports (
               configWith (base {
-                services.lsp.esplora.mutinynet = {
+                services.tender-stack.esplora.mutinynet = {
                   enable = true;
                   monitoringPort = 5000;
                 };
@@ -321,8 +322,8 @@ let
     };
     testCredentials = {
       expr = {
-        bearer = (unit "lsp-vmagent" everything).LoadCredential;
-        basic = (unit "lsp-vmagent" basic).LoadCredential;
+        bearer = (unit "tender-stack-vmagent" everything).LoadCredential;
+        basic = (unit "tender-stack-vmagent" basic).LoadCredential;
       };
       expected = {
         bearer = [ "bearer_token:/run/secrets/metrics-token" ];
@@ -330,23 +331,23 @@ let
       };
     };
     testNoVmagentByDefault = {
-      expr = nodeOnly.systemd.services ? lsp-vmagent;
+      expr = nodeOnly.systemd.services ? tender-stack-vmagent;
       expected = false;
     };
     testStateIsKeptFromBackups = {
-      expr = lib.filter (lib.hasInfix "lsp-vmagent") everything.services.lsp.internal.stateDirectories;
+      expr = lib.filter (lib.hasInfix "tender-stack-vmagent") everything.services.tender-stack.internal.stateDirectories;
       expected = [
-        "/var/lib/lsp-vmagent"
-        "/var/lib/private/lsp-vmagent"
+        "/var/lib/tender-stack-vmagent"
+        "/var/lib/private/tender-stack-vmagent"
       ];
     };
   };
 
-  nodeExec = (unit "lsp-node-exporter" everything).ExecStart;
-  vmagentExec = (unit "lsp-vmagent" everything).ExecStart;
-  basicExec = (unit "lsp-vmagent" basic).ExecStart;
-  collect = (unit "lsp-metrics-collect" everything).ExecStart;
-  manifest = everything.environment.etc."lsp/status.json".source;
+  nodeExec = (unit "tender-stack-node-exporter" everything).ExecStart;
+  vmagentExec = (unit "tender-stack-vmagent" everything).ExecStart;
+  basicExec = (unit "tender-stack-vmagent" basic).ExecStart;
+  collect = (unit "tender-stack-metrics-collect" everything).ExecStart;
+  manifest = everything.environment.etc."tender-stack/status.json".source;
 in
 if wrong != [ ] then
   throw "metrics assertions: ${lib.generators.toPretty { } wrong}"
@@ -362,26 +363,26 @@ else
       mkdir textfile data
       echo secret > secret
       sandboxed() {
-        sed -e "s|/run/lsp-metrics|$PWD/textfile|g" -e "s|/var/lib/lsp-vmagent|$PWD/data|g" \
-          -e "s|/run/credentials/lsp-vmagent.service/[a-z_]*|$PWD/secret|g"
+        sed -e "s|/run/tender-stack-metrics|$PWD/textfile|g" -e "s|/var/lib/tender-stack-vmagent|$PWD/data|g" \
+          -e "s|/run/credentials/tender-stack-vmagent.service/[a-z_]*|$PWD/secret|g"
       }
 
       sandboxed < ${collect} > collect
-      LSP_STATUS_MANIFEST=${manifest} bash collect
-      grep -qx 'lsp_healthy 0' textfile/lsp.prom
-      grep -q 'unit="lsp-node-exporter.service",kind="helper"' textfile/lsp.prom
-      [ "$(stat -c %a textfile/lsp.prom)" = 644 ]
-      [ "$(ls textfile)" = lsp.prom ]
-      cp textfile/lsp.prom before
-      if LSP_STATUS_MANIFEST=/nonexistent bash collect; then exit 1; fi
-      cmp before textfile/lsp.prom
-      [ "$(ls textfile)" = lsp.prom ]
+      TENDER_STACK_STATUS_MANIFEST=${manifest} bash collect
+      grep -qx 'tender_stack_healthy 0' textfile/tender-stack.prom
+      grep -q 'unit="tender-stack-node-exporter.service",kind="helper"' textfile/tender-stack.prom
+      [ "$(stat -c %a textfile/tender-stack.prom)" = 644 ]
+      [ "$(ls textfile)" = tender-stack.prom ]
+      cp textfile/tender-stack.prom before
+      if TENDER_STACK_STATUS_MANIFEST=/nonexistent bash collect; then exit 1; fi
+      cmp before textfile/tender-stack.prom
+      [ "$(ls textfile)" = tender-stack.prom ]
 
       eval "set -- $(echo ${lib.escapeShellArg nodeExec} | sandboxed)"
       # The build sandbox has no /sys, which the host collectors need.
       "$@" --collector.disable-defaults --collector.textfile 2> node.log &
       curl -sSf --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:9100/metrics > served || { cat node.log; exit 1; }
-      grep -qx 'lsp_healthy 0' served
+      grep -qx 'tender_stack_healthy 0' served
       grep -qx 'node_textfile_scrape_error 0' served
       kill %1
 
@@ -392,6 +393,6 @@ else
 
       config=$(grep -o '[^ "=]*-promscrape.yml' <<< ${lib.escapeShellArg vmagentExec})
       jq -c '[.global.external_labels, (.scrape_configs[] | [.job_name, [.static_configs[] | [.labels.network, .targets[0]]]])]' "$config" > got
-      echo '[{"environment":"test"},["node",[[null,"127.0.0.1:9100"]]],["vss-server",[["mutinynet","127.0.0.1:${toString everything.services.lsp.vss-server.mutinynet.port}"]]],["esplora",[["mutinynet","127.0.0.1:4227"],["regtest","127.0.0.1:4228"]]]]' | diff - got
+      echo '[{"environment":"test"},["node",[[null,"127.0.0.1:9100"]]],["vss-server",[["mutinynet","127.0.0.1:${toString everything.services.tender-stack.vss-server.mutinynet.port}"]]],["esplora",[["mutinynet","127.0.0.1:4227"],["regtest","127.0.0.1:4228"]]]]' | diff - got
       touch $out
     ''

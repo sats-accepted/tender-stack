@@ -27,7 +27,7 @@ in
     }:
     {
       imports = [ bitcoindModule ];
-      services.lsp.bitcoind.regtest.enable = true;
+      services.tender-stack.bitcoind.regtest.enable = true;
       virtualisation.memorySize = 2048;
 
       systemd.services = lib.mapAttrs' (

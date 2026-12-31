@@ -19,11 +19,11 @@ let
     types
     ;
 
-  cfg = config.services.lsp.regtest;
+  cfg = config.services.tender-stack.regtest;
   hardening = import ../hardening.nix;
   address = import ../address.nix lib;
-  lsp = config.services.lsp.ldk-server.regtest;
-  vss = config.services.lsp.vss-server.regtest;
+  lsp = config.services.tender-stack.ldk-server.regtest;
+  vss = config.services.tender-stack.vss-server.regtest;
   localTarget =
     c:
     let
@@ -35,7 +35,7 @@ let
     in
     address.formatHostPort host c.port;
   bitcoind = config.services.bitcoind.regtest;
-  inherit (config.services.lsp.bitcoind.regtest) rpc;
+  inherit (config.services.tender-stack.bitcoind.regtest) rpc;
 
   password = "regtest";
   passwordFile = "/etc/regtest/rpc-password";
@@ -121,7 +121,7 @@ let
       rpc_password = "${password}"
     ''
     # A build with LSPS2 service refuses a config without the section; the payer serves none.
-    + optionalString (lsp.package.lsp.lsps2Service or false) ''
+    + optionalString (lsp.package.tender-stack.lsps2Service or false) ''
       [liquidity.lsps2_service]
       advertise_service = false
       channel_opening_fee_ppm = 0
@@ -136,7 +136,10 @@ let
     ''
     # The fork's splice keys make this one required.
     +
-      optionalString ((lsp.package.lsp.lsps2Service or false) && (lsp.package.lsp.lsps2Splice or false))
+      optionalString
+        (
+          (lsp.package.tender-stack.lsps2Service or false) && (lsp.package.tender-stack.lsps2Splice or false)
+        )
         ''
           existing_client_buys = "open"
         ''
@@ -166,7 +169,7 @@ in
 {
   imports = [ ../backups.nix ];
 
-  options.services.lsp.regtest = {
+  options.services.tender-stack.regtest = {
     enable = mkEnableOption "a regtest network from the modules: bitcoind with its wallet, Esplora, the LSP's LDK Server on the LSPS2 schedule from specs/ldk-server-fork.md, a payer LDK Server, RGS and VSS, with fixed public seeds and a fixed public RPC password";
 
     firewall.interfaces = mkOption {
@@ -180,7 +183,7 @@ in
       type = types.listOf (types.strMatching "${ipv4}(/([12]?[0-9]|3[0-2]))?");
       default = [ ];
       example = [ "10.0.2.2" ];
-      description = "IPv4 addresses or subnets bitcoind's RPC accepts besides loopback, as `services.lsp.bitcoind.regtest.rpc.allowFrom`. Needed while `firewall.interfaces` is set.";
+      description = "IPv4 addresses or subnets bitcoind's RPC accepts besides loopback, as `services.tender-stack.bitcoind.regtest.rpc.allowFrom`. Needed while `firewall.interfaces` is set.";
     };
 
     exportDirectory = mkOption {
@@ -197,11 +200,11 @@ in
     assertions = [
       {
         assertion = open == (cfg.rpcAllowFrom != [ ]);
-        message = "services.lsp.regtest.firewall.interfaces and services.lsp.regtest.rpcAllowFrom go together: set both, or neither.";
+        message = "services.tender-stack.regtest.firewall.interfaces and services.tender-stack.regtest.rpcAllowFrom go together: set both, or neither.";
       }
       {
-        assertion = config.services.lsp.rgs.regtest.http.enable;
-        message = "services.lsp.regtest requires services.lsp.rgs.regtest.http.enable to be true: regtest-export waits on rgs-regtest-http.service.";
+        assertion = config.services.tender-stack.rgs.regtest.http.enable;
+        message = "services.tender-stack.regtest requires services.tender-stack.rgs.regtest.http.enable to be true: regtest-export waits on rgs-regtest-http.service.";
       }
     ];
 
@@ -210,7 +213,7 @@ in
     # A fresh chain has no fee estimates, and Core's wallet refuses to send without them or a fallback.
     services.bitcoind.regtest.extraCmdlineOptions = [ "-fallbackfee=0.0001" ];
 
-    services.lsp = {
+    services.tender-stack = {
       internal.stateDirectories = [
         payerDir
         "/var/lib/private/regtest-payer"
@@ -357,9 +360,9 @@ in
             if [ "$(${bitcoinCli} getblockchaininfo | jq .initialblockdownload)" = true ]; then
               ${bitcoinCli} generatetodescriptor 1 'raw(51)' > /dev/null
             fi
-            until curl -gsf http://${localTarget config.services.lsp.esplora.regtest}/blocks/tip/height > /dev/null; do sleep 0.2; done
+            until curl -gsf http://${localTarget config.services.tender-stack.esplora.regtest}/blocks/tip/height > /dev/null; do sleep 0.2; done
             until curl -gsf -o /dev/null http://${localTarget vss}/metrics; do sleep 0.2; done
-            until curl -gs -o /dev/null http://${localTarget config.services.lsp.rgs.regtest}/; do sleep 0.2; done
+            until curl -gs -o /dev/null http://${localTarget config.services.tender-stack.rgs.regtest}/; do sleep 0.2; done
             for node in lsp:/var/lib/ldk-server-regtest:${toString lspGrpc} payer:${payerDir}:${toString ports.payerGrpc}; do
               IFS=: read -r name dir port <<< "$node"
               until [ -s "$dir/tls.crt" ] && [ -s "$dir/regtest/macaroons/admin.macaroon" ]; do sleep 0.2; done

@@ -1,4 +1,4 @@
-# Spec: specs/architecture.md: Fulcrum, one Electrum server per network over services.lsp.bitcoind.
+# Spec: specs/architecture.md: Fulcrum, one Electrum server per network over services.tender-stack.bitcoind.
 {
   config,
   lib,
@@ -28,7 +28,7 @@ let
     types
     ;
 
-  cfg = config.services.lsp.fulcrum;
+  cfg = config.services.tender-stack.fulcrum;
   hardening = import ../hardening.nix;
 
   # Fulcrum's mainnet (50001) and testnet (60001, reused for mutinynet) TCP ports, and electrs' regtest, testnet4 and signet ports (a5e1bd6 src/config.rs:525-531).
@@ -59,7 +59,7 @@ let
         if remote != null then
           address.formatUnbracketedHostPort remote.address remote.port
         else
-          "127.0.0.1:${toString config.services.lsp.bitcoind.${name}.rpc.port}";
+          "127.0.0.1:${toString config.services.tender-stack.bitcoind.${name}.rpc.port}";
     in
     pkgs.writeText "fulcrum-${name}.conf" (
       ''
@@ -69,7 +69,7 @@ let
         peering = false
       ''
       + optionalString (remote == null) ''
-        rpccookie = ${config.services.lsp.bitcoind.${name}.rpc.cookieFile}
+        rpccookie = ${config.services.tender-stack.bitcoind.${name}.rpc.cookieFile}
       ''
       + optionalString (c.dbMem != null) ''
         db_mem = ${toString c.dbMem}
@@ -98,7 +98,7 @@ in
   imports = [
     ../backups.nix
     {
-      options.services.lsp.fulcrum = mapAttrs (
+      options.services.tender-stack.fulcrum = mapAttrs (
         _: network:
         listener.options {
           bindAddress = "IPv4 or IPv6 address Fulcrum's Electrum TCP port listens on.";
@@ -112,13 +112,13 @@ in
     }
   ];
 
-  options.services.lsp.fulcrum = mapAttrs (name: _: {
-    enable = mkEnableOption "Fulcrum, an Electrum server over services.lsp.bitcoind.${name} (enabled with txindex when `bitcoind.remote` is unset)";
+  options.services.tender-stack.fulcrum = mapAttrs (name: _: {
+    enable = mkEnableOption "Fulcrum, an Electrum server over services.tender-stack.bitcoind.${name} (enabled with txindex when `bitcoind.remote` is unset)";
 
     package = mkOption {
       type = types.package;
-      default = config.services.lsp.internal.packages.fulcrum;
-      defaultText = literalMD "this flake's `packages.fulcrum`, or `pkgs.fulcrum` when `services.lsp.useVersionLockedPkgs` is false";
+      default = config.services.tender-stack.internal.packages.fulcrum;
+      defaultText = literalMD "this flake's `packages.fulcrum`, or `pkgs.fulcrum` when `services.tender-stack.useVersionLockedPkgs` is false";
       description = "Fulcrum for ${name}, run as its `bin/Fulcrum`. The default speaks Electrum protocol 1.6, the first with the package broadcast a client on zero-fee commitments needs. A build that does not know one of the keys the module writes ignores it, `peering = false` included.";
     };
 
@@ -134,12 +134,12 @@ in
     bitcoind.remote = remoteBitcoind.option {
       withUser = true;
       withPasswordFile = true;
-      description = "Connect to a remote unpruned txindex bitcoind over HTTP Basic Auth JSON-RPC instead of enabling local `services.lsp.bitcoind.${name}`.";
+      description = "Connect to a remote unpruned txindex bitcoind over HTTP Basic Auth JSON-RPC instead of enabling local `services.tender-stack.bitcoind.${name}`.";
     };
   }) networks;
 
   config = {
-    services.lsp.bitcoind = mapAttrs (_: _: {
+    services.tender-stack.bitcoind = mapAttrs (_: _: {
       enable = true;
       txindex = true;
     }) localEnabled;
@@ -165,7 +165,9 @@ in
             # Not getExe: a custom package need not set meta.mainProgram, and its pname may be lowercase.
             ExecStart = if isRemote then remoteStart name else "${c.package}/bin/Fulcrum ${configFile name}";
             DynamicUser = true;
-            SupplementaryGroups = optionals (!isRemote) [ config.services.lsp.bitcoind.${name}.rpc.group ];
+            SupplementaryGroups = optionals (!isRemote) [
+              config.services.tender-stack.bitcoind.${name}.rpc.group
+            ];
             StateDirectory = stateDir name;
             StateDirectoryMode = "0700";
             Restart = "on-failure";
@@ -188,7 +190,7 @@ in
       mapAttrsToList (name: _: listener.rules cfg.${name}) enabled
     );
 
-    services.lsp.internal.stateDirectories = concatMap (name: [
+    services.tender-stack.internal.stateDirectories = concatMap (name: [
       "/var/lib/${stateDir name}"
       (privateDir name)
     ]) (attrNames enabled);
@@ -198,7 +200,7 @@ in
       listener.assertions {
         cfg = cfg.${name};
         firewallEnabled = config.networking.firewall.enable;
-        path = "services.lsp.fulcrum.${name}";
+        path = "services.tender-stack.fulcrum.${name}";
         server = "Fulcrum";
       }
       ++ [
@@ -212,7 +214,7 @@ in
               in
               under "/var/lib/${stateDir name}" || hasPrefix "${privateDir name}/" fs.mountPoint
             ) (attrValues config.fileSystems));
-          message = "services.lsp.fulcrum.${name}: fileSystems mounts /var/lib/${stateDir name}, ${privateDir name}'s contents, or a path below either: mount ${privateDir name} itself instead.";
+          message = "services.tender-stack.fulcrum.${name}: fileSystems mounts /var/lib/${stateDir name}, ${privateDir name}'s contents, or a path below either: mount ${privateDir name} itself instead.";
         }
       ]
     ) (attrNames enabled);

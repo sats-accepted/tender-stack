@@ -1,10 +1,10 @@
-# Spec: specs/deployment-and-bootstrap.md: the typed schema of lsp.toml and the cross-field rules its types cannot state.
+# Spec: specs/deployment-and-bootstrap.md: the typed schema of tender-stack.toml and the cross-field rules its types cannot state.
 { lib, options }:
 let
   inherit (lib) mkOption optional types;
 
   address = import ../address.nix lib;
-  service = options.services.lsp;
+  service = options.services.tender-stack;
   server = service.ldk-server.regtest;
   inherit (service) metrics proxy;
   inherit (metrics) vmagent;
@@ -174,7 +174,7 @@ in
       isNode = isPrivate || profile == "routing-node";
       isFull = profile == "full-lsp";
 
-      rule = broken: message: optional broken "lsp.toml: ${message}";
+      rule = broken: message: optional broken "tender-stack.toml: ${message}";
       walletOnly =
         name:
         rule (isNode && d.${name} != null)

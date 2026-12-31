@@ -1,4 +1,4 @@
-# Spec: specs/deployment-and-bootstrap.md: lsp status, one read-only command over the enabled services' units and state.
+# Spec: specs/deployment-and-bootstrap.md: tender-stack status, one read-only command over the enabled services' units and state.
 {
   config,
   lib,
@@ -17,11 +17,11 @@ let
     optionals
     ;
 
-  cfg = config.services.lsp.status;
-  lsp = config.services.lsp;
+  cfg = config.services.tender-stack.status;
+  stack = config.services.tender-stack;
   address = import ../address.nix lib;
 
-  enabled = service: filterAttrs (_: c: c.enable) lsp.${service};
+  enabled = service: filterAttrs (_: c: c.enable) stack.${service};
 
   # The running system's wrappers, which each service installs.
   bin = name: "/run/current-system/sw/bin/${name}";
@@ -68,11 +68,11 @@ let
     ++ perNetwork "ldk-server" (
       net: _: [ (daemon "ldk-server" net "ldk-server-${net}" { cli = bin "ldk-server-cli-${net}"; }) ]
     )
-    ++ optional (lsp.proxy.enable or false) (helper "nginx")
-    # lsp-metrics-collect runs this report, so watching it would report its own failure as the host's.
-    ++ optional (lsp.metrics.enable or false) (helper "lsp-node-exporter")
-    ++ optional ((lsp.metrics.enable or false) && (lsp.metrics.vmagent.enable or false)) (
-      helper "lsp-vmagent"
+    ++ optional (stack.proxy.enable or false) (helper "nginx")
+    # tender-stack-metrics-collect runs this report, so watching it would report its own failure as the host's.
+    ++ optional (stack.metrics.enable or false) (helper "tender-stack-node-exporter")
+    ++ optional ((stack.metrics.enable or false) && (stack.metrics.vmagent.enable or false)) (
+      helper "tender-stack-vmagent"
     );
 
   pair = unit: {
@@ -93,7 +93,7 @@ let
       net: c: backupPairs "rgs-${net}-postgresql" c ++ [ (pair "rgs-${net}-freshness-check") ]
     );
 
-  proxyOn = lsp.proxy.enable or false;
+  proxyOn = stack.proxy.enable or false;
 
   pairingNetworks = lib.sort (a: b: a < b) (
     lib.unique (
@@ -111,29 +111,29 @@ let
   pairingEntry =
     net:
     let
-      esploraCfg = lsp.esplora.${net} or { enable = false; };
-      vssCfg = lsp.vss-server.${net} or { enable = false; };
-      rgsCfg = lsp.rgs.${net} or { enable = false; };
-      ldkCfg = lsp.ldk-server.${net} or { enable = false; };
+      esploraCfg = stack.esplora.${net} or { enable = false; };
+      vssCfg = stack.vss-server.${net} or { enable = false; };
+      rgsCfg = stack.rgs.${net} or { enable = false; };
+      ldkCfg = stack.ldk-server.${net} or { enable = false; };
       esplora =
         if !esploraCfg.enable then
           null
-        else if proxyOn && (lsp.proxy.esplora.${net}.enable or false) then
-          "https://${lsp.proxy.esplora.${net}.domain}"
+        else if proxyOn && (stack.proxy.esplora.${net}.enable or false) then
+          "https://${stack.proxy.esplora.${net}.domain}"
         else
           "http://${address.localTarget esploraCfg}";
       vss =
         if !vssCfg.enable then
           null
-        else if proxyOn && (lsp.proxy.vss.${net}.enable or false) then
-          "https://${lsp.proxy.vss.${net}.domain}/vss"
+        else if proxyOn && (stack.proxy.vss.${net}.enable or false) then
+          "https://${stack.proxy.vss.${net}.domain}/vss"
         else
           "http://${address.localTarget vssCfg}/vss";
       rgs =
         if !rgsCfg.enable then
           null
-        else if proxyOn && (lsp.proxy.rgs.${net}.enable or false) then
-          "https://${lsp.proxy.rgs.${net}.domain}/snapshot/v2"
+        else if proxyOn && (stack.proxy.rgs.${net}.enable or false) then
+          "https://${stack.proxy.rgs.${net}.domain}/snapshot/v2"
         else if rgsCfg.http.enable then
           "http://${address.localTarget rgsCfg}/snapshot/v2"
         else
@@ -170,13 +170,15 @@ let
 
 in
 {
-  options.services.lsp.status.enable =
-    mkEnableOption "`lsp status`, which reports the enabled services' unit health and state";
+  options.services.tender-stack.status.enable =
+    mkEnableOption "`tender-stack status`, which reports the enabled services' unit health and state";
 
   config = mkIf cfg.enable {
     environment = {
-      etc."lsp/status.json".source = pkgs.writeText "lsp-status.json" (builtins.toJSON manifest);
-      systemPackages = [ lsp.internal.packages.lsp ];
+      etc."tender-stack/status.json".source = pkgs.writeText "tender-stack-status.json" (
+        builtins.toJSON manifest
+      );
+      systemPackages = [ stack.internal.packages.tender-stack ];
     };
   };
 }

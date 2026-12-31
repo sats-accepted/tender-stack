@@ -46,7 +46,7 @@ rustPlatform.buildRustPackage {
   # build.rs falls back to it outside a git checkout; it ends up in `--version`.
   env.GIT_HASH = src.rev;
 
-  passthru.lsp = { inherit lsps2Service lsps2Splice; };
+  passthru.tender-stack = { inherit lsps2Service lsps2Splice; };
 
   meta = {
     description =

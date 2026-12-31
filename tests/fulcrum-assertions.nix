@@ -9,19 +9,19 @@ let
     (evalNixos [
       module
       {
-        services.lsp.fulcrum.mutinynet.enable = true;
+        services.tender-stack.fulcrum.mutinynet.enable = true;
         system.stateVersion = lib.trivial.release;
       }
       settings
     ]).config;
 
-  # The option named first by each services.lsp.fulcrum assertion that fails.
+  # The option named first by each services.tender-stack.fulcrum assertion that fails.
   # Conditions first: other modules' messages may not evaluate while their assertions hold.
   failing =
     settings:
     map (a: lib.head (lib.splitString " " a.message)) (
       lib.filter (
-        a: !a.assertion && lib.hasPrefix "services.lsp.fulcrum." a.message
+        a: !a.assertion && lib.hasPrefix "services.tender-stack.fulcrum." a.message
       ) (configWith settings).assertions
     );
 
@@ -32,7 +32,7 @@ let
     testExecStart = {
       expr =
         lib.hasPrefix "${stand-in}/bin/Fulcrum "
-          (configWith { services.lsp.fulcrum.mutinynet.package = stand-in; })
+          (configWith { services.tender-stack.fulcrum.mutinynet.package = stand-in; })
           .systemd.services.fulcrum-mutinynet.serviceConfig.ExecStart;
       expected = true;
     };
@@ -43,18 +43,18 @@ let
     testBeyondLoopbackWithoutFirewall = {
       expr = failing {
         # RFC 5737's documentation range: any address outside 127/8 counts.
-        services.lsp.fulcrum.mutinynet.bindAddress = "192.0.2.1";
+        services.tender-stack.fulcrum.mutinynet.bindAddress = "192.0.2.1";
         networking.firewall.enable = false;
       };
-      expected = [ "services.lsp.fulcrum.mutinynet.bindAddress" ];
+      expected = [ "services.tender-stack.fulcrum.mutinynet.bindAddress" ];
     };
     testInterfaceOnLoopback = {
-      expr = failing { services.lsp.fulcrum.mutinynet.firewall.interfaces = [ "eth1" ]; };
-      expected = [ "services.lsp.fulcrum.mutinynet.firewall.interfaces" ];
+      expr = failing { services.tender-stack.fulcrum.mutinynet.firewall.interfaces = [ "eth1" ]; };
+      expected = [ "services.tender-stack.fulcrum.mutinynet.firewall.interfaces" ];
     };
     testInterfaceBeyondLoopback = {
       expr = failing {
-        services.lsp.fulcrum.mutinynet = {
+        services.tender-stack.fulcrum.mutinynet = {
           bindAddress = "0.0.0.0";
           firewall.interfaces = [ "eth1" ];
         };
@@ -63,7 +63,7 @@ let
     };
     testUnmanagedFirewall = {
       expr = failing {
-        services.lsp.fulcrum.mutinynet = {
+        services.tender-stack.fulcrum.mutinynet = {
           bindAddress = "::";
           firewall.managed = false;
         };
@@ -79,7 +79,7 @@ let
           options = [ "bind" ];
         };
       };
-      expected = [ "services.lsp.fulcrum.mutinynet:" ];
+      expected = [ "services.tender-stack.fulcrum.mutinynet:" ];
     };
     testMountBelowSymlink = {
       expr = failing {
@@ -89,7 +89,7 @@ let
           options = [ "bind" ];
         };
       };
-      expected = [ "services.lsp.fulcrum.mutinynet:" ];
+      expected = [ "services.tender-stack.fulcrum.mutinynet:" ];
     };
     testMountBelowPrivate = {
       expr = failing {
@@ -99,7 +99,7 @@ let
           options = [ "bind" ];
         };
       };
-      expected = [ "services.lsp.fulcrum.mutinynet:" ];
+      expected = [ "services.tender-stack.fulcrum.mutinynet:" ];
     };
     testMountPointNotName = {
       expr = failing {
@@ -110,7 +110,7 @@ let
           options = [ "bind" ];
         };
       };
-      expected = [ "services.lsp.fulcrum.mutinynet:" ];
+      expected = [ "services.tender-stack.fulcrum.mutinynet:" ];
     };
     testMountOverPrivate = {
       expr = failing {
@@ -138,7 +138,7 @@ let
         let
           cfg = configWith { };
         in
-        lib.mapAttrs (_: n: n.port) cfg.services.lsp.fulcrum;
+        lib.mapAttrs (_: n: n.port) cfg.services.tender-stack.fulcrum;
       expected = {
         mainnet = 50001;
         mutinynet = 60001;
@@ -151,7 +151,7 @@ let
       expr =
         let
           cfg = configWith {
-            services.lsp.fulcrum.mutinynet.bitcoind.remote = {
+            services.tender-stack.fulcrum.mutinynet.bitcoind.remote = {
               address = "fd00::1";
               port = 38332;
               user = "fulcrum-remote";
@@ -161,7 +161,7 @@ let
           svc = cfg.systemd.services.fulcrum-mutinynet;
         in
         {
-          localBitcoindEnabled = cfg.services.lsp.bitcoind.mutinynet.enable;
+          localBitcoindEnabled = cfg.services.tender-stack.bitcoind.mutinynet.enable;
           inherit (svc) wants after;
           groups = svc.serviceConfig.SupplementaryGroups;
           credential = svc.serviceConfig.LoadCredential;
@@ -185,14 +185,14 @@ let
               let
                 x =
                   (configWith {
-                    services.lsp.fulcrum.mutinynet.bitcoind.remote = {
+                    services.tender-stack.fulcrum.mutinynet.bitcoind.remote = {
                       address = "fd00::1";
                       port = 38332;
                       user = "fulcrum-remote";
                       passwordFile = "/run/secrets/fulcrum-rpc-password";
                     }
                     // overrides;
-                  }).services.lsp.fulcrum.mutinynet.bitcoind.remote;
+                  }).services.tender-stack.fulcrum.mutinynet.bitcoind.remote;
               in
               builtins.deepSeq x x
             )).success;
@@ -224,12 +224,12 @@ let
     };
   };
   ipv6Conf = builtins.elemAt (lib.splitString " "
-    (configWith { services.lsp.fulcrum.mutinynet.bindAddress = "::1"; })
+    (configWith { services.tender-stack.fulcrum.mutinynet.bindAddress = "::1"; })
     .systemd.services.fulcrum-mutinynet.serviceConfig.ExecStart
   ) 1;
   remoteStart =
     (configWith {
-      services.lsp.fulcrum.mutinynet.bitcoind.remote = {
+      services.tender-stack.fulcrum.mutinynet.bitcoind.remote = {
         address = "fd00::1";
         port = 38332;
         user = "fulcrum-remote";

@@ -36,14 +36,14 @@ let
     unique
     ;
 
-  cfg = config.services.lsp.bitcoind;
+  cfg = config.services.tender-stack.bitcoind;
   hardening = import ../hardening.nix;
   address = import ../address.nix lib;
   listener = import ../listener.nix lib;
   notify = getExe' config.systemd.package "systemd-notify";
 
   # `chain`: the flag bitcoind and bitcoin-cli share.
-  # `requires`: the capabilities a network's package must declare in passthru.lsp, and why.
+  # `requires`: the capabilities a network's package must declare in passthru.tender-stack, and why.
   networks = {
     mainnet = {
       package = "bitcoind";
@@ -293,20 +293,20 @@ in
 {
   imports = [ ../backups.nix ];
 
-  options.services.lsp.bitcoind = mapAttrs (name: network: {
+  options.services.tender-stack.bitcoind = mapAttrs (name: network: {
     enable = mkEnableOption "bitcoind following ${name}, outbound peers only by default (opt-in inbound P2P via `p2p.listen`), RPC on loopback (Core's default)";
 
     package = mkOption {
       type = types.package;
-      default = config.services.lsp.internal.packages.${network.package};
-      defaultText = literalMD "this flake's `packages.${network.package}`, or built from `pkgs` when `services.lsp.useVersionLockedPkgs` is false";
+      default = config.services.tender-stack.internal.packages.${network.package};
+      defaultText = literalMD "this flake's `packages.${network.package}`, or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false";
       description = concatStringsSep " " (
         [
-          "Bitcoin Core for ${name}. The default is ${network.carries}. Unless a package declares `passthru.lsp.noWallet` or `wallet` is on, the unit passes `-disablewallet`, so Core loads no wallet and serves no wallet RPC."
+          "Bitcoin Core for ${name}. The default is ${network.carries}. Unless a package declares `passthru.tender-stack.noWallet` or `wallet` is on, the unit passes `-disablewallet`, so Core loads no wallet and serves no wallet RPC."
         ]
         ++ mapAttrsToList (
           capability: why:
-          "While ${name} is enabled, evaluation fails for a package that does not declare `passthru.lsp.${capability}`: ${why}."
+          "While ${name} is enabled, evaluation fails for a package that does not declare `passthru.tender-stack.${capability}`: ${why}."
         ) network.requires
       );
     };
@@ -467,7 +467,7 @@ in
   }) networks;
 
   config = {
-    services.lsp.internal.stateDirectories = concatMap (
+    services.tender-stack.internal.stateDirectories = concatMap (
       name: [ config.services.bitcoind.${name}.dataDir ] ++ blocksDirs name
     ) (attrNames enabled);
 
@@ -504,7 +504,7 @@ in
         ++ whitelists cfg.${name}.rpc.users
         ++ binds cfg.${name}.rpc
         ++ optional (
-          !cfg.${name}.wallet && cfg.${name}.package.lsp.noWallet or false != true
+          !cfg.${name}.wallet && cfg.${name}.package.tender-stack.noWallet or false != true
         ) "-disablewallet";
     }) enabled;
 
@@ -528,53 +528,53 @@ in
         bindsBeyondLoopback = p2p.bind == [ ] || any (a: !address.isLoopback a) p2p.bind;
       in
       mapAttrsToList (capability: why: {
-        assertion = package.lsp.${capability} or false == true;
-        message = "services.lsp.bitcoind.${name}.package does not declare passthru.lsp.${capability}, and ${why}: use packages.${networks.${name}.package}, or a build that has it and declares it.";
+        assertion = package.tender-stack.${capability} or false == true;
+        message = "services.tender-stack.bitcoind.${name}.package does not declare passthru.tender-stack.${capability}, and ${why}: use packages.${networks.${name}.package}, or a build that has it and declares it.";
       }) networks.${name}.requires
       ++ concatMap (user: [
         {
           assertion = builtins.match "[A-Za-z0-9_-]+" user != null && user != "__cookie__";
-          message = "services.lsp.bitcoind.${name}.rpc.users names ${user}: a name takes letters, digits, _ and - alone, and __cookie__ is the cookie's.";
+          message = "services.tender-stack.bitcoind.${name}.rpc.users names ${user}: a name takes letters, digits, _ and - alone, and __cookie__ is the cookie's.";
         }
         {
           assertion = (rpc.users.${user}.passwordHMAC == null) != (rpc.users.${user}.passwordFile == null);
-          message = "services.lsp.bitcoind.${name}.rpc.users.${user} takes passwordHMAC or passwordFile: set exactly one.";
+          message = "services.tender-stack.bitcoind.${name}.rpc.users.${user} takes passwordHMAC or passwordFile: set exactly one.";
         }
       ]) (attrNames rpc.users)
       ++ [
         {
-          assertion = !(c.wallet && package.lsp.noWallet or false == true);
-          message = "services.lsp.bitcoind.${name}.wallet is on, but package declares passthru.lsp.noWallet, a build without the wallet: set package to a build with it that ${name} accepts, such as packages.${networks.${name}.package} rebuilt with the wallet, or turn wallet off.";
+          assertion = !(c.wallet && package.tender-stack.noWallet or false == true);
+          message = "services.tender-stack.bitcoind.${name}.wallet is on, but package declares passthru.tender-stack.noWallet, a build without the wallet: set package to a build with it that ${name} accepts, such as packages.${networks.${name}.package} rebuilt with the wallet, or turn wallet off.";
         }
         {
           # Core ignores -rpcbind without -rpcallowip, and admits sources it cannot be reached from otherwise.
           assertion = (rpc.bind == [ ]) == (rpc.allowFrom == [ ]);
-          message = "services.lsp.bitcoind.${name}.rpc.bind and services.lsp.bitcoind.${name}.rpc.allowFrom go together: set both, or neither.";
+          message = "services.tender-stack.bitcoind.${name}.rpc.bind and services.tender-stack.bitcoind.${name}.rpc.allowFrom go together: set both, or neither.";
         }
         {
           assertion = p2p.listen || p2p.firewall.interfaces == [ ];
-          message = "services.lsp.bitcoind.${name}.p2p.firewall.interfaces names interfaces, but p2p.listen is off: enable p2p.listen or clear p2p.firewall.interfaces.";
+          message = "services.tender-stack.bitcoind.${name}.p2p.firewall.interfaces names interfaces, but p2p.listen is off: enable p2p.listen or clear p2p.firewall.interfaces.";
         }
         {
           assertion = p2p.listen || p2p.bind == [ ];
-          message = "services.lsp.bitcoind.${name}.p2p.bind sets addresses, but p2p.listen is off (Core refuses -bind with -listen=0): enable p2p.listen or clear p2p.bind.";
+          message = "services.tender-stack.bitcoind.${name}.p2p.bind sets addresses, but p2p.listen is off (Core refuses -bind with -listen=0): enable p2p.listen or clear p2p.bind.";
         }
         {
           assertion =
             !p2p.listen || !p2p.firewall.managed || !bindsBeyondLoopback || config.networking.firewall.enable;
-          message = "services.lsp.bitcoind.${name}.p2p.listen binds beyond loopback while networking.firewall.enable is off: enable the NixOS firewall, bind loopback only, or set p2p.firewall.managed = false.";
+          message = "services.tender-stack.bitcoind.${name}.p2p.listen binds beyond loopback while networking.firewall.enable is off: enable the NixOS firewall, bind loopback only, or set p2p.firewall.managed = false.";
         }
         {
           assertion = p2p.firewall.managed || p2p.firewall.interfaces == [ ];
-          message = "services.lsp.bitcoind.${name}.p2p.firewall.interfaces cannot be set while p2p.firewall.managed is false: clear p2p.firewall.interfaces or set p2p.firewall.managed = true.";
+          message = "services.tender-stack.bitcoind.${name}.p2p.firewall.interfaces cannot be set while p2p.firewall.managed is false: clear p2p.firewall.interfaces or set p2p.firewall.managed = true.";
         }
         {
           assertion = p2p.firewall.interfaces == [ ] || bindsBeyondLoopback;
-          message = "services.lsp.bitcoind.${name}.p2p.firewall.interfaces names interfaces, but p2p.bind is loopback only: bind a non-loopback address (or leave p2p.bind empty) or clear p2p.firewall.interfaces.";
+          message = "services.tender-stack.bitcoind.${name}.p2p.firewall.interfaces names interfaces, but p2p.bind is loopback only: bind a non-loopback address (or leave p2p.bind empty) or clear p2p.firewall.interfaces.";
         }
         {
           assertion = !(c.prune != null && c.txindex);
-          message = "services.lsp.bitcoind.${name}.prune cannot be enabled with txindex (Bitcoin Core rejects -prune with -txindex): unset prune, or disable txindex (and services.lsp.fulcrum.${name}, which enables txindex).";
+          message = "services.tender-stack.bitcoind.${name}.prune cannot be enabled with txindex (Bitcoin Core rejects -prune with -txindex): unset prune, or disable txindex (and services.tender-stack.fulcrum.${name}, which enables txindex).";
         }
       ]
     ) (attrNames enabled);

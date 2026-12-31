@@ -27,14 +27,14 @@ in
     }:
     let
       bitcoind = config.services.bitcoind.regtest;
-      inherit (config.services.lsp.bitcoind.regtest) rpc;
+      inherit (config.services.tender-stack.bitcoind.regtest) rpc;
       bitcoin-cli = pkgs.writeShellScript "bitcoin-cli" ''
         exec ${bitcoind.package}/bin/bitcoin-cli -rpccookiefile=${rpc.cookieFile} "$@"
       '';
     in
     {
       imports = [ module ];
-      services.lsp.rgs.regtest = {
+      services.tender-stack.rgs.regtest = {
         enable = true;
         peers = [ "${nodes.alice.id}@127.0.0.1:${toString nodes.alice.port}" ];
         backup = {
@@ -42,7 +42,7 @@ in
           directory = "/var/backups/rgs-regtest-postgresql";
         };
       };
-      specialisation.noHttp.configuration.services.lsp.rgs.regtest.http.enable = false;
+      specialisation.noHttp.configuration.services.tender-stack.rgs.regtest.http.enable = false;
       virtualisation.memorySize = 2048;
       systemd.services = {
         # A tenth of journald's default: one unfiltered generation would be suppressed.

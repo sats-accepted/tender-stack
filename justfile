@@ -29,8 +29,8 @@ pre-commit:
     ./checks/repo-hygiene.sh
     shellcheck .githooks/pre-commit .githooks/commit-msg checks/repo-hygiene.sh
 
-    export LSP_TEMPLATE_DIR="$PWD/templates/default"
-    export LSP_SKILL_PATH="$PWD/skills/deploy-lsp/SKILL.md"
+    export TENDER_STACK_TEMPLATE_DIR="$PWD/templates/default"
+    export TENDER_STACK_SKILL_PATH="$PWD/skills/deploy-tender-stack/SKILL.md"
     cargo fmt --manifest-path tools/Cargo.toml --all --check
     cargo clippy --manifest-path tools/Cargo.toml --workspace --locked --all-targets -- -D warnings
     cargo test --manifest-path tools/Cargo.toml --workspace --locked

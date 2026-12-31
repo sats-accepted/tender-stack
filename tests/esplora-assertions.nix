@@ -9,19 +9,19 @@ let
     (evalNixos [
       module
       {
-        services.lsp.esplora.mutinynet.enable = true;
+        services.tender-stack.esplora.mutinynet.enable = true;
         system.stateVersion = lib.trivial.release;
       }
       settings
     ]).config;
 
-  # The option named first by each services.lsp.esplora assertion that fails.
+  # The option named first by each services.tender-stack.esplora assertion that fails.
   # Conditions first: other modules' messages may not evaluate while their assertions hold.
   failing =
     settings:
     map (a: lib.head (lib.splitString " " a.message)) (
       lib.filter (
-        a: !a.assertion && lib.hasPrefix "services.lsp.esplora." a.message
+        a: !a.assertion && lib.hasPrefix "services.tender-stack.esplora." a.message
       ) (configWith settings).assertions
     );
 
@@ -29,8 +29,8 @@ let
   args = network: settings: lib.tail (lib.splitString " " (unit network settings).ExecStart);
 
   only = network: {
-    services.lsp.esplora.mutinynet.enable = lib.mkForce false;
-    services.lsp.esplora.${network}.enable = true;
+    services.tender-stack.esplora.mutinynet.enable = lib.mkForce false;
+    services.tender-stack.esplora.${network}.enable = true;
   };
   mainnet = only "mainnet";
   regtest = only "regtest";
@@ -44,7 +44,7 @@ let
       expr =
         lib.hasPrefix "${stand-in}/bin/electrs "
           (unit "mutinynet" {
-            services.lsp.esplora.mutinynet.package = stand-in;
+            services.tender-stack.esplora.mutinynet.package = stand-in;
           }).ExecStart;
       expected = true;
     };
@@ -66,7 +66,7 @@ let
     testFullModeDirectory = {
       expr =
         let
-          settings.services.lsp.esplora.mutinynet.lightMode = false;
+          settings.services.tender-stack.esplora.mutinynet.lightMode = false;
         in
         {
           lightmode = lib.elem "--lightmode" (args "mutinynet" settings);
@@ -140,12 +140,12 @@ let
       ];
     };
     testTurnsOnBitcoind = {
-      expr = (configWith { }).services.lsp.bitcoind.mutinynet.enable;
+      expr = (configWith { }).services.tender-stack.bitcoind.mutinynet.enable;
       expected = true;
     };
     testPrunedBitcoindFails = {
-      expr = failing { services.lsp.bitcoind.mutinynet.prune = 550; };
-      expected = [ "services.lsp.esplora.mutinynet" ];
+      expr = failing { services.tender-stack.bitcoind.mutinynet.prune = 550; };
+      expected = [ "services.tender-stack.esplora.mutinynet" ];
     };
     testLoopbackWithoutFirewall = {
       expr = failing { networking.firewall.enable = false; };
@@ -154,19 +154,19 @@ let
     testBeyondLoopbackWithoutFirewall = {
       expr = failing {
         # RFC 5737's documentation range: any address outside 127/8 counts.
-        services.lsp.esplora.mutinynet.bindAddress = "192.0.2.1";
+        services.tender-stack.esplora.mutinynet.bindAddress = "192.0.2.1";
         networking.firewall.enable = false;
       };
-      expected = [ "services.lsp.esplora.mutinynet.bindAddress" ];
+      expected = [ "services.tender-stack.esplora.mutinynet.bindAddress" ];
     };
     testInterfaceOnLoopback = {
-      expr = failing { services.lsp.esplora.mutinynet.firewall.interfaces = [ "eth1" ]; };
-      expected = [ "services.lsp.esplora.mutinynet.firewall.interfaces" ];
+      expr = failing { services.tender-stack.esplora.mutinynet.firewall.interfaces = [ "eth1" ]; };
+      expected = [ "services.tender-stack.esplora.mutinynet.firewall.interfaces" ];
     };
     testInterfaceBeyondLoopback = {
       expr =
         let
-          settings.services.lsp.esplora.mutinynet = {
+          settings.services.tender-stack.esplora.mutinynet = {
             bindAddress = "0.0.0.0";
             firewall.interfaces = [ "eth1" ];
           };
@@ -182,7 +182,7 @@ let
     };
     testUnmanagedFirewall = {
       expr = failing {
-        services.lsp.esplora.mutinynet = {
+        services.tender-stack.esplora.mutinynet = {
           bindAddress = "::";
           firewall.managed = false;
         };
@@ -192,7 +192,7 @@ let
     };
     testIpv6HttpAddr = {
       expr = lib.elem "--http-addr=[::1]:3003" (
-        args "mutinynet" { services.lsp.esplora.mutinynet.bindAddress = "::1"; }
+        args "mutinynet" { services.tender-stack.esplora.mutinynet.bindAddress = "::1"; }
       );
       expected = true;
     };
@@ -204,7 +204,7 @@ let
           options = [ "bind" ];
         };
       };
-      expected = [ "services.lsp.esplora.mutinynet:" ];
+      expected = [ "services.tender-stack.esplora.mutinynet:" ];
     };
     testMountBelowSymlink = {
       expr = failing {
@@ -214,7 +214,7 @@ let
           options = [ "bind" ];
         };
       };
-      expected = [ "services.lsp.esplora.mutinynet:" ];
+      expected = [ "services.tender-stack.esplora.mutinynet:" ];
     };
     testMountBelowPrivate = {
       expr = failing {
@@ -224,7 +224,7 @@ let
           options = [ "bind" ];
         };
       };
-      expected = [ "services.lsp.esplora.mutinynet:" ];
+      expected = [ "services.tender-stack.esplora.mutinynet:" ];
     };
     testMountPointNotName = {
       expr = failing {
@@ -235,7 +235,7 @@ let
           options = [ "bind" ];
         };
       };
-      expected = [ "services.lsp.esplora.mutinynet:" ];
+      expected = [ "services.tender-stack.esplora.mutinynet:" ];
     };
     testMountOverPrivate = {
       expr = failing {
@@ -250,7 +250,7 @@ let
     testMonitoringAndRocksDbFlags = {
       expr =
         let
-          settings.services.lsp.esplora.mutinynet = {
+          settings.services.tender-stack.esplora.mutinynet = {
             bindAddress = "0.0.0.0";
             firewall.interfaces = [ "eth1" ];
             monitoringPort = 4224;
@@ -294,42 +294,43 @@ let
           esploraMsgs =
             extra:
             map (a: a.message) (
-              lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.esplora." a.message)
-                (configWith extra).assertions
+              lib.filter (
+                a: !a.assertion && lib.hasPrefix "services.tender-stack.esplora." a.message
+              ) (configWith extra).assertions
             );
         in
         {
           sameNetworkPort = esploraMsgs {
-            services.lsp.esplora.mutinynet.monitoringPort = 3003;
+            services.tender-stack.esplora.mutinynet.monitoringPort = 3003;
           };
           crossNetworkPort = esploraMsgs {
-            services.lsp.esplora.mainnet.enable = true;
-            services.lsp.esplora.mutinynet.monitoringPort = 3000;
+            services.tender-stack.esplora.mainnet.enable = true;
+            services.tender-stack.esplora.mutinynet.monitoringPort = 3000;
           };
           crossNetworkMonitoring = esploraMsgs {
-            services.lsp.esplora.mainnet = {
+            services.tender-stack.esplora.mainnet = {
               enable = true;
               monitoringPort = 4224;
             };
-            services.lsp.esplora.mutinynet.monitoringPort = 4224;
+            services.tender-stack.esplora.mutinynet.monitoringPort = 4224;
           };
           distinctMonitoring = esploraMsgs {
-            services.lsp.esplora.mainnet = {
+            services.tender-stack.esplora.mainnet = {
               enable = true;
               monitoringPort = 4224;
             };
-            services.lsp.esplora.mutinynet.monitoringPort = 4225;
+            services.tender-stack.esplora.mutinynet.monitoringPort = 4225;
           };
         };
       expected = {
         sameNetworkPort = [
-          "services.lsp.esplora.mutinynet.monitoringPort (3003) collides with services.lsp.esplora.mutinynet.port (3003): pick distinct ports."
+          "services.tender-stack.esplora.mutinynet.monitoringPort (3003) collides with services.tender-stack.esplora.mutinynet.port (3003): pick distinct ports."
         ];
         crossNetworkPort = [
-          "services.lsp.esplora.mutinynet.monitoringPort (3000) collides with services.lsp.esplora.mainnet.port (3000): pick distinct ports."
+          "services.tender-stack.esplora.mutinynet.monitoringPort (3000) collides with services.tender-stack.esplora.mainnet.port (3000): pick distinct ports."
         ];
         crossNetworkMonitoring = [
-          "services.lsp.esplora.mainnet.monitoringPort (4224) collides with services.lsp.esplora.mutinynet.monitoringPort: pick distinct ports."
+          "services.tender-stack.esplora.mainnet.monitoringPort (4224) collides with services.tender-stack.esplora.mutinynet.monitoringPort: pick distinct ports."
         ];
         distinctMonitoring = [ ];
       };
@@ -343,8 +344,8 @@ let
               let
                 x =
                   (configWith {
-                    services.lsp.esplora.mutinynet.${attr} = v;
-                  }).services.lsp.esplora.mutinynet.${attr};
+                    services.tender-stack.esplora.mutinynet.${attr} = v;
+                  }).services.tender-stack.esplora.mutinynet.${attr};
               in
               builtins.deepSeq x x
             )).success;
@@ -420,8 +421,8 @@ let
       expr =
         let
           settings = {
-            services.lsp.bitcoind.mutinynet.prune = 550;
-            services.lsp.esplora.mutinynet.bitcoind.remote = {
+            services.tender-stack.bitcoind.mutinynet.prune = 550;
+            services.tender-stack.esplora.mutinynet.bitcoind.remote = {
               address = "fd00::1";
               port = 38332;
               user = "esplora-remote";
@@ -433,7 +434,7 @@ let
         in
         {
           failing = failing settings;
-          localBitcoindEnabled = cfg.services.lsp.bitcoind.mutinynet.enable;
+          localBitcoindEnabled = cfg.services.tender-stack.bitcoind.mutinynet.enable;
           inherit (svc) wants after;
           groups = svc.serviceConfig.SupplementaryGroups;
           credential = svc.serviceConfig.LoadCredential;
@@ -462,14 +463,14 @@ let
               let
                 x =
                   (configWith {
-                    services.lsp.esplora.mutinynet.bitcoind.remote = {
+                    services.tender-stack.esplora.mutinynet.bitcoind.remote = {
                       address = "fd00::1";
                       port = 38332;
                       user = "esplora-remote";
                       passwordFile = "/run/secrets/esplora-rpc-password";
                     }
                     // overrides;
-                  }).services.lsp.esplora.mutinynet.bitcoind.remote;
+                  }).services.tender-stack.esplora.mutinynet.bitcoind.remote;
               in
               builtins.deepSeq x x
             )).success;

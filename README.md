@@ -17,10 +17,10 @@ desktop and a dedicated host run the same configuration.
 | Proxy | `nginx` + `security.acme` (nixpkgs) | `nixosModules.proxy` | [architecture](specs/architecture.md) | TLS clients reaching VSS, Esplora, or RGS |
 | Host hardening | `dbus-broker` policy (nixpkgs) | `nixosModules.security` | [architecture](specs/architecture.md) | hosts running the services |
 | Profiles | the modules above | `nixosModules.profiles` | [architecture](specs/architecture.md) | hosts running the services |
-| Status | `lsp status`, which reads systemd and the services | `nixosModules.status` | [deployment-and-bootstrap](specs/deployment-and-bootstrap.md) | operators and monitors |
+| Status | `tender-stack status`, which reads systemd and the services | `nixosModules.status` | [deployment-and-bootstrap](specs/deployment-and-bootstrap.md) | operators and monitors |
 | Metrics | `node_exporter` and `vmagent` (nixpkgs) | `nixosModules.metrics` | [architecture](specs/architecture.md) | a Prometheus server or remote write endpoint |
-| Deployment | one typed `lsp.toml` that configures the profiles and services | `nixosModules.deployment` | [deployment-and-bootstrap](specs/deployment-and-bootstrap.md) | operators describing a host without Nix options |
-| Bootstrap | `lsp bootstrap`, which uses `lsp status`, bitcoind and LDK Server | `nixosModules.deployment` | [deployment-and-bootstrap](specs/deployment-and-bootstrap.md) | operators bringing a booted host to ready |
+| Deployment | one typed `tender-stack.toml` that configures the profiles and services | `nixosModules.deployment` | [deployment-and-bootstrap](specs/deployment-and-bootstrap.md) | operators describing a host without Nix options |
+| Bootstrap | `tender-stack bootstrap`, which uses `tender-stack status`, bitcoind and LDK Server | `nixosModules.deployment` | [deployment-and-bootstrap](specs/deployment-and-bootstrap.md) | operators bringing a booted host to ready |
 
 ## Profiles
 
@@ -49,7 +49,7 @@ network, so enable only one of them per network. You can add `hardenedHost`
 to any profile to harden the host.
 
 ```nix
-services.lsp.profiles = {
+services.tender-stack.profiles = {
   hardenedHost.enable = true;
   # Or fullLsp, which adds the LSP's node and takes its LSPS2 fee terms.
   walletBackend = {
@@ -62,7 +62,7 @@ services.lsp.profiles = {
 
 ## Before you start
 
-Decide these before you run `lsp init`:
+Decide these before you run `tender-stack init`:
 
 - Profile. `wallet-backend` does not run a Lightning node and does not hold
   sats or hot keys.
@@ -107,17 +107,17 @@ These are hard or unsafe to change after the first start on a real host:
 ## Deployment template
 
 `nixosModules.deployment` reads a host's profile, network and a few other
-choices from `lsp.toml` ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)). The template is
-a deployment repository built around that file, with a local VM. `lsp init`
+choices from `tender-stack.toml` ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)). The template is
+a deployment repository built around that file, with a local VM. `tender-stack init`
 asks for the choices and writes the repository:
 
 ```sh
 nix run github:amackillop/lightning-service-provider -- init my-node
 ```
 
-`lsp init --help` lists the flags that skip the questions. AI agents: run
-`lsp skill` for the agent deployment workflow (`nix run
-github:amackillop/lightning-service-provider -- skill`). To write `lsp.toml`
+`tender-stack init --help` lists the flags that skip the questions. AI agents: run
+`tender-stack skill` for the agent deployment workflow (`nix run
+github:amackillop/lightning-service-provider -- skill`). To write `tender-stack.toml`
 by hand, start from the bare template:
 
 ```sh
@@ -129,15 +129,15 @@ Then follow the [template README](templates/default/README.md).
 
 ## Status
 
-The four service profiles install `lsp`. Its `status` subcommand reports
+The four service profiles install `tender-stack`. Its `status` subcommand reports
 on the host ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)):
 
 ```sh
-lsp status              # a table of units, checks and a few facts from each service
-lsp status --json       # the same as JSON
-lsp status --pairing    # copy-pasteable client endpoints (add --json for JSON)
-lsp status --check      # exit 1 if a unit or timer is unhealthy
-lsp status --prometheus # the same as Prometheus metrics
+tender-stack status              # a table of units, checks and a few facts from each service
+tender-stack status --json       # the same as JSON
+tender-stack status --pairing    # copy-pasteable client endpoints (add --json for JSON)
+tender-stack status --check      # exit 1 if a unit or timer is unhealthy
+tender-stack status --prometheus # the same as Prometheus metrics
 ```
 
 `--check` tests whether units and timers are healthy, not whether a service
@@ -150,8 +150,8 @@ until the service next completes. After you fix the cause, run
 
 ## Metrics
 
-With a `[metrics]` table in `lsp.toml`, node_exporter serves the host's
-metrics and the `lsp status --prometheus` output on `127.0.0.1:9100`. If you
+With a `[metrics]` table in `tender-stack.toml`, node_exporter serves the host's
+metrics and the `tender-stack status --prometheus` output on `127.0.0.1:9100`. If you
 set `remote_write_url`, vmagent also pushes them ([specs/architecture.md](specs/architecture.md)):
 
 ```toml
@@ -163,15 +163,15 @@ remote_write_bearer_token_file = "/run/secrets/metrics-token"
 environment = "staging"
 ```
 
-`lsp init --metrics` writes the table, and the `--metrics-*` flags set its
+`tender-stack init --metrics` writes the table, and the `--metrics-*` flags set its
 keys.
 
 ## Bootstrap
 
-A host deployed from `lsp.toml` has `lsp bootstrap`
+A host deployed from `tender-stack.toml` has `tender-stack bootstrap`
 ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)). Run it as root. It takes the host through
 chain sync, the seed backup, funding and opening channels to the declared
-peers, and pauses when you need to act. Declare peers in `lsp.toml`:
+peers, and pauses when you need to act. Declare peers in `tender-stack.toml`:
 
 ```toml
 [[peers]]
@@ -182,11 +182,11 @@ capacity_sats = 1000000
 ```
 
 ```sh
-lsp bootstrap                        # one pass (--once, the default)
-lsp bootstrap --watch --json         # repeat while waiting clears the pause
-lsp bootstrap --confirm-seed-backup  # after the seed is backed up off the host
-lsp bootstrap --retry-peer <pubkey>  # open again after a failed or unresolved open
-lsp bootstrap --reopen-peer <pubkey> # open again after the channel closed
+tender-stack bootstrap                        # one pass (--once, the default)
+tender-stack bootstrap --watch --json         # repeat while waiting clears the pause
+tender-stack bootstrap --confirm-seed-backup  # after the seed is backed up off the host
+tender-stack bootstrap --retry-peer <pubkey>  # open again after a failed or unresolved open
+tender-stack bootstrap --reopen-peer <pubkey> # open again after the channel closed
 ```
 
 The exit codes are:
@@ -206,19 +206,19 @@ channel. On `wallet-backend`, it only waits for the chain to sync.
 - `nixosModules.default` imports all the modules without enabling any
   service. Every exported module has a deduplicating `key`, so you can import
   `nixosModules.default` alongside individual `nixosModules.*`.
-- `overlays.default` adds `pkgs.lsp` with the eight service packages
+- `overlays.default` adds `pkgs.tender-stack` with the eight service packages
   (`bitcoind`, `bitcoind-mutinynet`, `blockstream-electrs`, `fulcrum`,
   `ldk-server`, `ldk-server-upstream`, `rapid-gossip-sync-server`, and
-  `vss-server`) and the `lsp` command, without shadowing `pkgs.bitcoind` or
+  `vss-server`) and the `tender-stack` command, without shadowing `pkgs.bitcoind` or
   `pkgs.fulcrum`. Put `overlays.default` before any overlay that references
-  `final.lsp.*`. If an overlay replaces `pkgs.bitcoind` with
-  `final.lsp.bitcoind-mutinynet`, do not set
-  `services.lsp.useVersionLockedPkgs = false`: `mkPackages` would then receive
+  `final.tender-stack.*`. If an overlay replaces `pkgs.bitcoind` with
+  `final.tender-stack.bitcoind-mutinynet`, do not set
+  `services.tender-stack.useVersionLockedPkgs = false`: `mkPackages` would then receive
   the already-patched `pkgs.bitcoind`.
-- `packages.<system>.lsp`, also the default package, is the `lsp` command:
+- `packages.<system>.tender-stack`, also the default package, is the `tender-stack` command:
   `init`, `bootstrap`, `status` and `skill`
   ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)).
-- `services.lsp.useVersionLockedPkgs` defaults to `true`, which makes this
+- `services.tender-stack.useVersionLockedPkgs` defaults to `true`, which makes this
   flake's pinned `packages.<system>` each module's default `package`. Set it
   to `false` to build the default service packages from the host's `pkgs`.
   Two things do not change with this option:
@@ -272,7 +272,7 @@ open `/dev/kvm`:
 
 ```sh
 just regtest-up                    # from another repository: nix run <this flake>#regtest-vm -- up
-. ~/.local/state/lsp-regtest/env   # or $XDG_STATE_HOME/lsp-regtest/env: endpoints, node ids, credentials
+. ~/.local/state/tender-stack-regtest/env   # or $XDG_STATE_HOME/tender-stack-regtest/env: endpoints, node ids, credentials
 just regtest-down
 ```
 

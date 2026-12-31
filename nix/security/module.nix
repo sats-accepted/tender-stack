@@ -6,7 +6,7 @@
   ...
 }:
 let
-  cfg = config.services.lsp.security;
+  cfg = config.services.tender-stack.security;
 
   rules =
     verb:
@@ -37,7 +37,7 @@ let
             ]
       );
 
-  policy = pkgs.writeTextDir "etc/dbus-1/system.d/lsp-hide-proc.conf" ''
+  policy = pkgs.writeTextDir "etc/dbus-1/system.d/tender-stack-hide-proc.conf" ''
     <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "https://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
     <busconfig>
     <policy context="default">
@@ -48,7 +48,7 @@ let
   '';
 in
 {
-  options.services.lsp.security.dbusHideProcessInformation = lib.mkOption {
+  options.services.tender-stack.security.dbusHideProcessInformation = lib.mkOption {
     type = lib.types.bool;
     default = false;
     description = ''

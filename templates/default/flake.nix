@@ -1,15 +1,15 @@
 {
-  description = "A Lightning deployment described by lsp.toml";
+  description = "A Lightning deployment described by tender-stack.toml";
 
   inputs = {
-    lsp.url = "github:amackillop/lightning-service-provider";
-    nixpkgs.follows = "lsp/nixpkgs";
+    tender-stack.url = "github:amackillop/lightning-service-provider";
+    nixpkgs.follows = "tender-stack/nixpkgs";
   };
 
   outputs =
     {
       self,
-      lsp,
+      tender-stack,
       nixpkgs,
     }:
     let
@@ -22,8 +22,8 @@
     {
       nixosModules.node = {
         imports = [
-          lsp.nixosModules.default
-          { services.lsp.deployment.configFile = ./lsp.toml; }
+          tender-stack.nixosModules.default
+          { services.tender-stack.deployment.configFile = ./tender-stack.toml; }
           ./host.nix
           { virtualisation.vmVariant.imports = [ ./vm.nix ]; }
         ];
@@ -37,10 +37,10 @@
             inherit system;
             modules = [ self.nixosModules.node ];
           };
-          lspCfg = vmSystem.config.virtualisation.vmVariant.services.lsp;
-          proxyOn = lspCfg.proxy.enable or false;
-          proxied = kind: net: proxyOn && (lspCfg.proxy.${kind}.${net}.enable or false);
-          enabled = service: lib.filterAttrs (_: c: c.enable) lspCfg.${service};
+          stackCfg = vmSystem.config.virtualisation.vmVariant.services.tender-stack;
+          proxyOn = stackCfg.proxy.enable or false;
+          proxied = kind: net: proxyOn && (stackCfg.proxy.${kind}.${net}.enable or false);
+          enabled = service: lib.filterAttrs (_: c: c.enable) stackCfg.${service};
           perNet = service: f: lib.concatLists (lib.mapAttrsToList f (enabled service));
           loopbackForwards =
             perNet "esplora" (
@@ -96,12 +96,12 @@
           ) loopbackForwards;
           forwardLines = lib.concatMapStringsSep "\n" (
             f:
-            "lsp-vm: forwarding 127.0.0.1:${toString f.hostPort} -> guest:${toString f.guestPort} (${f.label})"
+            "tender-stack-vm: forwarding 127.0.0.1:${toString f.hostPort} -> guest:${toString f.guestPort} (${f.label})"
           ) loopbackForwards;
           mkVmWrapper =
             vmBin:
             pkgs.writeShellApplication {
-              name = "lsp-vm";
+              name = "tender-stack-vm";
               passthru = {
                 inherit loopbackForwards;
                 mkWrapper = mkVmWrapper;
@@ -137,11 +137,11 @@
                     export QEMU_NET_OPTS="''${existing:+$existing,}$forwards"
                     printf '%s\n' ${lib.escapeShellArg forwardLines} >&2
                   else
-                    printf '%s\n' "lsp-vm: no client-facing ports enabled to forward" >&2
+                    printf '%s\n' "tender-stack-vm: no client-facing ports enabled to forward" >&2
                   fi
                 fi
 
-                state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/lsp-vm"
+                state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/tender-stack-vm"
                 mkdir -p "$state_dir"
                 chmod 700 "$state_dir"
                 export NIX_DISK_IMAGE="''${NIX_DISK_IMAGE:-$state_dir/node.qcow2}"

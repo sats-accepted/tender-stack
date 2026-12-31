@@ -5,7 +5,7 @@ let
   evalNixos = import ./eval-nixos.nix pkgs;
 
   base = {
-    services.lsp.ldk-server.regtest = {
+    services.tender-stack.ldk-server.regtest = {
       enable = true;
       rpc.passwordFile = lib.mkDefault "/run/secrets/ldk-server-regtest-rpc-password";
       lsps2 = {
@@ -25,7 +25,7 @@ let
     (evalNixos [
       module
       {
-        services.lsp.ldk-server.regtest = {
+        services.tender-stack.ldk-server.regtest = {
           enable = true;
           rpc.passwordFile = lib.mkDefault "/run/secrets/ldk-server-regtest-rpc-password";
         };
@@ -37,7 +37,7 @@ let
   bareFailing =
     settings:
     lib.filter (
-      a: !a.assertion && lib.hasPrefix "services.lsp.ldk-server." a.message
+      a: !a.assertion && lib.hasPrefix "services.tender-stack.ldk-server." a.message
     ) (bareConfigWith settings).assertions;
 
   bareFailingOpts =
@@ -51,12 +51,12 @@ let
       settings
     ]).config;
 
-  # The option named first by each services.lsp.ldk-server assertion that fails.
+  # The option named first by each services.tender-stack.ldk-server assertion that fails.
   failing =
     settings:
     map (a: lib.head (lib.splitString " " a.message)) (
       lib.filter (
-        a: !a.assertion && lib.hasPrefix "services.lsp.ldk-server." a.message
+        a: !a.assertion && lib.hasPrefix "services.tender-stack.ldk-server." a.message
       ) (configWith settings).assertions
     );
 
@@ -64,22 +64,22 @@ let
   admitted =
     path:
     (builtins.tryEval
-      (configWith { services.lsp.ldk-server.regtest.rpc.passwordFile = path; })
-      .services.lsp.ldk-server.regtest.rpc.passwordFile
+      (configWith { services.tender-stack.ldk-server.regtest.rpc.passwordFile = path; })
+      .services.tender-stack.ldk-server.regtest.rpc.passwordFile
     ).success;
 
-  regtest = settings: { services.lsp.ldk-server.regtest = settings; };
+  regtest = settings: { services.tender-stack.ldk-server.regtest = settings; };
 
-  # Named unlike its binaries, and without passthru.lsp, as a build that counts as upstream's.
+  # Named unlike its binaries, and without passthru.tender-stack, as a build that counts as upstream's.
   upstream = pkgs.runCommand "ldk-server-stand-in" { } "mkdir -p $out/bin";
   lsps2Only = upstream.overrideAttrs {
-    passthru.lsp = {
+    passthru.tender-stack = {
       lsps2Service = true;
       lsps2Splice = false;
     };
   };
 
-  lsps2Of = settings: (configWith (regtest settings)).services.lsp.ldk-server.regtest.lsps2;
+  lsps2Of = settings: (configWith (regtest settings)).services.tender-stack.ldk-server.regtest.lsps2;
   splices = l: [
     l.inboundSpliceMinDepth
     l.existingClientBuys
@@ -101,11 +101,11 @@ let
       expr = failing (regtest {
         firewall.interfaces = [ "eth1" ];
       });
-      expected = [ "services.lsp.ldk-server.regtest.firewall.interfaces" ];
+      expected = [ "services.tender-stack.ldk-server.regtest.firewall.interfaces" ];
     };
     testBeyondLoopbackWithoutFirewall = {
       expr = failing (regtest { bindAddress = "192.0.2.1"; } // { networking.firewall.enable = false; });
-      expected = [ "services.lsp.ldk-server.regtest.bindAddress" ];
+      expected = [ "services.tender-stack.ldk-server.regtest.bindAddress" ];
     };
     testUnmanagedFirewall = {
       expr = failing (
@@ -123,7 +123,7 @@ let
       expr = failing (regtest {
         lsps2.minPaymentSizeMsat = 250000001;
       });
-      expected = [ "services.lsp.ldk-server.regtest.lsps2.minPaymentSizeMsat" ];
+      expected = [ "services.tender-stack.ldk-server.regtest.lsps2.minPaymentSizeMsat" ];
     };
     testMinAtMax = {
       expr = failing (regtest {
@@ -142,13 +142,13 @@ let
       expr = failing (regtest {
         lsps2.existingClientBuys = null;
       });
-      expected = [ "services.lsp.ldk-server.regtest.lsps2.existingClientBuys" ];
+      expected = [ "services.tender-stack.ldk-server.regtest.lsps2.existingClientBuys" ];
     };
     testClientTrustsLspSpliceOrFail = {
       expr = failing (regtest {
         lsps2.clientTrustsLsp = true;
       });
-      expected = [ "services.lsp.ldk-server.regtest.lsps2.existingClientBuys" ];
+      expected = [ "services.tender-stack.ldk-server.regtest.lsps2.existingClientBuys" ];
     };
     testClientTrustsLspSpliceOrOpen = {
       expr = failing (regtest {
@@ -173,7 +173,7 @@ let
           warnsUpstream = lib.hasInfix "ldk-server-upstream" msg;
         };
       expected = {
-        opts = [ "services.lsp.ldk-server.regtest.lsps2.enable" ];
+        opts = [ "services.tender-stack.ldk-server.regtest.lsps2.enable" ];
         instructsEnable = true;
         warnsUpstream = true;
       };
@@ -185,11 +185,11 @@ let
         in
         {
           failing = bareFailingOpts { };
-          lsps2 = cfg.services.lsp.ldk-server.regtest.lsps2.enable;
+          lsps2 = cfg.services.tender-stack.ldk-server.regtest.lsps2.enable;
           isUpstream =
-            cfg.services.lsp.ldk-server.regtest.package.drvPath
-            == cfg.services.lsp.internal.packages.ldk-server-upstream.drvPath;
-          splices = splices cfg.services.lsp.ldk-server.regtest.lsps2;
+            cfg.services.tender-stack.ldk-server.regtest.package.drvPath
+            == cfg.services.tender-stack.internal.packages.ldk-server-upstream.drvPath;
+          splices = splices cfg.services.tender-stack.ldk-server.regtest.lsps2;
         };
       expected = {
         failing = [ ];
@@ -209,8 +209,8 @@ let
         {
           failing = failing { };
           isFork =
-            cfg.services.lsp.ldk-server.regtest.package.drvPath
-            == cfg.services.lsp.internal.packages.ldk-server.drvPath;
+            cfg.services.tender-stack.ldk-server.regtest.package.drvPath
+            == cfg.services.tender-stack.internal.packages.ldk-server.drvPath;
         };
       expected = {
         failing = [ ];
@@ -233,7 +233,7 @@ let
           warnsUpstream = lib.any (a: lib.hasInfix "ldk-server-upstream" a.message) hits;
         };
       expected = {
-        opts = [ "services.lsp.ldk-server.regtest.lsps2.openingFeePpm" ];
+        opts = [ "services.tender-stack.ldk-server.regtest.lsps2.openingFeePpm" ];
         instructsEnable = true;
         offersRemove = true;
         warnsUpstream = true;
@@ -252,9 +252,9 @@ let
         }))
       ];
       expected = [
-        [ "services.lsp.ldk-server.regtest.lsps2.minChannelLifetime" ]
-        [ "services.lsp.ldk-server.regtest.lsps2.advertiseService" ]
-        [ "services.lsp.ldk-server.regtest.lsps2.existingClientBuys" ]
+        [ "services.tender-stack.ldk-server.regtest.lsps2.minChannelLifetime" ]
+        [ "services.tender-stack.ldk-server.regtest.lsps2.advertiseService" ]
+        [ "services.tender-stack.ldk-server.regtest.lsps2.existingClientBuys" ]
       ];
     };
     testUpstreamSplices = {
@@ -276,11 +276,11 @@ let
         };
       });
       expected = [
-        "services.lsp.ldk-server.regtest.lsps2.maxPaymentSizeMsat"
-        "services.lsp.ldk-server.regtest.lsps2.minOpeningFeeMsat"
-        "services.lsp.ldk-server.regtest.lsps2.minPaymentSizeMsat"
-        "services.lsp.ldk-server.regtest.lsps2.openingFeePpm"
-        "services.lsp.ldk-server.regtest.lsps2.overProvisioningPpm"
+        "services.tender-stack.ldk-server.regtest.lsps2.maxPaymentSizeMsat"
+        "services.tender-stack.ldk-server.regtest.lsps2.minOpeningFeeMsat"
+        "services.tender-stack.ldk-server.regtest.lsps2.minPaymentSizeMsat"
+        "services.tender-stack.ldk-server.regtest.lsps2.openingFeePpm"
+        "services.tender-stack.ldk-server.regtest.lsps2.overProvisioningPpm"
       ];
     };
     testUpstreamLsps2On = {
@@ -288,7 +288,7 @@ let
         package = upstream;
         lsps2.enable = true;
       });
-      expected = [ "services.lsp.ldk-server.regtest.lsps2.enable" ];
+      expected = [ "services.tender-stack.ldk-server.regtest.lsps2.enable" ];
     };
     testUpstreamSplice = {
       expr = failing (regtest {
@@ -299,12 +299,12 @@ let
         };
       });
       expected = [
-        "services.lsp.ldk-server.regtest.lsps2.existingClientBuys"
-        "services.lsp.ldk-server.regtest.lsps2.maxPaymentSizeMsat"
-        "services.lsp.ldk-server.regtest.lsps2.minOpeningFeeMsat"
-        "services.lsp.ldk-server.regtest.lsps2.minPaymentSizeMsat"
-        "services.lsp.ldk-server.regtest.lsps2.openingFeePpm"
-        "services.lsp.ldk-server.regtest.lsps2.overProvisioningPpm"
+        "services.tender-stack.ldk-server.regtest.lsps2.existingClientBuys"
+        "services.tender-stack.ldk-server.regtest.lsps2.maxPaymentSizeMsat"
+        "services.tender-stack.ldk-server.regtest.lsps2.minOpeningFeeMsat"
+        "services.tender-stack.ldk-server.regtest.lsps2.minPaymentSizeMsat"
+        "services.tender-stack.ldk-server.regtest.lsps2.openingFeePpm"
+        "services.tender-stack.ldk-server.regtest.lsps2.overProvisioningPpm"
       ];
     };
     testUpstreamWithoutSchedule = {
@@ -315,7 +315,9 @@ let
           });
         in
         builtins.seq cfg.systemd.services.ldk-server-regtest.serviceConfig.ExecStart.text (
-          lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.ldk-server." a.message) cfg.assertions
+          lib.filter (
+            a: !a.assertion && lib.hasPrefix "services.tender-stack.ldk-server." a.message
+          ) cfg.assertions
         );
       expected = [ ];
     };
@@ -323,20 +325,20 @@ let
       expr = bareFailingOpts (regtest {
         announcementAddresses = [ "192.0.2.1:9735" ];
       });
-      expected = [ "services.lsp.ldk-server.regtest.announcementAddresses" ];
+      expected = [ "services.tender-stack.ldk-server.regtest.announcementAddresses" ];
     };
     testPrunedBitcoind = {
       expr = [
-        (bareFailingOpts { services.lsp.bitcoind.regtest.prune = 550; })
+        (bareFailingOpts { services.tender-stack.bitcoind.regtest.prune = 550; })
         (bareFailingOpts {
-          services.lsp = {
+          services.tender-stack = {
             ldk-server.regtest.rgsServerUrl = "http://127.0.0.1:18011/snapshot/v2/";
             bitcoind.regtest.prune = 550;
           };
         })
       ];
       expected = [
-        [ "services.lsp.ldk-server.regtest" ]
+        [ "services.tender-stack.ldk-server.regtest" ]
         [ ]
       ];
     };
@@ -360,7 +362,7 @@ let
         }))
       ];
       expected = [
-        [ "services.lsp.ldk-server.regtest.announcementAddresses" ]
+        [ "services.tender-stack.ldk-server.regtest.announcementAddresses" ]
         [ ]
       ];
     };
@@ -374,7 +376,7 @@ let
                 x =
                   (bareConfigWith (regtest {
                     announcementAddresses = [ v ];
-                  })).services.lsp.ldk-server.regtest.announcementAddresses;
+                  })).services.tender-stack.ldk-server.regtest.announcementAddresses;
               in
               builtins.deepSeq x x
             )).success;
@@ -410,7 +412,7 @@ let
                 x =
                   (bareConfigWith (regtest {
                     grpc.tlsHosts = [ v ];
-                  })).services.lsp.ldk-server.regtest.grpc.tlsHosts;
+                  })).services.tender-stack.ldk-server.regtest.grpc.tlsHosts;
               in
               builtins.deepSeq x x
             )).success;
@@ -440,7 +442,7 @@ let
         package = lsps2Only;
         lsps2.existingClientBuys = "open";
       });
-      expected = [ "services.lsp.ldk-server.regtest.lsps2.existingClientBuys" ];
+      expected = [ "services.tender-stack.ldk-server.regtest.lsps2.existingClientBuys" ];
     };
     testLsps2WithoutSplice = {
       expr = [
@@ -470,8 +472,8 @@ let
         };
       });
       expected = [
-        "services.lsp.ldk-server.regtest.lsps2.inboundSpliceMinDepth"
-        "services.lsp.ldk-server.regtest.lsps2.existingClientBuys"
+        "services.tender-stack.ldk-server.regtest.lsps2.inboundSpliceMinDepth"
+        "services.tender-stack.ldk-server.regtest.lsps2.existingClientBuys"
       ];
     };
     testRemoteBitcoindWithoutPasswordFileFails = {
@@ -483,7 +485,7 @@ let
           user = "ldk-remote";
         };
       });
-      expected = [ "services.lsp.ldk-server.regtest.bitcoind.remote" ];
+      expected = [ "services.tender-stack.ldk-server.regtest.bitcoind.remote" ];
     };
     testRemoteBitcoindIpv6Fails = {
       expr = failing (regtest {
@@ -494,14 +496,14 @@ let
           user = "ldk-remote";
         };
       });
-      expected = [ "services.lsp.ldk-server.regtest.bitcoind.remote.address" ];
+      expected = [ "services.tender-stack.ldk-server.regtest.bitcoind.remote.address" ];
     };
     testRemoteBitcoind = {
       expr =
         let
           settings = {
-            services.lsp.bitcoind.regtest.prune = 550;
-            services.lsp.ldk-server.regtest = {
+            services.tender-stack.bitcoind.regtest.prune = 550;
+            services.tender-stack.ldk-server.regtest = {
               rpc.passwordFile = "/run/secrets/ldk-rpc-password";
               bitcoind.remote = {
                 address = "192.0.2.10";
@@ -515,7 +517,7 @@ let
         in
         {
           failing = bareFailingOpts settings;
-          localBitcoindEnabled = cfg.services.lsp.bitcoind.regtest.enable;
+          localBitcoindEnabled = cfg.services.tender-stack.bitcoind.regtest.enable;
           hasAutoPassword = cfg.systemd.services ? ldk-server-regtest-rpc-password;
           inherit (svc) wants after;
           credential = svc.serviceConfig.LoadCredential;
@@ -545,7 +547,7 @@ let
                       user = "ldk-remote";
                     }
                     // overrides;
-                  })).services.lsp.ldk-server.regtest.bitcoind.remote;
+                  })).services.tender-stack.ldk-server.regtest.bitcoind.remote;
               in
               builtins.deepSeq x x
             )).success;
@@ -627,7 +629,7 @@ let
             (evalNixos [
               module
               {
-                services.lsp.ldk-server.mutinynet = {
+                services.tender-stack.ldk-server.mutinynet = {
                   enable = true;
                   lsps2 = {
                     enable = true;
@@ -644,7 +646,7 @@ let
           gen = cfg.systemd.services.ldk-server-mutinynet-rpc-password;
         in
         {
-          option = cfg.services.lsp.ldk-server.mutinynet.rpc.passwordFile;
+          option = cfg.services.tender-stack.ldk-server.mutinynet.rpc.passwordFile;
           inherit (gen)
             wantedBy
             requiredBy
@@ -652,7 +654,7 @@ let
             restartIfChanged
             ;
           cred = cfg.systemd.services.ldk-server-mutinynet.serviceConfig.LoadCredential;
-          bitcoind = cfg.services.lsp.bitcoind.mutinynet.rpc.users.ldk-server-mutinynet.passwordFile;
+          bitcoind = cfg.services.tender-stack.bitcoind.mutinynet.rpc.users.ldk-server-mutinynet.passwordFile;
         };
       expected = {
         option = null;
@@ -674,7 +676,7 @@ let
             (evalNixos [
               module
               {
-                services.lsp.ldk-server.mutinynet = {
+                services.tender-stack.ldk-server.mutinynet = {
                   enable = true;
                   rpc.passwordFile = "/run/secrets/pw";
                   lsps2 = {
@@ -693,7 +695,7 @@ let
         {
           hasGenerator = cfg.systemd.services ? ldk-server-mutinynet-rpc-password;
           cred = cfg.systemd.services.ldk-server-mutinynet.serviceConfig.LoadCredential;
-          bitcoind = cfg.services.lsp.bitcoind.mutinynet.rpc.users.ldk-server-mutinynet.passwordFile;
+          bitcoind = cfg.services.tender-stack.bitcoind.mutinynet.rpc.users.ldk-server-mutinynet.passwordFile;
         };
       expected = {
         hasGenerator = false;
@@ -703,12 +705,15 @@ let
     };
     # bitcoind's user takes the node's own password file.
     testRpcUserPassword = {
-      expr = (configWith { }).services.lsp.bitcoind.regtest.rpc.users.ldk-server-regtest.passwordFile;
+      expr =
+        (configWith { }).services.tender-stack.bitcoind.regtest.rpc.users.ldk-server-regtest.passwordFile;
       expected = "/run/secrets/ldk-server-regtest-rpc-password";
     };
     # The node's own RPC user, limited to its calls; gossip verification only without RGS.
     testRpcUser = {
-      expr = lib.mapAttrs (_: u: u.calls) (configWith { }).services.lsp.bitcoind.regtest.rpc.users;
+      expr =
+        lib.mapAttrs (_: u: u.calls)
+          (configWith { }).services.tender-stack.bitcoind.regtest.rpc.users;
       expected = {
         ldk-server-regtest = [
           "estimatesmartfee"
@@ -732,7 +737,7 @@ let
         lib.length
           (configWith (regtest {
             rgsServerUrl = "http://127.0.0.1:18011/snapshot/v2/";
-          })).services.lsp.bitcoind.regtest.rpc.users.ldk-server-regtest.calls;
+          })).services.tender-stack.bitcoind.regtest.rpc.users.ldk-server-regtest.calls;
       expected = 11;
     };
     testNoMainnet = {
@@ -740,7 +745,7 @@ let
         (evalNixos [
           module
           base
-        ]).options.services.lsp.ldk-server
+        ]).options.services.tender-stack.ldk-server
           ? mainnet;
       expected = false;
     };
@@ -748,7 +753,7 @@ let
       expr =
         let
           cfg = configWith {
-            services.lsp.ldk-server = {
+            services.tender-stack.ldk-server = {
               testnet4 = {
                 enable = true;
                 package = upstream;
@@ -761,8 +766,8 @@ let
           };
         in
         {
-          testnet4 = cfg.services.lsp.ldk-server.testnet4.port;
-          signet = cfg.services.lsp.ldk-server.signet.port;
+          testnet4 = cfg.services.tender-stack.ldk-server.testnet4.port;
+          signet = cfg.services.tender-stack.ldk-server.signet.port;
         };
       expected = {
         testnet4 = 49735;
@@ -771,7 +776,7 @@ let
     };
   };
   extraNetCfg = configWith {
-    services.lsp.ldk-server = {
+    services.tender-stack.ldk-server = {
       testnet4 = {
         enable = true;
         package = upstream;

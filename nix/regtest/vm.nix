@@ -7,7 +7,7 @@
   networking.hostName = "regtest";
 
   services = {
-    lsp = {
+    tender-stack = {
       regtest = {
         enable = true;
         firewall.interfaces = [ "eth0" ];

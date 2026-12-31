@@ -5,7 +5,7 @@
 
   nodes.server = {
     imports = [ module ];
-    services.lsp.profiles = {
+    services.tender-stack.profiles = {
       hardenedHost.enable = true;
       fullLsp = {
         enable = true;

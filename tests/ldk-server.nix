@@ -11,7 +11,7 @@ in
       { pkgs, ... }:
       {
         imports = [ module ];
-        services.lsp.ldk-server.regtest = {
+        services.tender-stack.ldk-server.regtest = {
           enable = true;
           alias = "lsp-regtest";
           lsps2 = {
@@ -88,7 +88,7 @@ in
 
     explicit = {
       imports = [ module ];
-      services.lsp.ldk-server.regtest = {
+      services.tender-stack.ldk-server.regtest = {
         enable = true;
         alias = "lsp-regtest";
         rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
@@ -106,14 +106,14 @@ in
 
     bare = {
       imports = [ module ];
-      services.lsp.ldk-server.regtest.enable = true;
+      services.tender-stack.ldk-server.regtest.enable = true;
     };
 
     tls =
       { lib, pkgs, ... }:
       {
         imports = [ module ];
-        services.lsp.ldk-server.regtest = {
+        services.tender-stack.ldk-server.regtest = {
           enable = true;
           grpc.tlsHosts = [
             "Lsp.Example.Test"
@@ -121,12 +121,12 @@ in
           ];
         };
         specialisation = {
-          extraSan.configuration.services.lsp.ldk-server.regtest.grpc.tlsHosts = lib.mkForce [
+          extraSan.configuration.services.tender-stack.ldk-server.regtest.grpc.tlsHosts = lib.mkForce [
             "Lsp.Example.Test"
             "fd00::1"
             "extra.example.test"
           ];
-          substringSan.configuration.services.lsp.ldk-server.regtest.grpc.tlsHosts = lib.mkForce [
+          substringSan.configuration.services.tender-stack.ldk-server.regtest.grpc.tlsHosts = lib.mkForce [
             "Lsp.Example.Test"
             "fd00::1"
             "lsp.example"
@@ -139,7 +139,7 @@ in
   testScript =
     { nodes, ... }:
     let
-      upstream = nodes.bare.services.lsp.internal.packages.ldk-server-upstream;
+      upstream = nodes.bare.services.tender-stack.internal.packages.ldk-server-upstream;
     in
     ''
       import json

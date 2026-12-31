@@ -1,4 +1,4 @@
-# Spec: specs/deployment-and-bootstrap.md: what lsp.toml sets, what it refuses and how strictly it is typed, evaluated without a VM.
+# Spec: specs/deployment-and-bootstrap.md: what tender-stack.toml sets, what it refuses and how strictly it is typed, evaluated without a VM.
 { pkgs, module }:
 let
   inherit (pkgs) lib;
@@ -10,7 +10,7 @@ let
       module
       extra
       {
-        services.lsp.deployment = { inherit configFile; };
+        services.tender-stack.deployment = { inherit configFile; };
         system.stateVersion = lib.trivial.release;
         fileSystems."/" = {
           device = "nodev";
@@ -18,7 +18,7 @@ let
         };
       }
     ]).config;
-  evalToml = toml: evalFile (builtins.toFile "lsp.toml" toml);
+  evalToml = toml: evalFile (builtins.toFile "tender-stack.toml" toml);
   fixture = name: evalFile (./fixtures + "/deployment-${name}.toml") { };
 
   failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
@@ -30,7 +30,7 @@ let
       (
         service:
         map (net: "${service}.${net}") (
-          lib.attrNames (lib.filterAttrs (_: v: v.enable) c.services.lsp.${service})
+          lib.attrNames (lib.filterAttrs (_: v: v.enable) c.services.tender-stack.${service})
         )
       )
       [
@@ -108,18 +108,18 @@ let
 
   notOffered =
     profile:
-    "lsp.toml: network = \"mainnet\" is not offered with profile = \"${profile}\", since ldk-server has no mainnet instance: set network to mutinynet, testnet4, signet or regtest.";
+    "tender-stack.toml: network = \"mainnet\" is not offered with profile = \"${profile}\", since ldk-server has no mainnet instance: set network to mutinynet, testnet4, signet or regtest.";
   walletOnly =
     profile: name:
-    "lsp.toml: [${name}] is not allowed with profile = \"${profile}\": use wallet-backend or full-lsp, or remove it.";
+    "tender-stack.toml: [${name}] is not allowed with profile = \"${profile}\": use wallet-backend or full-lsp, or remove it.";
   forked =
     profile:
-    "lsp.toml: [lsps2] is not allowed with profile = \"${profile}\": only full-lsp serves LSPS2. Switching an existing full-lsp node off the fork onto upstream ldk-server is untested and unsafe (specs/ldk-server-fork.md), so a node that has run the fork keeps profile = \"full-lsp\".";
-  clientTrustsRefusal = "lsp.toml: lsps2.client_trusts_lsp = true requires lsps2.existing_client_buys = \"open\" or \"splice_or_open\": unset, it is \"splice_or_fail\", which the build refuses with client_trusts_lsp on.";
+    "tender-stack.toml: [lsps2] is not allowed with profile = \"${profile}\": only full-lsp serves LSPS2. Switching an existing full-lsp node off the fork onto upstream ldk-server is untested and unsafe (specs/ldk-server-fork.md), so a node that has run the fork keeps profile = \"full-lsp\".";
+  clientTrustsRefusal = "tender-stack.toml: lsps2.client_trusts_lsp = true requires lsps2.existing_client_buys = \"open\" or \"splice_or_open\": unset, it is \"splice_or_fail\", which the build refuses with client_trusts_lsp on.";
   testnet4Rgs =
     key:
-    "lsp.toml: ${key} is not allowed with network = \"testnet4\", which RGS does not serve: remove it.";
-  peersRefusal = "lsp.toml: wallet_backend.rgs.peers is set while RGS is off: set wallet_backend.rgs.enable = true, or remove peers.";
+    "tender-stack.toml: ${key} is not allowed with network = \"testnet4\", which RGS does not serve: remove it.";
+  peersRefusal = "tender-stack.toml: wallet_backend.rgs.peers is set while RGS is off: set wallet_backend.rgs.enable = true, or remove peers.";
 
   peer = "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735";
   peers = ''
@@ -141,7 +141,7 @@ let
   metricsFacts =
     c:
     let
-      inherit (c.services.lsp) metrics;
+      inherit (c.services.tender-stack) metrics;
       inherit (metrics) vmagent;
     in
     if metrics.enable then
@@ -154,21 +154,21 @@ let
     else
       null;
 
-  # What an accepted lsp init scenario states it configures.
+  # What an accepted tender-stack init scenario states it configures.
   initFacts =
     c:
     let
-      file = fromTOML (builtins.readFile c.services.lsp.deployment.configFile);
+      file = fromTOML (builtins.readFile c.services.tender-stack.deployment.configFile);
       net = file.network;
-      vss = c.services.lsp.vss-server.${net}.backup;
-      inherit (c.services.lsp) proxy;
+      vss = c.services.tender-stack.vss-server.${net}.backup;
+      inherit (c.services.tender-stack) proxy;
     in
     {
       enabled = enabled c;
       failing = failing c;
       metrics = metricsFacts c;
       # ldk-server has no mainnet instance.
-      alias = c.services.lsp.ldk-server.${net}.alias or null;
+      alias = c.services.tender-stack.ldk-server.${net}.alias or null;
       backup =
         if vss.enable then
           {
@@ -192,11 +192,11 @@ let
           null;
     };
 
-  lspPackages = c: lib.filter (p: lib.getName p == "lsp") c.environment.systemPackages;
-  manifestFile = c: c.environment.etc."lsp/bootstrap.json".source;
+  cliPackages = c: lib.filter (p: lib.getName p == "tender-stack") c.environment.systemPackages;
+  manifestFile = c: c.environment.etc."tender-stack/bootstrap.json".source;
   manifestOf = c: builtins.fromJSON (builtins.unsafeDiscardStringContext (manifestFile c).text);
 
-  # One file of each shape, whose manifest the built lsp bootstrap must read.
+  # One file of each shape, whose manifest the built tender-stack bootstrap must read.
   manifests = map fixture [
     "full"
     "private"
@@ -220,30 +220,30 @@ let
     routingWithoutAlias = [
       (head "routing-node" "regtest")
       [
-        "lsp.toml: profile = \"routing-node\" requires node.alias: a node without one cannot announce a channel."
+        "tender-stack.toml: profile = \"routing-node\" requires node.alias: a node without one cannot announce a channel."
       ]
     ];
     privateAlias = [
       (head "private-node" "regtest" + "[node]\nalias = \"a\"\n")
       [
-        "lsp.toml: node.alias is not allowed with profile = \"private-node\", whose node stays unannounced: remove it, or set profile = \"routing-node\"."
+        "tender-stack.toml: node.alias is not allowed with profile = \"private-node\", whose node stays unannounced: remove it, or set profile = \"routing-node\"."
       ]
     ];
     privateAnnouncement = [
       (head "private-node" "regtest" + "[node]\nannouncement_addresses = []\n")
       [
-        "lsp.toml: node.announcement_addresses is not allowed with profile = \"private-node\", whose node stays unannounced: remove it, or set profile = \"routing-node\"."
+        "tender-stack.toml: node.announcement_addresses is not allowed with profile = \"private-node\", whose node stays unannounced: remove it, or set profile = \"routing-node\"."
       ]
     ];
     walletNode = [
       (wallet "regtest" + "[node]\n")
       [
-        "lsp.toml: [node] is not allowed with profile = \"wallet-backend\", which runs no Lightning node: remove it."
+        "tender-stack.toml: [node] is not allowed with profile = \"wallet-backend\", which runs no Lightning node: remove it."
       ]
     ];
     fullWithoutTerms = [
       (head "full-lsp" "regtest")
-      [ "lsp.toml: profile = \"full-lsp\" requires [lsps2] with the fee terms." ]
+      [ "tender-stack.toml: profile = \"full-lsp\" requires [lsps2] with the fee terms." ]
     ];
     privateTerms = [
       (head "private-node" "regtest" + lsps2)
@@ -256,7 +256,7 @@ let
     walletTerms = [
       (wallet "regtest" + lsps2)
       [
-        "lsp.toml: [lsps2] is not allowed with profile = \"wallet-backend\": only full-lsp serves LSPS2. Remove it."
+        "tender-stack.toml: [lsps2] is not allowed with profile = \"wallet-backend\": only full-lsp serves LSPS2. Remove it."
       ]
     ];
     privateWalletTables = [
@@ -306,41 +306,41 @@ let
     walletPeers = [
       (wallet "regtest" + peerTable "")
       [
-        "lsp.toml: [[peers]] is not allowed with profile = \"wallet-backend\", which runs no Lightning node: remove it."
+        "tender-stack.toml: [[peers]] is not allowed with profile = \"wallet-backend\", which runs no Lightning node: remove it."
       ]
     ];
     posixWithoutDirectory = [
       (wallet "regtest" + "[backup]\n")
-      [ "lsp.toml: backup.type = \"posix\" requires backup.directory." ]
+      [ "tender-stack.toml: backup.type = \"posix\" requires backup.directory." ]
     ];
     posixWithS3 = [
       (wallet "regtest" + posix + s3Table)
       [
-        "lsp.toml: [backup.s3] is not allowed with backup.type = \"posix\": set backup.type = \"s3\", or remove it."
+        "tender-stack.toml: [backup.s3] is not allowed with backup.type = \"posix\": set backup.type = \"s3\", or remove it."
       ]
     ];
     s3WithoutTable = [
       (wallet "regtest" + "[backup]\ntype = \"s3\"\n" + encryption)
-      [ "lsp.toml: backup.type = \"s3\" requires [backup.s3]." ]
+      [ "tender-stack.toml: backup.type = \"s3\" requires [backup.s3]." ]
     ];
     s3Plaintext = [
       (wallet "regtest" + "[backup]\ntype = \"s3\"\n" + s3Table)
-      [ "lsp.toml: backup.type = \"s3\" requires backup.encryption.enable = true." ]
+      [ "tender-stack.toml: backup.type = \"s3\" requires backup.encryption.enable = true." ]
     ];
     s3WithDirectory = [
       (wallet "regtest" + "[backup]\ntype = \"s3\"\ndirectory = \"/mnt/backup\"\n" + encryption + s3Table)
       [
-        "lsp.toml: backup.directory is not allowed with backup.type = \"s3\": set backup.s3.path_prefix instead."
+        "tender-stack.toml: backup.directory is not allowed with backup.type = \"s3\": set backup.s3.path_prefix instead."
       ]
     ];
     encryptionWithoutPassphrase = [
       (wallet "regtest" + posix + "[backup.encryption]\nenable = true\n")
-      [ "lsp.toml: backup.encryption.enable = true requires backup.encryption.passphrase_file." ]
+      [ "tender-stack.toml: backup.encryption.enable = true requires backup.encryption.passphrase_file." ]
     ];
     passphraseWithoutEncryption = [
       (wallet "regtest" + posix + "[backup.encryption]\npassphrase_file = \"/run/secrets/pass\"\n")
       [
-        "lsp.toml: backup.encryption.passphrase_file is set while backup.encryption.enable = false: set it to true, or remove passphrase_file."
+        "tender-stack.toml: backup.encryption.passphrase_file is set while backup.encryption.enable = false: set it to true, or remove passphrase_file."
       ]
     ];
     testnet4ProxyRgs = [
@@ -406,7 +406,7 @@ let
     lib.genAttrs [ "vss-server" "rgs" ] (
       service:
       let
-        inherit (c.services.lsp.${service}.${net}) backup;
+        inherit (c.services.tender-stack.${service}.${net}) backup;
       in
       {
         inherit (backup) enable type directory;
@@ -421,15 +421,15 @@ let
       expr =
         let
           c = fixture "private";
-          node = c.services.lsp.ldk-server.regtest;
+          node = c.services.tender-stack.ldk-server.regtest;
         in
         {
           enabled = enabled c;
           failing = failing c;
           inherit (node) alias;
           lsps2 = node.lsps2.enable;
-          hardened = c.services.lsp.profiles.hardenedHost.enable;
-          status = c.services.lsp.status.enable;
+          hardened = c.services.tender-stack.profiles.hardenedHost.enable;
+          status = c.services.tender-stack.status.enable;
         };
       expected = {
         enabled = [
@@ -452,7 +452,7 @@ let
         {
           enabled = enabled c;
           failing = failing c;
-          inherit (c.services.lsp.ldk-server.regtest) alias announcementAddresses;
+          inherit (c.services.tender-stack.ldk-server.regtest) alias announcementAddresses;
         };
       expected = {
         enabled = [
@@ -473,7 +473,7 @@ let
         {
           enabled = enabled c;
           failing = failing c;
-          backup = c.services.lsp.vss-server.regtest.backup.directory;
+          backup = c.services.tender-stack.vss-server.regtest.backup.directory;
         };
       expected = {
         enabled = [
@@ -490,12 +490,12 @@ let
       expr =
         let
           c = fixture "full";
-          node = c.services.lsp.ldk-server.regtest;
+          node = c.services.tender-stack.ldk-server.regtest;
         in
         {
           enabled = enabled c;
           failing = failing c;
-          backup = c.services.lsp.vss-server.regtest.backup.directory;
+          backup = c.services.tender-stack.vss-server.regtest.backup.directory;
           inherit (node) rgsServerUrl;
           terms = {
             inherit (node.lsps2)
@@ -563,8 +563,8 @@ let
               ${peers}
             ''
           ) { };
-          btc = c.services.lsp.bitcoind.regtest;
-          node = c.services.lsp.ldk-server.regtest;
+          btc = c.services.tender-stack.bitcoind.regtest;
+          node = c.services.tender-stack.ldk-server.regtest;
         in
         {
           failing = failing c;
@@ -591,9 +591,9 @@ let
               inboundSpliceMinDepth
               ;
           };
-          fulcrum = c.services.lsp.fulcrum.regtest.enable;
+          fulcrum = c.services.tender-stack.fulcrum.regtest.enable;
           rgs = {
-            inherit (c.services.lsp.rgs.regtest) enable peers;
+            inherit (c.services.tender-stack.rgs.regtest) enable peers;
           };
         };
       expected = {
@@ -640,10 +640,10 @@ let
         in
         {
           failing = failing c;
-          hardened = c.services.lsp.profiles.hardenedHost.enable;
-          fulcrum = c.services.lsp.fulcrum.regtest.enable;
+          hardened = c.services.tender-stack.profiles.hardenedHost.enable;
+          fulcrum = c.services.tender-stack.fulcrum.regtest.enable;
           rgs = {
-            inherit (c.services.lsp.rgs.regtest) enable peers;
+            inherit (c.services.tender-stack.rgs.regtest) enable peers;
           };
         };
       expected = {
@@ -674,8 +674,8 @@ let
         in
         {
           failing = failing c;
-          bitcoind = c.services.lsp.bitcoind.regtest.p2p.firewall.interfaces;
-          node = c.services.lsp.ldk-server.regtest.firewall.interfaces;
+          bitcoind = c.services.tender-stack.bitcoind.regtest.p2p.firewall.interfaces;
+          node = c.services.tender-stack.ldk-server.regtest.firewall.interfaces;
         };
       expected = {
         failing = [ ];
@@ -693,9 +693,9 @@ let
           enabled = enabled c;
           failing = failing c;
           inherit (c.networking) hostName;
-          hardened = c.services.lsp.profiles.hardenedHost.enable;
-          proxy = c.services.lsp.proxy.enable;
-          status = c.services.lsp.status.enable;
+          hardened = c.services.tender-stack.profiles.hardenedHost.enable;
+          proxy = c.services.tender-stack.proxy.enable;
+          status = c.services.tender-stack.status.enable;
         };
       expected = {
         enabled = [ ];
@@ -722,7 +722,7 @@ let
         {
           failing = failing c;
           manifest = manifestOf c;
-          registered = lib.elem "/var/lib/lsp-bootstrap/regtest" c.services.lsp.internal.stateDirectories;
+          registered = lib.elem "/var/lib/tender-stack-bootstrap/regtest" c.services.tender-stack.internal.stateDirectories;
         };
       expected = {
         failing = [ ];
@@ -748,9 +748,9 @@ let
               min_channel_sats = null;
             }
           ];
-          state_dir = "/var/lib/lsp-bootstrap/regtest";
+          state_dir = "/var/lib/tender-stack-bootstrap/regtest";
           tools = {
-            lsp = "/run/current-system/sw/bin/lsp";
+            tender_stack = "/run/current-system/sw/bin/tender-stack";
             bitcoin_cli = "/run/current-system/sw/bin/bitcoin-cli-regtest";
             ldk_server_cli = "/run/current-system/sw/bin/ldk-server-cli-regtest";
             ldk_server_export_seed = "/run/current-system/sw/bin/ldk-server-export-seed-regtest";
@@ -774,7 +774,7 @@ let
                 + peerTable ""
               )
               {
-                services.lsp.ldk-server.regtest = {
+                services.tender-stack.ldk-server.regtest = {
                   alias = lib.mkForce null;
                   lsps2.openingFeePpm = 20000;
                 };
@@ -811,22 +811,24 @@ let
     };
 
     # The status and deployment modules both install it.
-    testOneLspInSystemPackages = {
-      expr = lib.length (lib.unique (map (p: p.drvPath) (lspPackages (fixture "full"))));
+    testOneTenderStackInSystemPackages = {
+      expr = lib.length (lib.unique (map (p: p.drvPath) (cliPackages (fixture "full"))));
       expected = 1;
     };
 
     testBootstrapUnsetFile = {
-      expr = (evalFile null { }).environment.etc ? "lsp/bootstrap.json";
+      expr = (evalFile null { }).environment.etc ? "tender-stack/bootstrap.json";
       expected = false;
     };
 
     testBootstrapNeedsStatus = {
       expr = failing (
-        evalToml (head "private-node" "regtest") { services.lsp.status.enable = lib.mkForce false; }
+        evalToml (head "private-node" "regtest") {
+          services.tender-stack.status.enable = lib.mkForce false;
+        }
       );
       expected = [
-        "lsp.toml: lsp bootstrap reads lsp status: set services.lsp.status.enable = true."
+        "tender-stack.toml: tender-stack bootstrap reads tender-stack status: set services.tender-stack.status.enable = true."
       ];
     };
 
@@ -839,10 +841,10 @@ let
             alias = "full"
           ''
           + peerTable "announce = true"
-        ) { services.lsp.ldk-server.regtest.alias = lib.mkForce null; }
+        ) { services.tender-stack.ldk-server.regtest.alias = lib.mkForce null; }
       );
       expected = [
-        "lsp.toml: [[peers]] ${peer} has announce = true, but the node has no alias: set services.lsp.ldk-server.regtest.alias, or remove announce."
+        "tender-stack.toml: [[peers]] ${peer} has announce = true, but the node has no alias: set services.tender-stack.ldk-server.regtest.alias, or remove announce."
       ];
     };
 
@@ -934,9 +936,9 @@ let
       expr =
         let
           c = evalToml (full "mutinynet" + s3 + "uri_style = \"path\"\n") {
-            services.lsp.vss-server.mutinynet.backup.s3.region = "eu-west-1";
+            services.tender-stack.vss-server.mutinynet.backup.s3.region = "eu-west-1";
           };
-          vss = c.services.lsp.vss-server.mutinynet.backup.s3;
+          vss = c.services.tender-stack.vss-server.mutinynet.backup.s3;
         in
         {
           failing = failing c;
@@ -990,9 +992,9 @@ let
         in
         {
           failing = failing c;
-          default = c.services.lsp.vss-server.regtest.maxRequestBodySize;
-          custom = custom.services.lsp.vss-server.regtest.maxRequestBodySize;
-          inherit (c.services.lsp.proxy.vss.regtest) enable domain;
+          default = c.services.tender-stack.vss-server.regtest.maxRequestBodySize;
+          custom = custom.services.tender-stack.vss-server.regtest.maxRequestBodySize;
+          inherit (c.services.tender-stack.proxy.vss.regtest) enable domain;
           rgsOff = failing (evalToml (wallet "regtest" + proxy + vhost "rgs") { });
         };
       expected = {
@@ -1002,7 +1004,7 @@ let
         enable = true;
         domain = "vss.example.test";
         rgsOff = [
-          "services.lsp.proxy.rgs.regtest requires its backend service to be enabled: set services.lsp.rgs.regtest.enable = true."
+          "services.tender-stack.proxy.rgs.regtest requires its backend service to be enabled: set services.tender-stack.rgs.regtest.enable = true."
         ];
       };
     };
@@ -1030,7 +1032,7 @@ let
               domain = "rgs.example.test"
             ''
           ) { };
-          inherit (c.services.lsp) proxy;
+          inherit (c.services.tender-stack) proxy;
         in
         {
           failing = failing c;
@@ -1094,7 +1096,7 @@ let
         {
           failing = failing c;
           certificates = lib.genAttrs [ "vss" "esplora" "rgs" ] (kind: {
-            inherit (c.services.lsp.proxy.${kind}.regtest) sslCertificate sslCertificateKey;
+            inherit (c.services.tender-stack.proxy.${kind}.regtest) sslCertificate sslCertificateKey;
           });
         };
       expected = {
@@ -1116,7 +1118,7 @@ let
             existing_client_buys = "open"
             inbound_splice_min_depth = 3
           ''
-        ) { services.lsp.ldk-server.regtest.lsps2.enable = false; }
+        ) { services.tender-stack.ldk-server.regtest.lsps2.enable = false; }
       );
       expected = [ ];
     };
@@ -1130,8 +1132,8 @@ let
           failing = failing c;
           metrics = metricsFacts c;
           units = map (name: c.systemd.services ? ${name}) [
-            "lsp-node-exporter"
-            "lsp-vmagent"
+            "tender-stack-node-exporter"
+            "tender-stack-vmagent"
           ];
         };
       expected = {
@@ -1161,14 +1163,14 @@ let
               [metrics]
               remote_write_url = "https://metrics.example.test/api/v1/write"
             ''
-          ) { services.lsp.metrics.vmagent.scrapeInterval = "15s"; };
+          ) { services.tender-stack.metrics.vmagent.scrapeInterval = "15s"; };
         in
         {
           failing = failing c;
           metrics = metricsFacts c;
           units = map (name: c.systemd.services ? ${name}) [
-            "lsp-node-exporter"
-            "lsp-vmagent"
+            "tender-stack-node-exporter"
+            "tender-stack-vmagent"
           ];
         };
       expected = {
@@ -1210,11 +1212,11 @@ pkgs.runCommand "deployment-assertions" { } (
     # No lsp exists under /run/current-system here, so reaching it shows the manifest was read.
     lib.concatMapStrings (c: ''
       status=0
-      ${lib.getExe (lib.head (lspPackages c))} bootstrap --json --manifest ${manifestFile c} \
+      ${lib.getExe (lib.head (cliPackages c))} bootstrap --json --manifest ${manifestFile c} \
         --state-dir "$TMPDIR/state" > out || status=$?
       cat out
       [ "$status" -eq 1 ]
-      grep -q '"code":"command_failed","message":"lsp status failed: cannot run:' out
+      grep -q '"code":"command_failed","message":"tender-stack status failed: cannot run:' out
     '') manifests
     + "touch $out"
   else

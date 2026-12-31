@@ -1,36 +1,36 @@
 # Deployment and bootstrap
 
-This document specifies the `lsp.toml` deployment contract, the unified `lsp`
+This document specifies the `tender-stack.toml` deployment contract, the unified `tender-stack`
 CLI (`init`, `bootstrap`, `status`, and `skill`), host health reporting, and
 the resumable bootstrap state machine. Pinned upstream, protocol, and systemd
 facts live in `specs/upstream-evidence.md`.
 
 ## Motivation and rejected alternatives
 
-`nixosModules.deployment` turns `lsp.toml` into module options and host
+`nixosModules.deployment` turns `tender-stack.toml` into module options and host
 manifests so an operator can deploy any profile without learning every service
-option first. `lsp` writes deployments, checks health, and runs post-boot
+option first. `tender-stack` writes deployments, checks health, and runs post-boot
 bootstrap.
 
 Rejected alternatives:
 
 - **Nix attribute set or `settings` option.** Operators would need
   module-system knowledge, and a second path would duplicate profile options.
-- **Secrets in `lsp.toml`.** Nix copies `configFile` to world-readable
+- **Secrets in `tender-stack.toml`.** Nix copies `configFile` to world-readable
   `/nix/store`.
 - **`OnFailure=` unit alerting.** Deferred until a host consumer exists.
 - **Systemd auto-open timer.** Unattended opens spend funds unreviewed.
 - **`push_sats` in `[[peers]]`.** Channel opens never push funds to peers.
-- **Python or shell scripts around `ldk-server-cli`.** `lsp-bootstrap` and
-  `lsp-status` have no crate deps outside `tools/`; `lsp-status` runs no
+- **Python or shell scripts around `ldk-server-cli`.** `tender-stack-bootstrap` and
+  `tender-stack-status` have no crate deps outside `tools/`; `tender-stack-status` runs no
   shell and dials the Esplora address directly (proxy-env-immune),
-  `lsp-bootstrap` persists state against duplicate opens, and the `lsp`
+  `tender-stack-bootstrap` persists state against duplicate opens, and the `tender-stack`
   front end adds `clap` (enforcing non-echo parsing) and `git` on `PATH`
-  (for `lsp init`).
+  (for `tender-stack init`).
 
-## Deployment file (`lsp.toml`)
+## Deployment file (`tender-stack.toml`)
 
-When `services.lsp.deployment.configFile` is `null` (default),
+When `services.tender-stack.deployment.configFile` is `null` (default),
 `nixosModules.deployment` sets nothing. It works without
 `nixosModules.default`. Full key tables and assertions live in
 `nix/deployment/schema.nix` and `nix/deployment/module.nix`.
@@ -75,7 +75,7 @@ Cross-key rules enforced at evaluation:
   `node_exporter_port` and an empty `external_labels`) require
   `remote_write_url`. `external_labels` keys
   start with a letter followed by letters, digits, and `_` (no leading `_`),
-  and values contain no ASCII control chars (in `lsp.toml` only, not Nix).
+  and values contain no ASCII control chars (in `tender-stack.toml` only, not Nix).
 - `[[peers]]` node IDs are unique, `capacity_sats >= min_channel_sats` (both
   1,000 to 100,000,000,000), and `announce = true` is refused under
   `private-node` and under `full-lsp` without `node.alias`.
@@ -89,7 +89,7 @@ Cross-key rules enforced at evaluation:
   and `encryption.enable = false`. `proxy.vss.max_request_body_size` defaults
   to 4,194,304 only while the proxy is on and `[proxy.vss]` is set.
 - **Network, backup, and host-only options.** Change `network` only in
-  `lsp.toml` (Nix profile overrides leave service settings on the file's
+  `tender-stack.toml` (Nix profile overrides leave service settings on the file's
   network). Overriding `backup.type` to `posix` in Nix also needs
   `lib.mkForce null` on `s3`. Node port and S3 CA certificate have no TOML key
   (set in Nix). Listeners stay on loopback and no port opens unless `[node]`,
@@ -98,9 +98,9 @@ Cross-key rules enforced at evaluation:
   and `<path_prefix>/rgs-<net>-postgresql` (`path_prefix` starts with `/`, no
   trailing slash, not `/` alone). Encryption applies to VSS and, while
   `rgs.<net>.enable` is on, to RGS.
-- **Secrets.** Paths must sit outside `/nix/store` with no `%`. `lsp.toml` is
+- **Secrets.** Paths must sit outside `/nix/store` with no `%`. `tender-stack.toml` is
   world-readable in `/nix/store`, though named secret files are not.
-- **Nix versus `lsp init` strictness.** `lsp init` also refuses blank or
+- **Nix versus `tender-stack init` strictness.** `tender-stack init` also refuses blank or
   multi-line `node.alias`, Unicode whitespace in `proxy.acme.email`, firewall
   interfaces outside 1 to 15 chars of `A-Z`, `a-z`, `0-9`, `.`, `_`, `-` (or
   `.`, `..`, IPv4), invalid `rgs.peers` hosts or ports outside 1 to 65535, and
@@ -109,50 +109,50 @@ Cross-key rules enforced at evaluation:
 
 ### Host manifests
 
-- `/etc/lsp/status.json` is written when `services.lsp.status.enable` is on
+- `/etc/tender-stack/status.json` is written when `services.tender-stack.status.enable` is on
   (default off, on by default under all four profiles), which also installs
-  `lsp`. It lists enabled daemons, oneshot checks with their timers,
+  `tender-stack`. It lists enabled daemons, oneshot checks with their timers,
   wrappers under `/run/current-system/sw/bin`, and per-network client-facing
   `pairing` endpoints (Esplora, VSS, RGS, and LDK Server address, preferring
   enabled proxy HTTPS domains over direct `http://` targets).
-- `/etc/lsp/bootstrap.json` is written when `configFile` is set. It reads
+- `/etc/tender-stack/bootstrap.json` is written when `configFile` is set. It reads
   `node.alias`, LSPS2 terms, and each peer's `announce` from resolved node
   options so host Nix overrides win (unset `announce` defaults to true when
-  the node has an alias). Setting `configFile` installs `lsp`, registers
-  `/var/lib/lsp-bootstrap/<net>`, and fails evaluation if
-  `services.lsp.status.enable` is off or a peer sets `announce = true` without
+  the node has an alias). Setting `configFile` installs `tender-stack`, registers
+  `/var/lib/tender-stack-bootstrap/<net>`, and fails evaluation if
+  `services.tender-stack.status.enable` is off or a peer sets `announce = true` without
   an alias.
 
-## Unified `lsp` CLI
+## Unified `tender-stack` CLI
 
-`packages.<system>.lsp` (also `packages.<system>.default`) puts `git` on
-`PATH` and exposes `init`, `bootstrap`, `status`, and `skill`. `lsp skill` and
-`lsp init --skill` print `skills/deploy-lsp/SKILL.md` byte for byte and write
+`packages.<system>.tender-stack` (also `packages.<system>.default`) puts `git` on
+`PATH` and exposes `init`, `bootstrap`, `status`, and `skill`. `tender-stack skill` and
+`tender-stack init --skill` print `skills/deploy-tender-stack/SKILL.md` byte for byte and write
 nothing.
 
 ### Secret non-echo invariant
 
-`tools/lsp/src/main.rs` parses with `clap` `try_parse_from` and
-`tools/lsp/src/usage.rs` formats refusals from `ErrorKind`. `lsp init` uses
-its own parser in `tools/lsp-init/src/cli.rs`. No error ever echoes a secret
+`tools/tender-stack/src/main.rs` parses with `clap` `try_parse_from` and
+`tools/tender-stack/src/usage.rs` formats refusals from `ErrorKind`. `tender-stack init` uses
+its own parser in `tools/tender-stack-init/src/cli.rs`. No error ever echoes a secret
 path value. Unreadable command lines never repeat typed values, unknown flags
 print their name without attached values, and stray args report by position.
-Non-secret validation errors in `tools/lsp-init/src/validate.rs` (such as
+Non-secret validation errors in `tools/tender-stack-init/src/validate.rs` (such as
 `host.hostname` or `proxy.acme.email`) may print the rejected value.
 
 ### Exit codes and JSON contracts
 
 | Subcommand | Exit codes | JSON output contract |
 | ---------- | ---------- | -------------------- |
-| `lsp init` | `0` success, `1` validation, downgrade, abandoned prompt, or I/O error, `2` usage or non-TTY stdin | `--json` (`tools/lsp-init/src/json.rs`) emits one JSON object to stdout and nothing to stderr, with `error_kind` in `usage`, `validation`, `downgrade`, or `io`. Requires `--non-interactive`, conflicts with `--toml-only -`. Unreadable command lines with `--json` still emit JSON. `--help`, `--version`, and `--skill` print text. Stdout write failures report on stderr. |
-| `lsp status` | `0` ok (or valid manifest without `--check`), `1` unhealthy or manifest error, `2` usage (including `--prometheus` with `--json` or `--pairing`) | `--json` (`tools/lsp-status/src/verdict.rs`) emits one JSON object (`--pairing --json` emits `healthy` and `pairing` from `tools/lsp-status/src/pairing.rs`). Manifest read, parse, or use errors emit `ok: false` and `error_kind: "manifest"`. |
-| `lsp bootstrap` | `0` ready, `10` paused, `1` runtime, lock, or state error, `2` usage or disallowed flag | `--json` (`tools/lsp-bootstrap/src/report.rs`, `error.rs`) emits one JSON line per report. `--watch` prints and flushes only when the pause or a peer's state changes (moving block heights during sync do not trigger output). |
+| `tender-stack init` | `0` success, `1` validation, downgrade, abandoned prompt, or I/O error, `2` usage or non-TTY stdin | `--json` (`tools/tender-stack-init/src/json.rs`) emits one JSON object to stdout and nothing to stderr, with `error_kind` in `usage`, `validation`, `downgrade`, or `io`. Requires `--non-interactive`, conflicts with `--toml-only -`. Unreadable command lines with `--json` still emit JSON. `--help`, `--version`, and `--skill` print text. Stdout write failures report on stderr. |
+| `tender-stack status` | `0` ok (or valid manifest without `--check`), `1` unhealthy or manifest error, `2` usage (including `--prometheus` with `--json` or `--pairing`) | `--json` (`tools/tender-stack-status/src/verdict.rs`) emits one JSON object (`--pairing --json` emits `healthy` and `pairing` from `tools/tender-stack-status/src/pairing.rs`). Manifest read, parse, or use errors emit `ok: false` and `error_kind: "manifest"`. |
+| `tender-stack bootstrap` | `0` ready, `10` paused, `1` runtime, lock, or state error, `2` usage or disallowed flag | `--json` (`tools/tender-stack-bootstrap/src/report.rs`, `error.rs`) emits one JSON line per report. `--watch` prints and flushes only when the pause or a peer's state changes (moving block heights during sync do not trigger output). |
 
-### `lsp init` safety and file generation
+### `tender-stack init` safety and file generation
 
-`lsp init <dir>` creates a repo from `templates/default` with the written
-`lsp.toml` replacing the template's file. `lsp init --toml-only [path|-]`
-writes `lsp.toml` alone (`-` for stdout).
+`tender-stack init <dir>` creates a repo from `templates/default` with the written
+`tender-stack.toml` replacing the template's file. `tender-stack init --toml-only [path|-]`
+writes `tender-stack.toml` alone (`-` for stdout).
 
 - **Interactive and flag modes.** Interactive mode prompts on stderr in
   profile-scoped `[step/total]` groups (advanced groups on request, blank
@@ -169,7 +169,7 @@ writes `lsp.toml` alone (`-` for stdout).
 - **Template hosts and local VM.** `templates/default` builds
   `nixosConfigurations.node` for whichever architecture (`x86_64-linux` or
   `aarch64-linux`) `hardware-configuration.nix` sets in
-  `nixpkgs.hostPlatform`. `just vm` (`lsp-vm`) forwards no host ports by
+  `nixpkgs.hostPlatform`. `just vm` (`tender-stack-vm`) forwards no host ports by
   default; `--expose-loopback` appends `127.0.0.1` `QEMU_NET_OPTS` forwards for
   enabled client-facing ports (Esplora, Fulcrum, VSS, RGS HTTP, LDK Server P2P,
   and proxy `127.0.0.1:8443` to guest `443` when enabled) read from
@@ -180,12 +180,12 @@ writes `lsp.toml` alone (`-` for stdout).
 - **Files and git.** Written files are `0644`, created directories `0755`.
   Unless `--no-git` is set, runs `git init -b main` when `.git` is absent and
   `git add -f` on written files, with all `GIT_*` variables stripped.
-- **Overwrite safety.** Without `--force`, `lsp init` checks every target path
+- **Overwrite safety.** Without `--force`, `tender-stack init` checks every target path
   first and refuses to overwrite any file or symlink. With `--force`, it
-  replaces `lsp.toml` atomically, adds missing template files, leaves other
+  replaces `tender-stack.toml` atomically, adds missing template files, leaves other
   files untouched, and lists kept untracked files with `git add`. It refuses
-  symlinked, unreadable, or non-UTF-8 `lsp.toml`. `--toml-only` matches this.
-- **Fork-downgrade guard.** Replacing `lsp.toml` refuses moving `full-lsp` to
+  symlinked, unreadable, or non-UTF-8 `tender-stack.toml`. `--toml-only` matches this.
+- **Fork-downgrade guard.** Replacing `tender-stack.toml` refuses moving `full-lsp` to
   `private-node` or `routing-node` on the same network unless
   `--allow-fork-downgrade` is passed or the user types `downgrade`. It reads
   `profile` and `network` above the first table (unknown profile counts as
@@ -196,17 +196,17 @@ writes `lsp.toml` alone (`-` for stdout).
   only as profile- and network-scoped comments with that network's ports,
   never as active keys (avoiding overrides of defaults such as Fulcrum's
   `txindex`). Set `[backup]`, `[proxy]`, or `[metrics]` tables omit unset
-  keys. `lsp init` writes with a warning when a non-loopback listener lacks
+  keys. `tender-stack init` writes with a warning when a non-loopback listener lacks
   `firewall_interfaces`, when `node.announcement_addresses` are set while
   `node.bind_address` is loopback, when any peer has `capacity_sats < 20_000`, or when
   LSPS2 terms reach a 2% fee (`opening_fee_ppm >= 20_000` or
   `min_opening_fee_msat` at least 2% of `min_payment_size_msat`),
   `min_payment_size_msat < 1_000_000`, or `inbound_splice_min_depth = 0`.
 
-## Host health (`lsp status`)
+## Host health (`tender-stack status`)
 
-`lsp status` reads `--manifest`, else `LSP_STATUS_MANIFEST`, else
-`/etc/lsp/status.json` (`nix/status/module.nix` defines the watched units),
+`tender-stack status` reads `--manifest`, else `TENDER_STACK_STATUS_MANIFEST`, else
+`/etc/tender-stack/status.json` (`nix/status/module.nix` defines the watched units),
 prints a table by default, changes nothing, runs no shell, adds no privilege,
 unit, or listener, and queries services through wrappers that drop root. A
 manifest that cannot be read, parsed, or used exits 1 and names the path and
@@ -242,15 +242,15 @@ not change `healthy`. As non-root, all units are still judged and facts behind
 a group or service user become `error` strings. The report holds no secret,
 cookie, or mnemonic.
 
-### Client pairing (`lsp status --pairing`)
+### Client pairing (`tender-stack status --pairing`)
 
-`lsp status --pairing` (`tools/lsp-status/src/pairing.rs`) prints copy-pasteable
+`tender-stack status --pairing` (`tools/tender-stack-status/src/pairing.rs`) prints copy-pasteable
 `KEY=VALUE` endpoints per network (`ESPLORA_URL`, `VSS_URL`, `RGS_URL`,
 `LSP_NODE_ID`, `LSP_ADDRESS`, and `LSP_PEER`) for configuring an `ldk-node`
 wallet client, omitting disabled services, RGS instances with neither
 `http.enable` nor a proxy vhost, networks with no client-facing endpoint, and
 unreadable live node IDs. Each endpoint uses the enabled TLS proxy domain when
-fronted by `services.lsp.proxy`, falling back to the service's direct `http://`
+fronted by `services.tender-stack.proxy`, falling back to the service's direct `http://`
 address (with IPv6 bracketed and wildcard binds mapped to loopback) and, for
 `LSP_ADDRESS`, the first `announcementAddresses` entry before the listener
 address. `--pairing --json` renders `{healthy, pairing}` as one JSON object.
@@ -258,38 +258,38 @@ address. `--pairing --json` renders `{healthy, pairing}` as one JSON object.
 
 ### Prometheus exposition
 
-`lsp status --prometheus` (`tools/lsp-status/src/prometheus.rs`) emits
+`tender-stack status --prometheus` (`tools/tender-stack-status/src/prometheus.rs`) emits
 Prometheus 0.0.4 gauges only, writing `# HELP` and `# TYPE` once per family
 and escaping `\`, `"`, and newline in label values. A bad manifest writes to
 stderr, exits 1, and prints no metrics. Labels are strictly bounded to
 `{unit, kind, network, timer}` from the manifest (zero node IDs, peer keys,
 error strings, backup labels, or paths). Missing facts and empty families are
-omitted (never `0`). `lsp-metrics-collect.service` and its timer are excluded
-from `/etc/lsp/status.json` so a failed collector shows as a stale
-`lsp_status_scrape_timestamp_seconds`.
+omitted (never `0`). `tender-stack-metrics-collect.service` and its timer are excluded
+from `/etc/tender-stack/status.json` so a failed collector shows as a stale
+`tender_stack_status_scrape_timestamp_seconds`.
 
-Metric families (`1` healthy, `0` unhealthy, and `lsp_bitcoind_ibd` is `1`
-during IBD): `lsp_healthy`, `lsp_status_scrape_timestamp_seconds`,
-`lsp_unit_healthy{unit,kind,network}` (helper units use `kind="helper"` and
-`network=""`), `lsp_check_healthy{unit,timer}`, and `{network}` detail gauges
-`lsp_bitcoind_blocks`, `lsp_bitcoind_headers`, `lsp_bitcoind_ibd`,
-`lsp_esplora_tip_height`, `lsp_rgs_update_timestamp_seconds`,
-`lsp_rgs_age_seconds`, `lsp_vss_backup_status_code`,
-`lsp_vss_last_backup_timestamp_seconds` (once a backup exists),
-`lsp_ldk_best_block_height`, `lsp_ldk_channels`,
-`lsp_ldk_onchain_balance_sats`, `lsp_ldk_spendable_onchain_balance_sats`,
-`lsp_ldk_anchor_reserve_sats`, and `lsp_ldk_lightning_balance_sats`.
+Metric families (`1` healthy, `0` unhealthy, and `tender_stack_bitcoind_ibd` is `1`
+during IBD): `tender_stack_healthy`, `tender_stack_status_scrape_timestamp_seconds`,
+`tender_stack_unit_healthy{unit,kind,network}` (helper units use `kind="helper"` and
+`network=""`), `tender_stack_check_healthy{unit,timer}`, and `{network}` detail gauges
+`tender_stack_bitcoind_blocks`, `tender_stack_bitcoind_headers`, `tender_stack_bitcoind_ibd`,
+`tender_stack_esplora_tip_height`, `tender_stack_rgs_update_timestamp_seconds`,
+`tender_stack_rgs_age_seconds`, `tender_stack_vss_backup_status_code`,
+`tender_stack_vss_last_backup_timestamp_seconds` (once a backup exists),
+`tender_stack_ldk_best_block_height`, `tender_stack_ldk_channels`,
+`tender_stack_ldk_onchain_balance_sats`, `tender_stack_ldk_spendable_onchain_balance_sats`,
+`tender_stack_ldk_anchor_reserve_sats`, and `tender_stack_ldk_lightning_balance_sats`.
 
-## Bootstrap state machine (`lsp bootstrap`)
+## Bootstrap state machine (`tender-stack bootstrap`)
 
-`lsp bootstrap` runs as root and reads `--manifest`, else
-`LSP_BOOTSTRAP_MANIFEST`, else `/etc/lsp/bootstrap.json`. `--once` (default)
+`tender-stack bootstrap` runs as root and reads `--manifest`, else
+`TENDER_STACK_BOOTSTRAP_MANIFEST`, else `/etc/tender-stack/bootstrap.json`. `--once` (default)
 runs one pass. `--watch` repeats every `--interval` s (default 15, 1 to 3600)
 while time or a deposit can clear the pause, exiting immediately on
 operator-action pauses. Connection failures exit 1 under `--once` and after
-three retries under `--watch`. Changes to `lsp.toml` take effect only after
+three retries under `--watch`. Changes to `tender-stack.toml` take effect only after
 host rebuild. The peer decides what capacity it accepts (`min_channel_sats` in
-`lsp.toml` is build-time only), and `ldk-server-cli` parsing is tied to the
+`tender-stack.toml` is build-time only), and `ldk-server-cli` parsing is tied to the
 pinned revisions of our fork and upstream.
 
 ### Stages and funding math
@@ -298,7 +298,7 @@ A pass runs five stages in order and stops at the first pause: `sync`, `seed`,
 `channels`, `fund`, and `verify`. `wallet-backend` runs `sync` only, and
 `verify` runs on `full-lsp` only.
 
-1. **`sync`.** Passes when `lsp status --json --check` is healthy, `bitcoind`
+1. **`sync`.** Passes when `tender-stack status --json --check` is healthy, `bitcoind`
    is out of IBD with `blocks == headers`, and the node's best block is within
    one of `bitcoind`'s. A failed `bitcoind` or node query pauses with the
    failure.
@@ -325,15 +325,15 @@ A pass runs five stages in order and stops at the first pause: `sync`, `seed`,
 
 ### State, opening protocol, and channel minimums
 
-State lives in `/var/lib/lsp-bootstrap/<net>/state.json` (directory `0700`,
+State lives in `/var/lib/tender-stack-bootstrap/<net>/state.json` (directory `0700`,
 file `0600`, atomic temp file, `fsync`, and `rename`) guarded by a `lock`
-file. The directory holds no secret. `tools/lsp-bootstrap/src/state.rs`
+file. The directory holds no secret. `tools/tender-stack-bootstrap/src/state.rs`
 refuses symlinks for the state directory, `lock`, `state.json`, and the
 temporary file.
 
-`lsp bootstrap` connects to the peer before recording `attempting` and running
+`tender-stack bootstrap` connects to the peer before recording `attempting` and running
 `open-channel --wait`, so an offline peer is never left attempting
-(`tools/lsp-bootstrap/src/state.rs`, `outcome.rs`):
+(`tools/tender-stack-bootstrap/src/state.rs`, `outcome.rs`):
 
 | `open-channel --wait` outcome | Recorded state | Pause |
 | ----------------------------- | -------------- | ----- |
@@ -352,7 +352,7 @@ channel, (4) awaiting six confirmations, (5) offline, (6) below peer's
 minimum, (7) rejected, (8) failed, (9) timed out, (10) outcome unknown, and
 (11) previously closed.
 
-Channel-minimum parsing (`tools/lsp-bootstrap/src/rejection.rs`) reads only
+Channel-minimum parsing (`tools/tender-stack-bootstrap/src/rejection.rs`) reads only
 peer-sent text (never local errors) for LND, CLN, and LDK wording, parsed
 before truncating the stored message to 256 printable characters. The peer
 stays blocked while `capacity_sats` is at or below the refused capacity or
@@ -360,7 +360,7 @@ below the stated minimum.
 
 A recorded open is never auto-retried. A peer waits for the operator if
 blocked, rejected, failed, timed out, unknown, or its channel is gone.
-`lsp bootstrap` never closes channels, sends funds except opening declared
+`tender-stack bootstrap` never closes channels, sends funds except opening declared
 peers, or edits service config. `--retry-peer` resets a declared peer from
 `attempting`, `blocked_min`, `rejected`, `failed`, or `timed_out` to
 `unopened`, and `--reopen-peer` resets an `opened` declared peer with no live
@@ -369,7 +369,7 @@ first pass. Deadlines are 30 s for queries and 90 s for opens.
 
 ## Failure modes and untested gaps
 
-- **Up-but-useless services.** `lsp status --check` passes for an active
+- **Up-but-useless services.** `tender-stack status --check` passes for an active
   daemon with no peers, a lagging index, or an unchecked stale backup.
   Pre-boot missed triggers are unseen, and queued jobs mask prior failures.
 - **Unsafe fork downgrade.** Moving `full-lsp` to `private-node` or
@@ -379,7 +379,7 @@ first pass. Deadlines are 30 s for queries and 90 s for opens.
 - **Unbound P2P listener.** `[bitcoind.p2p] listen = true` without `bind`
   listens on all interfaces.
 - **Nix schema error path.** Wrong types and unknown keys report under
-  `services.lsp.deployment._settings.<path>`.
+  `services.tender-stack.deployment._settings.<path>`.
 - **Locking, state, and duplicate channels.** Concurrent runs exit 1
   (`lock_busy`). Corrupt or wrong-version `state.json` exits 1
   (`corrupt_state`) untouched. Deleting `state.json` forgets attempted or
@@ -393,6 +393,6 @@ first pass. Deadlines are 30 s for queries and 90 s for opens.
 
 ## Open questions
 
-- Whether `lsp status --check` should fail on service-level facts such as
+- Whether `tender-stack status --check` should fail on service-level facts such as
   Esplora lagging behind `bitcoind`, pending a monitor that defines what it
   can act on.

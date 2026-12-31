@@ -12,7 +12,7 @@ in
       { config, nodes, ... }:
       {
         imports = [ module ];
-        services.lsp.bitcoind.mainnet = {
+        services.tender-stack.bitcoind.mainnet = {
           enable = true;
           rest.enable = true;
           rpc = {
@@ -25,7 +25,7 @@ in
           };
         };
         # The host's part: its firewall admits the port, so only Core's allow list refuses the stranger.
-        networking.firewall.allowedTCPPorts = [ config.services.lsp.bitcoind.mainnet.rpc.port ];
+        networking.firewall.allowedTCPPorts = [ config.services.tender-stack.bitcoind.mainnet.rpc.port ];
       };
 
     # Lists its own LAN address beside 0.0.0.0.
@@ -38,7 +38,7 @@ in
       }:
       {
         imports = [ module ];
-        services.lsp.bitcoind.regtest = {
+        services.tender-stack.bitcoind.regtest = {
           enable = true;
           rpc = {
             users.probe = {
@@ -52,7 +52,7 @@ in
             allowFrom = [ nodes.client.networking.primaryIPAddress ];
           };
         };
-        networking.firewall.allowedTCPPorts = [ config.services.lsp.bitcoind.regtest.rpc.port ];
+        networking.firewall.allowedTCPPorts = [ config.services.tender-stack.bitcoind.regtest.rpc.port ];
         environment.systemPackages = [ pkgs.curl ];
       };
 
@@ -60,7 +60,7 @@ in
       { config, ... }:
       {
         imports = [ module ];
-        services.lsp.bitcoind.regtest = {
+        services.tender-stack.bitcoind.regtest = {
           enable = true;
           dbCache = 64;
           prune = 550;
@@ -91,14 +91,14 @@ in
   testScript =
     { nodes, ... }:
     let
-      inherit (nodes.server.services.lsp.bitcoind.mainnet.rpc) port;
+      inherit (nodes.server.services.tender-stack.bitcoind.mainnet.rpc) port;
       eth1 = builtins.head nodes.server.networking.interfaces.eth1.ipv4.addresses;
       url = "http://${eth1.address}:${toString port}";
-      regtestPort = nodes.wildcard.services.lsp.bitcoind.regtest.rpc.port;
+      regtestPort = nodes.wildcard.services.tender-stack.bitcoind.regtest.rpc.port;
       regtestUrl = "http://${nodes.wildcard.networking.primaryIPAddress}:${toString regtestPort}";
       p2pEth1 = builtins.head nodes.p2p.networking.interfaces.eth1.ipv4.addresses;
-      p2pPort = nodes.p2p.services.lsp.bitcoind.regtest.p2p.port;
-      p2pRpcPort = nodes.p2p.services.lsp.bitcoind.regtest.rpc.port;
+      p2pPort = nodes.p2p.services.tender-stack.bitcoind.regtest.p2p.port;
+      p2pRpcPort = nodes.p2p.services.tender-stack.bitcoind.regtest.rpc.port;
     in
     ''
       import json

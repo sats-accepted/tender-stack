@@ -8,34 +8,35 @@ let
     settings:
     (evalNixos [
       module
-      { services.lsp.regtest.enable = true; }
+      { services.tender-stack.regtest.enable = true; }
       settings
       { system.stateVersion = lib.trivial.release; }
     ]).config;
 
-  # The option named first by each services.lsp.regtest assertion that fails.
+  # The option named first by each services.tender-stack.regtest assertion that fails.
   failingWith =
     settings:
     map (a: lib.head (lib.splitString " " a.message)) (
-      lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.regtest" a.message)
-        (configWith settings).assertions
+      lib.filter (
+        a: !a.assertion && lib.hasPrefix "services.tender-stack.regtest" a.message
+      ) (configWith settings).assertions
     );
 
   defaults = configWith { };
-  otherNetworks.services.lsp.bitcoind = {
+  otherNetworks.services.tender-stack.bitcoind = {
     mainnet.enable = true;
     mutinynet.enable = true;
   };
-  hostVss.services.lsp.vss-server.mainnet = {
+  hostVss.services.tender-stack.vss-server.mainnet = {
     enable = true;
     bindAddress = "192.0.2.7";
     firewall.interfaces = [ "wan0" ];
   };
-  open.services.lsp.regtest = {
+  open.services.tender-stack.regtest = {
     firewall.interfaces = [ "eth1" ];
     rpcAllowFrom = [ "192.0.2.2" ];
   };
-  services = defaults.services.lsp;
+  services = defaults.services.tender-stack;
   bitcoind = services.bitcoind.regtest;
   inherit (services.ldk-server.regtest) lsps2;
 
@@ -52,7 +53,7 @@ let
         in
         {
           failing = failingWith otherNetworks;
-          users = map (name: config.services.lsp.bitcoind.${name}.rpc.users) [
+          users = map (name: config.services.tender-stack.bitcoind.${name}.rpc.users) [
             "mainnet"
             "mutinynet"
           ];
@@ -60,7 +61,7 @@ let
             "mainnet"
             "mutinynet"
           ];
-          wallet = map (name: config.services.lsp.bitcoind.${name}.wallet) [
+          wallet = map (name: config.services.tender-stack.bitcoind.${name}.wallet) [
             "mainnet"
             "mutinynet"
           ];
@@ -103,8 +104,8 @@ let
             in
             {
               failing = failingWith settings;
-              inherit (config.services.lsp.vss-server.mainnet) bindAddress;
-              vssInterfaces = config.services.lsp.vss-server.mainnet.firewall.interfaces;
+              inherit (config.services.tender-stack.vss-server.mainnet) bindAddress;
+              vssInterfaces = config.services.tender-stack.vss-server.mainnet.firewall.interfaces;
               waits =
                 lib.elem "vss-server-regtest.service" export.after
                 && lib.hasInfix "127.0.0.1:18080/metrics" export.script;
@@ -135,7 +136,7 @@ let
         let
           cfg = configWith {
             networking.firewall.enable = false;
-            services.lsp = {
+            services.tender-stack = {
               vss-server.regtest = {
                 bindAddress = lib.mkForce "::";
                 firewall.managed = lib.mkForce false;
@@ -158,12 +159,12 @@ let
       expected = true;
     };
     testInterfacesAlone = {
-      expr = failingWith { services.lsp.regtest.firewall.interfaces = [ "eth1" ]; };
-      expected = [ "services.lsp.regtest.firewall.interfaces" ];
+      expr = failingWith { services.tender-stack.regtest.firewall.interfaces = [ "eth1" ]; };
+      expected = [ "services.tender-stack.regtest.firewall.interfaces" ];
     };
     testAllowFromAlone = {
-      expr = failingWith { services.lsp.regtest.rpcAllowFrom = [ "192.0.2.2" ]; };
-      expected = [ "services.lsp.regtest.firewall.interfaces" ];
+      expr = failingWith { services.tender-stack.regtest.rpcAllowFrom = [ "192.0.2.2" ]; };
+      expected = [ "services.tender-stack.regtest.firewall.interfaces" ];
     };
     testOpen = {
       expr = failingWith open;
@@ -246,11 +247,11 @@ let
     };
     testRgsHttpDisabledFails = {
       expr = map (a: a.message) (
-        lib.filter (a: !a.assertion && lib.hasPrefix "services.lsp.regtest" a.message)
-          (configWith { services.lsp.rgs.regtest.http.enable = false; }).assertions
+        lib.filter (a: !a.assertion && lib.hasPrefix "services.tender-stack.regtest" a.message)
+          (configWith { services.tender-stack.rgs.regtest.http.enable = false; }).assertions
       );
       expected = [
-        "services.lsp.regtest requires services.lsp.rgs.regtest.http.enable to be true: regtest-export waits on rgs-regtest-http.service."
+        "services.tender-stack.regtest requires services.tender-stack.rgs.regtest.http.enable to be true: regtest-export waits on rgs-regtest-http.service."
       ];
     };
   };

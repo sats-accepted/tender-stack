@@ -18,15 +18,15 @@ let
     types
     ;
 
-  cfg = config.services.lsp.profiles;
+  cfg = config.services.tender-stack.profiles;
   hardened = cfg.hardenedHost;
   wallet = cfg.walletBackend;
   full = cfg.fullLsp;
   private = cfg.privateNode;
   routing = cfg.routingNode;
 
-  # null on testnet4, which services.lsp.rgs does not declare.
-  rgsOf = net: config.services.lsp.rgs.${net} or null;
+  # null on testnet4, which services.tender-stack.rgs does not declare.
+  rgsOf = net: config.services.tender-stack.rgs.${net} or null;
 
   lspNetworks = [
     "mutinynet"
@@ -47,18 +47,18 @@ let
       type = types.bool;
       default = enabledOn profile.network;
       defaultText = literalExpression text;
-      description = "Run `services.lsp.rgs` for the profile's network. testnet4 has none.";
+      description = "Run `services.tender-stack.rgs` for the profile's network. testnet4 has none.";
     };
 
     peers = mkOption {
-      type = types.nullOr options.services.lsp.rgs.regtest.peers.type;
+      type = types.nullOr options.services.tender-stack.rgs.regtest.peers.type;
       default = null;
-      description = "`services.lsp.rgs.<network>.peers`. Null keeps that option's default; regtest and signet have none.";
+      description = "`services.tender-stack.rgs.<network>.peers`. Null keeps that option's default; regtest and signet have none.";
     };
   };
 
   backupDirOption = mkOption {
-    inherit (options.services.lsp.vss-server.regtest.backup.directory) type;
+    inherit (options.services.tender-stack.vss-server.regtest.backup.directory) type;
     default = null;
     example = "/mnt/backup";
     description = "Directory on another disk under which each PostgreSQL cluster gets a POSIX backup repository. Setting it enables their backups.";
@@ -71,12 +71,12 @@ let
   };
 in
 {
-  options.services.lsp.profiles = {
+  options.services.tender-stack.profiles = {
     hardenedHost.enable = mkEnableOption "host hardening defaults: the D-Bus restriction (specs/architecture.md) and kernel sysctls";
 
     privateNode = {
       enable = mkEnableOption "a private unannounced Lightning node: bitcoind and bare ldk-server without LSPS2";
-      # mainnet waits for services.lsp.ldk-server.mainnet.
+      # mainnet waits for services.tender-stack.ldk-server.mainnet.
       network = networkOption lspNetworks;
     };
 
@@ -85,11 +85,11 @@ in
       network = networkOption lspNetworks;
       alias = mkOption {
         type = types.strMatching ".{1,32}";
-        description = "`services.lsp.ldk-server.<network>.alias`.";
+        description = "`services.tender-stack.ldk-server.<network>.alias`.";
       };
       announcementAddresses = mkOption {
-        inherit (options.services.lsp.ldk-server.regtest.announcementAddresses) type default;
-        description = "`services.lsp.ldk-server.<network>.announcementAddresses`.";
+        inherit (options.services.tender-stack.ldk-server.regtest.announcementAddresses) type default;
+        description = "`services.tender-stack.ldk-server.<network>.announcementAddresses`.";
       };
     };
 
@@ -98,29 +98,29 @@ in
       network = networkOption ([ "mainnet" ] ++ lspNetworks);
       rgs =
         rgsOptions wallet (net: net == "mainnet" || net == "mutinynet")
-          ''config.services.lsp.profiles.walletBackend.network == "mainnet" || config.services.lsp.profiles.walletBackend.network == "mutinynet"'';
+          ''config.services.tender-stack.profiles.walletBackend.network == "mainnet" || config.services.tender-stack.profiles.walletBackend.network == "mutinynet"'';
       fulcrum.enable = mkEnableOption "Fulcrum for the profile's network";
       backupDir = backupDirOption;
     };
 
     fullLsp = {
       enable = mkEnableOption "the wallet backend and the LSP's node serving LSPS2";
-      # mainnet waits for services.lsp.ldk-server.mainnet.
+      # mainnet waits for services.tender-stack.ldk-server.mainnet.
       network = networkOption lspNetworks;
       alias = mkOption {
         type = types.nullOr (types.strMatching ".{1,32}");
         default = null;
-        description = "`services.lsp.ldk-server.<network>.alias`.";
+        description = "`services.tender-stack.ldk-server.<network>.alias`.";
       };
       rgs = rgsOptions full (
         net: net == "mutinynet"
-      ) ''config.services.lsp.profiles.fullLsp.network == "mutinynet"'';
+      ) ''config.services.tender-stack.profiles.fullLsp.network == "mutinynet"'';
       backupDir = backupDirOption;
       lsps2 = {
         advertiseService = mkOption {
           type = types.bool;
           default = false;
-          description = "`services.lsp.ldk-server.<network>.lsps2.advertiseService`.";
+          description = "`services.tender-stack.ldk-server.<network>.lsps2.advertiseService`.";
         };
       }
       //
@@ -135,8 +135,8 @@ in
           (
             name:
             mkOption {
-              inherit (options.services.lsp.ldk-server.regtest.lsps2.${name}) type;
-              description = "`services.lsp.ldk-server.<network>.lsps2.${name}`.";
+              inherit (options.services.tender-stack.ldk-server.regtest.lsps2.${name}) type;
+              description = "`services.tender-stack.ldk-server.<network>.lsps2.${name}`.";
             }
           );
     };
@@ -145,7 +145,7 @@ in
   # Keys named by a profile's network sit under optionalAttrs: mkIf would still read `network` when the profile is off.
   config = mkMerge [
     (mkIf hardened.enable {
-      services.lsp.security.dbusHideProcessInformation = mkDefault true;
+      services.tender-stack.security.dbusHideProcessInformation = mkDefault true;
       # 900: above nixpkgs' mkDefault on some of these, below a host's own setting.
       boot.kernel.sysctl = lib.mapAttrs (_: mkOverride 900) {
         "net.mptcp.enabled" = 0;
@@ -166,7 +166,7 @@ in
         private.enable || routing.enable || wallet.enable || full.enable
       ) (mkDefault true);
 
-      services.lsp = {
+      services.tender-stack = {
         status.enable = mkIf (private.enable || routing.enable || wallet.enable || full.enable) (
           mkDefault true
         );
@@ -188,7 +188,7 @@ in
             enable = mkDefault true;
             backup = mkIf (wallet.backupDir != null) (
               backup wallet.backupDir "vss-${wallet.network}-postgresql"
-                config.services.lsp.vss-server.${wallet.network}.backup.type
+                config.services.tender-stack.vss-server.${wallet.network}.backup.type
             );
           };
         };
@@ -226,7 +226,7 @@ in
           (optionalAttrs full.enable {
             ${full.network} =
               let
-                node = config.services.lsp.ldk-server.${full.network};
+                node = config.services.tender-stack.ldk-server.${full.network};
               in
               {
                 enable = mkDefault true;
@@ -244,23 +244,23 @@ in
       assertions = [
         {
           assertion = !(private.enable && routing.enable && private.network == routing.network);
-          message = "services.lsp.profiles.privateNode and routingNode are both on one network, where there is one node: enable one, or set different networks.";
+          message = "services.tender-stack.profiles.privateNode and routingNode are both on one network, where there is one node: enable one, or set different networks.";
         }
         {
           assertion = !(private.enable && full.enable && private.network == full.network);
-          message = "services.lsp.profiles.privateNode and fullLsp are both on one network, where there is one node: enable one, or set different networks.";
+          message = "services.tender-stack.profiles.privateNode and fullLsp are both on one network, where there is one node: enable one, or set different networks.";
         }
         {
           assertion = !(routing.enable && full.enable && routing.network == full.network);
-          message = "services.lsp.profiles.routingNode and fullLsp are both on one network, where there is one node: enable one, or set different networks.";
+          message = "services.tender-stack.profiles.routingNode and fullLsp are both on one network, where there is one node: enable one, or set different networks.";
         }
         {
           assertion = !(wallet.enable && full.enable) || wallet.network == full.network;
-          message = "services.lsp.profiles.walletBackend.network and fullLsp.network differ: fullLsp runs the wallet backend on its own network, so set both to one or leave walletBackend.network unset.";
+          message = "services.tender-stack.profiles.walletBackend.network and fullLsp.network differ: fullLsp runs the wallet backend on its own network, so set both to one or leave walletBackend.network unset.";
         }
         {
           assertion = !(wallet.enable && wallet.rgs.enable) || wallet.network != "testnet4";
-          message = "services.lsp.profiles.walletBackend.rgs.enable is on for testnet4, which services.lsp.rgs does not serve: turn it off.";
+          message = "services.tender-stack.profiles.walletBackend.rgs.enable is on for testnet4, which services.tender-stack.rgs does not serve: turn it off.";
         }
         {
           assertion =
@@ -270,8 +270,8 @@ in
               && (rgsOf wallet.network).enable
             )
             || wallet.rgs.peers != null
-            || options.services.lsp.rgs.${wallet.network}.peers.isDefined;
-          message = "services.lsp.profiles.walletBackend runs RGS on a network without public peers: set services.lsp.profiles.walletBackend.rgs.peers (fullLsp.rgs.peers under fullLsp).";
+            || options.services.tender-stack.rgs.${wallet.network}.peers.isDefined;
+          message = "services.tender-stack.profiles.walletBackend runs RGS on a network without public peers: set services.tender-stack.profiles.walletBackend.rgs.peers (fullLsp.rgs.peers under fullLsp).";
         }
       ];
     }

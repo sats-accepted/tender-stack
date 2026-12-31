@@ -34,7 +34,7 @@ let
     unique
     ;
 
-  cfg = config.services.lsp.proxy;
+  cfg = config.services.tender-stack.proxy;
   address = import ../address.nix lib;
 
   secretFileType =
@@ -198,7 +198,7 @@ let
         inherit kind net v;
         id = "${kind}_${replaceStrings [ "-" ] [ "_" ] net}";
         domain = toLower v.domain;
-        path = "services.lsp.proxy.${kind}.${net}";
+        path = "services.tender-stack.proxy.${kind}.${net}";
       }
     ) nets;
 
@@ -210,11 +210,11 @@ let
   backendFor =
     entry:
     if entry.kind == "vss" then
-      config.services.lsp.vss-server.${entry.net}
+      config.services.tender-stack.vss-server.${entry.net}
     else if entry.kind == "esplora" then
-      config.services.lsp.esplora.${entry.net}
+      config.services.tender-stack.esplora.${entry.net}
     else
-      config.services.lsp.rgs.${entry.net};
+      config.services.tender-stack.rgs.${entry.net};
 
   rgsDirectGroups = concatMap (
     entry: optional (entry.kind == "rgs" && !(backendFor entry).http.enable) "rgs-${entry.net}"
@@ -237,8 +237,8 @@ let
     entry:
     let
       backend = backendFor entry;
-      reqZone = "lsp_req_${entry.id}";
-      connZone = "lsp_conn_${entry.id}";
+      reqZone = "tender_stack_req_${entry.id}";
+      connZone = "tender_stack_conn_${entry.id}";
       limitReq = "limit_req zone=${reqZone} burst=${toString entry.v.burst} nodelay;\n";
     in
     if entry.kind == "vss" then
@@ -368,7 +368,7 @@ let
   duplicateDomains = filter (d: length (filter (x: x == d) domainsSeen) > 1) (unique domainsSeen);
 in
 {
-  options.services.lsp.proxy = {
+  options.services.tender-stack.proxy = {
     enable = mkEnableOption "TLS reverse proxy (nginx + ACME) fronting VSS, Esplora, and RGS";
 
     bindAddresses = mkOption {
@@ -390,7 +390,7 @@ in
     httpRedirect = mkOption {
       type = types.bool;
       default = cfg.acme.enable && cfg.acme.dnsProvider == null;
-      defaultText = lib.literalExpression "config.services.lsp.proxy.acme.enable && config.services.lsp.proxy.acme.dnsProvider == null";
+      defaultText = lib.literalExpression "config.services.tender-stack.proxy.acme.enable && config.services.tender-stack.proxy.acme.dnsProvider == null";
       description = "Serve port-80 redirect vhosts (and HTTP-01 ACME challenge locations when active) and open TCP 80 when `firewall.interfaces` is set.";
     };
 
@@ -455,23 +455,24 @@ in
       recommendedTlsSettings = mkDefault true;
 
       appendHttpConfig = ''
-        map $binary_remote_addr $lsp_rl_key {
+        map $binary_remote_addr $tender_stack_rl_key {
           "~^(?s)(.{8}).{8}$" $1;
           default $binary_remote_addr;
         }
       ''
       + concatMapStringsSep "\n" (
-        entry: "limit_req_zone $lsp_rl_key zone=lsp_req_${entry.id}:10m rate=${entry.v.rateLimit};"
+        entry:
+        "limit_req_zone $tender_stack_rl_key zone=tender_stack_req_${entry.id}:10m rate=${entry.v.rateLimit};"
       ) enabledVhosts
       + "\n"
-      + concatMapStringsSep "\n" (entry: "limit_conn_zone $lsp_rl_key zone=lsp_conn_${entry.id}:10m;") (
-        filter (e: e.kind == "vss") enabledVhosts
-      );
+      + concatMapStringsSep "\n" (
+        entry: "limit_conn_zone $tender_stack_rl_key zone=tender_stack_conn_${entry.id}:10m;"
+      ) (filter (e: e.kind == "vss") enabledVhosts);
 
       virtualHosts = listToAttrs (
         optionals cfg.defaultServer (
           [
-            (nameValuePair "_lsp-default-https" {
+            (nameValuePair "_tender-stack-default-https" {
               serverName = "_";
               default = true;
               rejectSSL = true;
@@ -481,7 +482,7 @@ in
             })
           ]
           ++ optional cfg.httpRedirect (
-            nameValuePair "_lsp-default-http" {
+            nameValuePair "_tender-stack-default-http" {
               serverName = "_";
               default = true;
               listen = httpListen;
@@ -537,39 +538,39 @@ in
     assertions = [
       {
         assertion = enabledVhosts != [ ];
-        message = "services.lsp.proxy.enable is true, but no vhosts are enabled under services.lsp.proxy.{vss,esplora,rgs}.";
+        message = "services.tender-stack.proxy.enable is true, but no vhosts are enabled under services.tender-stack.proxy.{vss,esplora,rgs}.";
       }
       {
         assertion = duplicateDomains == [ ];
-        message = "services.lsp.proxy domains must be unique (case-insensitive): duplicate ${concatStringsSep ", " duplicateDomains}.";
+        message = "services.tender-stack.proxy domains must be unique (case-insensitive): duplicate ${concatStringsSep ", " duplicateDomains}.";
       }
       {
         assertion = cfg.firewall.interfaces == [ ] || hasNonLoopbackBind;
-        message = "services.lsp.proxy.firewall.interfaces names interfaces, but bindAddresses contains only loopback addresses: add a non-loopback address to services.lsp.proxy.bindAddresses or clear services.lsp.proxy.firewall.interfaces.";
+        message = "services.tender-stack.proxy.firewall.interfaces names interfaces, but bindAddresses contains only loopback addresses: add a non-loopback address to services.tender-stack.proxy.bindAddresses or clear services.tender-stack.proxy.firewall.interfaces.";
       }
       {
         assertion = !cfg.firewall.managed || !hasNonLoopbackBind || config.networking.firewall.enable;
-        message = "services.lsp.proxy.bindAddresses binds beyond loopback with firewall.managed enabled, but networking.firewall.enable is false: enable networking.firewall, set services.lsp.proxy.firewall.managed = false if an external firewall filters it, or bind to loopback.";
+        message = "services.tender-stack.proxy.bindAddresses binds beyond loopback with firewall.managed enabled, but networking.firewall.enable is false: enable networking.firewall, set services.tender-stack.proxy.firewall.managed = false if an external firewall filters it, or bind to loopback.";
       }
       {
         assertion = cfg.firewall.managed || cfg.firewall.interfaces == [ ];
-        message = "services.lsp.proxy.firewall.interfaces names interfaces while firewall.managed is false: clear interfaces or enable firewall.managed.";
+        message = "services.tender-stack.proxy.firewall.interfaces names interfaces while firewall.managed is false: clear interfaces or enable firewall.managed.";
       }
       {
         assertion = !cfg.acme.enable || (cfg.acme.email != null && cfg.acme.acceptTerms);
-        message = "services.lsp.proxy.acme.enable requires both services.lsp.proxy.acme.email and services.lsp.proxy.acme.acceptTerms = true.";
+        message = "services.tender-stack.proxy.acme.enable requires both services.tender-stack.proxy.acme.email and services.tender-stack.proxy.acme.acceptTerms = true.";
       }
       {
         assertion = !isHttp01 || hasNonLoopbackBind;
-        message = "services.lsp.proxy HTTP-01 ACME requires at least one non-loopback address in services.lsp.proxy.bindAddresses.";
+        message = "services.tender-stack.proxy HTTP-01 ACME requires at least one non-loopback address in services.tender-stack.proxy.bindAddresses.";
       }
       {
         assertion = !isHttp01 || cfg.httpRedirect;
-        message = "services.lsp.proxy HTTP-01 ACME requires services.lsp.proxy.httpRedirect = true to serve /.well-known/acme-challenge/ on port 80.";
+        message = "services.tender-stack.proxy HTTP-01 ACME requires services.tender-stack.proxy.httpRedirect = true to serve /.well-known/acme-challenge/ on port 80.";
       }
       {
         assertion = !cfg.acme.enable || cfg.acme.environmentFile == null || cfg.acme.dnsProvider != null;
-        message = "services.lsp.proxy.acme.environmentFile requires services.lsp.proxy.acme.dnsProvider to be set.";
+        message = "services.tender-stack.proxy.acme.environmentFile requires services.tender-stack.proxy.acme.dnsProvider to be set.";
       }
     ]
     ++ concatMap (
@@ -578,9 +579,9 @@ in
         backend = backendFor entry;
         backendEnableOption =
           if entry.kind == "vss" then
-            "services.lsp.vss-server.${entry.net}.enable"
+            "services.tender-stack.vss-server.${entry.net}.enable"
           else
-            "services.lsp.${entry.kind}.${entry.net}.enable";
+            "services.tender-stack.${entry.kind}.${entry.net}.enable";
         isRgsDirect = entry.kind == "rgs" && !backend.http.enable;
         hasCert = entry.v.sslCertificate != null;
         hasKey = entry.v.sslCertificateKey != null;
@@ -597,7 +598,7 @@ in
         }
         {
           assertion = entry.kind != "vss" || backend.maxRequestBodySize != null;
-          message = "${entry.path} requires services.lsp.vss-server.${entry.net}.maxRequestBodySize to be set so nginx mirrors a finite client_max_body_size.";
+          message = "${entry.path} requires services.tender-stack.vss-server.${entry.net}.maxRequestBodySize to be set so nginx mirrors a finite client_max_body_size.";
         }
         {
           assertion = hasCert == hasKey;
@@ -605,11 +606,11 @@ in
         }
         {
           assertion = !cfg.acme.enable || (!hasCert && !hasKey);
-          message = "${entry.path} sets sslCertificate/sslCertificateKey while services.lsp.proxy.acme.enable is true: use ACME or custom certificates, not both.";
+          message = "${entry.path} sets sslCertificate/sslCertificateKey while services.tender-stack.proxy.acme.enable is true: use ACME or custom certificates, not both.";
         }
         {
           assertion = cfg.acme.enable || (hasCert && hasKey);
-          message = "${entry.path} requires both sslCertificate and sslCertificateKey when services.lsp.proxy.acme.enable is false.";
+          message = "${entry.path} requires both sslCertificate and sslCertificateKey when services.tender-stack.proxy.acme.enable is false.";
         }
       ]
     ) enabledVhosts;

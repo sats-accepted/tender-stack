@@ -1,6 +1,6 @@
 { lockedPackages, mkPackages }:
 {
-  key = "lsp#packages-option";
+  key = "tender-stack#packages-option";
   _file = ./packages-option.nix;
   imports = [
     (
@@ -14,7 +14,7 @@
         inherit (lib) mkOption types;
       in
       {
-        options.services.lsp = {
+        options.services.tender-stack = {
           useVersionLockedPkgs = mkOption {
             type = types.bool;
             default = true;
@@ -27,11 +27,11 @@
             internal = true;
             readOnly = true;
             default =
-              if config.services.lsp.useVersionLockedPkgs then
+              if config.services.tender-stack.useVersionLockedPkgs then
                 lockedPackages.${pkgs.stdenv.hostPlatform.system}
               else
                 mkPackages pkgs;
-            description = "Resolved default packages for `services.lsp` modules.";
+            description = "Resolved default packages for `services.tender-stack` modules.";
           };
         };
       }

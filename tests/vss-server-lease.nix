@@ -117,11 +117,11 @@ in
     }:
     {
       imports = [ module ];
-      services.lsp.vss-server.regtest = {
+      services.tender-stack.vss-server.regtest = {
         enable = true;
         inherit package;
       };
-      specialisation.previous.configuration.services.lsp.vss-server.regtest.package =
+      specialisation.previous.configuration.services.tender-stack.vss-server.regtest.package =
         lib.mkForce previous;
       environment.systemPackages = [
         pkgs.iproute2

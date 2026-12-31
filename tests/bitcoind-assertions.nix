@@ -12,12 +12,12 @@ let
       { system.stateVersion = lib.trivial.release; }
     ]).config;
 
-  # The option named first by each services.lsp.bitcoind assertion that fails.
+  # The option named first by each services.tender-stack.bitcoind assertion that fails.
   failingWith =
     settings:
     map (a: lib.head (lib.splitString " " a.message)) (
       lib.filter (
-        a: !a.assertion && lib.hasPrefix "services.lsp.bitcoind." a.message
+        a: !a.assertion && lib.hasPrefix "services.tender-stack.bitcoind." a.message
       ) (configWith settings).assertions
     );
 
@@ -25,7 +25,7 @@ let
   failing =
     rpc:
     failingWith {
-      services.lsp.bitcoind.mainnet = {
+      services.tender-stack.bitcoind.mainnet = {
         enable = true;
         inherit rpc;
       };
@@ -33,10 +33,10 @@ let
 
   # Stands for any build that declares no capability, as upstream's.
   stock = pkgs.writeShellScriptBin "bitcoind" "";
-  withBlockTime = stock.overrideAttrs { passthru.lsp.signetBlockTime = true; };
+  withBlockTime = stock.overrideAttrs { passthru.tender-stack.signetBlockTime = true; };
 
   network = name: settings: {
-    services.lsp.bitcoind.${name} = {
+    services.tender-stack.bitcoind.${name} = {
       enable = true;
     }
     // settings;
@@ -64,7 +64,7 @@ let
       );
       waits = lib.any (lib.hasInfix "await-binds") (lib.toList (unit.ExecStartPre or [ ]));
     };
-  defaultPackage = name: (configWith { }).services.lsp.bitcoind.${name}.package;
+  defaultPackage = name: (configWith { }).services.tender-stack.bitcoind.${name}.package;
 
   users =
     names:
@@ -81,12 +81,12 @@ let
     # rpcauth splits on every colon, so Core would refuse to start.
     testColon = {
       expr = failing { users = users [ "a:b" ]; };
-      expected = [ "services.lsp.bitcoind.mainnet.rpc.users" ];
+      expected = [ "services.tender-stack.bitcoind.mainnet.rpc.users" ];
     };
     # A whitelist for it would bind every member of rpc.group.
     testCookieUser = {
       expr = failing { users = users [ "__cookie__" ]; };
-      expected = [ "services.lsp.bitcoind.mainnet.rpc.users" ];
+      expected = [ "services.tender-stack.bitcoind.mainnet.rpc.users" ];
     };
     testPasswordFile = {
       expr = failing {
@@ -105,11 +105,11 @@ let
           calls = [ "getblockcount" ];
         };
       };
-      expected = [ "services.lsp.bitcoind.mainnet.rpc.users.probe" ];
+      expected = [ "services.tender-stack.bitcoind.mainnet.rpc.users.probe" ];
     };
     testNoPassword = {
       expr = failing { users.probe.calls = [ "getblockcount" ]; };
-      expected = [ "services.lsp.bitcoind.mainnet.rpc.users.probe" ];
+      expected = [ "services.tender-stack.bitcoind.mainnet.rpc.users.probe" ];
     };
     testBindWithAllowFrom = {
       expr = failing {
@@ -121,7 +121,7 @@ let
     # Core would ignore the bind and stay on loopback.
     testBindAlone = {
       expr = failing { bind = [ "192.0.2.1" ]; };
-      expected = [ "services.lsp.bitcoind.mainnet.rpc.bind" ];
+      expected = [ "services.tender-stack.bitcoind.mainnet.rpc.bind" ];
     };
     testBindAddress = {
       expr = bindsWith {
@@ -262,7 +262,7 @@ let
                     allowFrom = [ "fe80::/10" ];
                   };
                 }
-              )).services.lsp.bitcoind.regtest.rpc.bind;
+              )).services.tender-stack.bitcoind.regtest.rpc.bind;
           in
           builtins.deepSeq v v
         )).success
@@ -276,7 +276,7 @@ let
                     allowFrom = [ "fe80::/10" ];
                   };
                 }
-              )).services.lsp.bitcoind.regtest.rpc.allowFrom;
+              )).services.tender-stack.bitcoind.regtest.rpc.allowFrom;
           in
           builtins.deepSeq v v
         )).success
@@ -298,7 +298,7 @@ let
                     allowFrom = [ "127.0.0.1" ];
                   };
                 }
-              )).services.lsp.bitcoind.regtest.rpc.bind;
+              )).services.tender-stack.bitcoind.regtest.rpc.bind;
           in
           builtins.deepSeq v v
         )).success
@@ -312,7 +312,7 @@ let
                     allowFrom = [ "::ffff:0:0/96" ];
                   };
                 }
-              )).services.lsp.bitcoind.regtest.rpc.allowFrom;
+              )).services.tender-stack.bitcoind.regtest.rpc.allowFrom;
           in
           builtins.deepSeq v v
         )).success
@@ -324,11 +324,11 @@ let
     };
     testAllowFromAlone = {
       expr = failing { allowFrom = [ "192.0.2.2" ]; };
-      expected = [ "services.lsp.bitcoind.mainnet.rpc.bind" ];
+      expected = [ "services.tender-stack.bitcoind.mainnet.rpc.bind" ];
     };
     testWalletDefaultPackage = {
       expr = failingWith (network "regtest" { wallet = true; });
-      expected = [ "services.lsp.bitcoind.regtest.wallet" ];
+      expected = [ "services.tender-stack.bitcoind.regtest.wallet" ];
     };
     testWalletNixpkgs = {
       expr = failingWith (
@@ -387,14 +387,14 @@ let
     # Stock Core refuses -signetblocktime, so mutinynet would fail every start.
     testMutinynetStock = {
       expr = failingWith (network "mutinynet" { package = stock; });
-      expected = [ "services.lsp.bitcoind.mutinynet.package" ];
+      expected = [ "services.tender-stack.bitcoind.mutinynet.package" ];
     };
     testMutinynetNixpkgs = {
       expr = failingWith (network "mutinynet" { package = pkgs.bitcoind; });
-      expected = [ "services.lsp.bitcoind.mutinynet.package" ];
+      expected = [ "services.tender-stack.bitcoind.mutinynet.package" ];
     };
     testMutinynetDisabled = {
-      expr = failingWith { services.lsp.bitcoind.mutinynet.package = stock; };
+      expr = failingWith { services.tender-stack.bitcoind.mutinynet.package = stock; };
       expected = [ ];
     };
     testMutinynetCapable = {
@@ -421,15 +421,15 @@ let
       expr =
         let
           cfg = configWith {
-            services.lsp.bitcoind = {
+            services.tender-stack.bitcoind = {
               testnet4.enable = true;
               signet.enable = true;
             };
           };
         in
         {
-          testnet4Port = cfg.services.lsp.bitcoind.testnet4.rpc.port;
-          signetPort = cfg.services.lsp.bitcoind.signet.rpc.port;
+          testnet4Port = cfg.services.tender-stack.bitcoind.testnet4.rpc.port;
+          signetPort = cfg.services.tender-stack.bitcoind.signet.rpc.port;
         };
       expected = {
         testnet4Port = 48332;
@@ -506,13 +506,13 @@ let
           )).networking.firewall.interfaces.eth1.allowedTCPPorts;
       };
       expected = {
-        ifWithoutListen = [ "services.lsp.bitcoind.regtest.p2p.firewall.interfaces" ];
-        bindWithoutListen = [ "services.lsp.bitcoind.regtest.p2p.bind" ];
-        beyondLoopbackNoFirewall = [ "services.lsp.bitcoind.regtest.p2p.listen" ];
+        ifWithoutListen = [ "services.tender-stack.bitcoind.regtest.p2p.firewall.interfaces" ];
+        bindWithoutListen = [ "services.tender-stack.bitcoind.regtest.p2p.bind" ];
+        beyondLoopbackNoFirewall = [ "services.tender-stack.bitcoind.regtest.p2p.listen" ];
         unmanagedNoFirewall = [ ];
-        unmanagedWithInterfaces = [ "services.lsp.bitcoind.regtest.p2p.firewall.interfaces" ];
+        unmanagedWithInterfaces = [ "services.tender-stack.bitcoind.regtest.p2p.firewall.interfaces" ];
         loopbackNoFirewall = [ ];
-        ifOnLoopback = [ "services.lsp.bitcoind.regtest.p2p.firewall.interfaces" ];
+        ifOnLoopback = [ "services.tender-stack.bitcoind.regtest.p2p.firewall.interfaces" ];
         openedPort = [ 18444 ];
         customOpenedPort = [ 28444 ];
       };
@@ -524,7 +524,8 @@ let
             attr: v:
             (builtins.tryEval (
               let
-                x = (configWith (network "regtest" { ${attr} = v; })).services.lsp.bitcoind.regtest.${attr};
+                x =
+                  (configWith (network "regtest" { ${attr} = v; })).services.tender-stack.bitcoind.regtest.${attr};
               in
               builtins.deepSeq x x
             )).success;
@@ -550,7 +551,7 @@ let
           ];
         };
       expected = {
-        pruneWithTxindex = [ "services.lsp.bitcoind.regtest.prune" ];
+        pruneWithTxindex = [ "services.tender-stack.bitcoind.regtest.prune" ];
         pruneAlone = [ ];
         pruneValid = [
           false
@@ -572,7 +573,7 @@ let
             v:
             (builtins.tryEval (
               let
-                x = (configWith (network "regtest" { proxy = v; })).services.lsp.bitcoind.regtest.proxy;
+                x = (configWith (network "regtest" { proxy = v; })).services.tender-stack.bitcoind.regtest.proxy;
               in
               builtins.deepSeq x x
             )).success;
