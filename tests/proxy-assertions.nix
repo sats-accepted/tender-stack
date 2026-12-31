@@ -637,6 +637,20 @@ let
         false
       ];
     };
+    testVssRateLimitDefaults = {
+      expr = {
+        inherit (recommendedProxyCfg.services.tender-stack.proxy.vss.regtest)
+          rateLimit
+          burst
+          connLimit
+          ;
+      };
+      expected = {
+        rateLimit = "10r/s";
+        burst = 80;
+        connLimit = 20;
+      };
+    };
     testUnitWiring = {
       expr = {
         directRgsGroups = customDirectRgsCfg.systemd.services.nginx.serviceConfig.SupplementaryGroups;
@@ -709,6 +723,10 @@ pkgs.runCommand "proxy-assertions" { execStart = recommendedProxyExecStart; } (
       conn_status_count=$(grep -c 'limit_conn_status 429;' "$conf")
       if [ "$req_status_count" -ne 3 ] || [ "$conn_status_count" -ne 1 ]; then
         echo "expected 3 limit_req_status and 1 limit_conn_status in service vhosts, got $req_status_count and $conn_status_count" >&2
+        exit 1
+      fi
+      if ! grep -Fq 'limit_req zone=tender_stack_req_vss_regtest burst=80 nodelay;' "$conf"; then
+        echo "expected rendered VSS limit_req with default burst=80 in $conf" >&2
         exit 1
       fi
       touch $out

@@ -199,7 +199,7 @@ in
       # PostgreSQL's own bounds for archive_timeout, 0 (off) excluded.
       type = types.ints.between 1 1073741823;
       default = 60;
-      description = "Seconds after which PostgreSQL closes a WAL segment that has writes and archives it: the most a backup lags the cluster. A closed segment is written out in full: 1 MiB on a cluster this module created, mostly zeros.";
+      description = "Seconds after which PostgreSQL forces a WAL segment switch when there have been writes so `archive_command` can archive it. Does not bound archive delivery lag when the backup repository is unreachable or `archive_command` falls behind. A closed segment is written out in full: 1 MiB on a cluster this module created, mostly zeros.";
     };
   };
 

@@ -217,8 +217,10 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
 
 Backups are off by default. Losing a VSS cluster without backups loses every
 client's state. With backups enabled, restoring recovers every write up to the
-last archived WAL segment, and later writes are lost (up to `archiveTimeout`,
-plus the open segment if `pg_wal` is lost with the cluster).
+last archived WAL segment, and later writes are lost (up to `archiveTimeout`
+when archiving is keeping up, plus any unarchived backlog if the repository is
+unreachable or `archive_command` falls behind, and the open segment if `pg_wal`
+is lost with the cluster).
 
 Rolling back VSS PostgreSQL risks total channel loss under BOLT 5 (inferred
 from `rust-lightning`). Because `ChannelMonitor` persists before sending

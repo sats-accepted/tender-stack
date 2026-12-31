@@ -66,7 +66,7 @@ let
   serviceDefaults = {
     vss = {
       rateLimit = "10r/s";
-      burst = 20;
+      burst = 80;
     };
     esplora = {
       rateLimit = "20r/s";

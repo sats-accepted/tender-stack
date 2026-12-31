@@ -256,6 +256,14 @@ in
     assert "a client request body is buffered to a temporary file" not in nginx_journal, nginx_journal
     assert "client intended to send too large body" in nginx_journal and "/vss/putObjects" in nginx_journal, nginx_journal
 
+    # One curl process: per-request spawns let the 10r/s refill mask a low burst.
+    burst_codes = server.succeed(
+        "curl -sk --interface fd00:3::1 -o /dev/null -w '%{http_code}\\n' "
+        "--resolve vss.example.test:443:[::1] -X POST "
+        "'https://vss.example.test/vss/getObject?[1-40]'"
+    ).splitlines()
+    assert burst_codes == ["401"] * 40, burst_codes
+
     # IPv6 /64 rate limiting: fd00:1::1 and fd00:1::2 share a bucket; fd00:2::1 does not.
     c1 = server.succeed("curl -sk --interface fd00:1::1 -o /dev/null -w '%{http_code}' --resolve esplora.example.test:443:[::1] https://esplora.example.test/blocks/tip/height").strip()
     c2 = server.succeed("curl -sk --interface fd00:1::2 -o /dev/null -w '%{http_code}' --resolve esplora.example.test:443:[::1] https://esplora.example.test/blocks/tip/height").strip()
