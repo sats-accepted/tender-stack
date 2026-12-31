@@ -14,6 +14,7 @@ pub struct ResolvedPairing {
     pub lsp_address: Option<String>,
     pub lsp_node_id: Option<String>,
     pub lsp_peer: Option<String>,
+    pub lsps2_token_required: bool,
 }
 
 fn ldk_node_id<'a>(report: &'a Report, network: &str) -> Option<&'a str> {
@@ -50,6 +51,7 @@ pub fn resolve(entries: &[PairingEntry], report: &Report) -> Vec<ResolvedPairing
                 lsp_address: entry.lsp_address.clone(),
                 lsp_node_id,
                 lsp_peer,
+                lsps2_token_required: entry.lsps2_token_required,
             }
         })
         .collect()
@@ -76,6 +78,12 @@ pub fn render_text(entries: &[ResolvedPairing]) -> String {
                     lines.push(format!("{key}={v}"));
                 }
             }
+            if entry.lsps2_token_required {
+                lines.push(
+                    "# Note: LSPS2 token authentication is enabled (lsps2.requireTokenFile); clients must also configure the LSPS2 token out of band (not shown here)."
+                        .to_owned(),
+                );
+            }
             lines.join("\n")
         })
         .collect();
@@ -99,6 +107,10 @@ pub fn render_json(entries: &[ResolvedPairing], healthy: bool) -> String {
                 ("lsp_address", opt_str(&entry.lsp_address)),
                 ("lsp_node_id", opt_str(&entry.lsp_node_id)),
                 ("lsp_peer", opt_str(&entry.lsp_peer)),
+                (
+                    "lsps2_token_required",
+                    JsonValue::Bool(entry.lsps2_token_required),
+                ),
             ])
         })
         .collect();
@@ -143,6 +155,7 @@ mod tests {
                 vss: Some("https://vss.example.test/vss".into()),
                 rgs: Some("https://rgs.example.test/snapshot/v2".into()),
                 lsp_address: None,
+                lsps2_token_required: false,
             },
             PairingEntry {
                 network: "mutinynet".into(),
@@ -150,6 +163,7 @@ mod tests {
                 vss: Some("http://[::1]:38080/vss".into()),
                 rgs: None,
                 lsp_address: Some("[2001:db8::1]:39735".into()),
+                lsps2_token_required: false,
             },
         ];
         let report = report_with_node("mutinynet", &node_id);
@@ -208,6 +222,7 @@ mod tests {
             vss: Some("http://127.0.0.1:28080/vss".into()),
             rgs: None,
             lsp_address: Some("127.0.0.1:19735".into()),
+            lsps2_token_required: true,
         }];
         let report = Report {
             units: vec![],
@@ -226,10 +241,21 @@ mod tests {
         let resolved = resolve(&entries, &report);
         assert_eq!(resolved[0].lsp_node_id, None);
         assert_eq!(resolved[0].lsp_peer, None);
+        assert!(resolved[0].lsps2_token_required);
         let text = render_text(&resolved);
         assert!(!text.contains("LSP_NODE_ID"));
         assert!(!text.contains("LSP_PEER"));
         assert!(text.contains("LSP_ADDRESS=127.0.0.1:19735"));
+        assert!(text.contains("# Note: LSPS2 token authentication is enabled"));
+        let parsed = JsonValue::parse(&render_json(&resolved, true)).expect("valid json");
+        let list = parsed
+            .get("pairing")
+            .and_then(JsonValue::as_array)
+            .expect("pairing array");
+        assert_eq!(
+            list[0].get("lsps2_token_required"),
+            Some(&JsonValue::Bool(true))
+        );
     }
 
     #[test]

@@ -217,13 +217,31 @@ let
                   minPaymentSizeMsat = 1010102;
                   maxPaymentSizeMsat = 250000000;
                   overProvisioningPpm = 1000000;
+                  requireTokenFile = "/run/secrets/lsps2-token";
+                };
+                utxoPool = {
+                  enable = true;
+                  targetUtxoSats = 500000;
+                  maxFeeRateSatPerVb = 25;
+                  interval = "2h";
                 };
               };
             };
           };
+          ldk = lib.findFirst (d: d.kind or null == "ldk-server") null m.daemons;
         in
-        (lib.findFirst (d: d.kind or null == "ldk-server") null m.daemons).funding_coins;
-      expected = true;
+        {
+          inherit (ldk) funding_coins utxo_pool_status_file utxo_pool_interval_secs;
+          inherit (m) checks;
+          tokenRequired = (lib.head m.pairing).lsps2_token_required;
+        };
+      expected = {
+        funding_coins = true;
+        utxo_pool_status_file = "/var/lib/tender-stack-utxo-pool-regtest/last-run.json";
+        utxo_pool_interval_secs = 7200;
+        checks = pairs [ "tender-stack-utxo-pool-regtest" ];
+        tokenRequired = true;
+      };
     };
     testOffByDefault = {
       expr =
@@ -310,6 +328,7 @@ let
             vss = "https://vss.example.test/vss";
             rgs = "http://127.0.0.1:38011/snapshot/v2";
             lsp_address = "127.0.0.1:39735";
+            lsps2_token_required = false;
           }
         ];
         bare = [
@@ -319,6 +338,7 @@ let
             vss = "http://127.0.0.1:38080/vss";
             rgs = null;
             lsp_address = null;
+            lsps2_token_required = false;
           }
         ];
         ipv6AndAnnounced = [
@@ -328,6 +348,7 @@ let
             vss = "http://[2001:db8::1]:38080/vss";
             rgs = "https://rgs.example.test/snapshot/v2";
             lsp_address = "[2001:db8::1]:39735";
+            lsps2_token_required = false;
           }
           {
             network = "regtest";
@@ -335,6 +356,7 @@ let
             vss = null;
             rgs = null;
             lsp_address = null;
+            lsps2_token_required = false;
           }
         ];
       };
@@ -360,6 +382,6 @@ else
 
     ${lib.getExe (lib.head (cliPackages everythingConfig))} status --pairing --json \
       --manifest ${manifestFile everythingConfig} > pairing.json
-    jq -e '.pairing[0].vss == "https://vss.example.test/vss"' pairing.json > /dev/null
+    jq -e '.pairing[0].vss == "https://vss.example.test/vss" and .pairing[0].lsps2_token_required == false' pairing.json > /dev/null
     touch $out
   ''

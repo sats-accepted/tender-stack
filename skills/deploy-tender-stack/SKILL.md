@@ -82,6 +82,9 @@ Stop and warn the person, and wait for an explicit yes, before any of these:
   have a second channel as well.
 - `tender-stack bootstrap --reopen-peer`. It spends funds on a new channel to a peer
   whose channel closed.
+- `tender-stack utxo-pool` without `--inspect` or `--dry-run`. By default it signs,
+  broadcasts, and spends on-chain fees for an internal UTXO self-split within
+  `[wallet.utxo_split]` caps (`[utxo_pool].dry_run` applies to the scheduled timer only).
 
 ## Peers
 
@@ -140,7 +143,12 @@ The matching `tender-stack init` flag, which you can repeat, is
    `--check` exits 1 if a unit or timer is unhealthy (a passing check does not
    mean that a service has finished syncing). `--pairing` prints copy-pasteable
    client endpoints (Esplora, VSS, RGS, and LSP peer) for an `ldk-node` wallet
-   client.
+   client; if `lsps2.require_token_file` is configured, it also notes that
+   clients must supply the LSPS2 token out of band (never printing the secret).
+   On `full-lsp`, `tender-stack utxo-pool --inspect` reads confirmed funding
+   coins without mutating the wallet, `tender-stack utxo-pool --dry-run`
+   previews an internal UTXO self-split without broadcasting, and bare
+   `tender-stack utxo-pool` signs, broadcasts, and spends on-chain fees.
 
 5. Run `tender-stack bootstrap` on the host, as root, until it reports ready:
 

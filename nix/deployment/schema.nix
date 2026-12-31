@@ -97,6 +97,19 @@ in
       require_token_file = withDefault server.lsps2.requireTokenFile.type null;
     };
 
+    utxo_pool = optionalTable {
+      enable = withDefault types.bool true;
+      min_utxo_count = nullable server.utxoPool.minUtxoCount.type;
+      target_utxo_count = nullable server.utxoPool.targetUtxoCount.type;
+      target_utxo_sats = withDefault server.utxoPool.targetUtxoSats.type null;
+      max_fee_rate_sat_per_vb = withDefault server.utxoPool.maxFeeRateSatPerVb.type null;
+      max_total_fee_sats = nullable server.utxoPool.maxTotalFeeSats.type;
+      max_daily_fee_sats = nullable server.utxoPool.maxDailyFeeSats.type;
+      allow_split_last_confirmed_coin = nullable server.utxoPool.allowSplitLastConfirmedCoin.type;
+      interval = nullable server.utxoPool.interval.type;
+      dry_run = nullable server.utxoPool.dryRun.type;
+    };
+
     wallet_backend = optionalTable {
       fulcrum = defaultedTable { enable = withDefault types.bool false; };
       rgs = defaultedTable {
@@ -203,6 +216,29 @@ in
       encrypted = backup.encryption.enable or false;
       passphrase = backup.encryption.passphrase_file or null;
 
+      utxoPool = d.utxo_pool or null;
+      utxoPoolOn = isFull && utxoPool != null && utxoPool.enable;
+      utxoMinCount =
+        if utxoPool != null && utxoPool.min_utxo_count != null then
+          utxoPool.min_utxo_count
+        else
+          server.utxoPool.minUtxoCount.default;
+      utxoTargetCount =
+        if utxoPool != null && utxoPool.target_utxo_count != null then
+          utxoPool.target_utxo_count
+        else
+          server.utxoPool.targetUtxoCount.default;
+      utxoMaxTotalFee =
+        if utxoPool != null && utxoPool.max_total_fee_sats != null then
+          utxoPool.max_total_fee_sats
+        else
+          server.utxoPool.maxTotalFeeSats.default;
+      utxoMaxDailyFee =
+        if utxoPool != null && utxoPool.max_daily_fee_sats != null then
+          utxoPool.max_daily_fee_sats
+        else
+          server.utxoPool.maxDailyFeeSats.default;
+
       pushes = (d.metrics.remote_write_url or null) != null;
       labels = d.metrics.external_labels or { };
       needsRemoteWrite =
@@ -245,6 +281,21 @@ in
     ++ rule (
       isWallet && d.lsps2 != null
     ) "[lsps2] is not allowed with profile = \"wallet-backend\": only full-lsp serves LSPS2. Remove it."
+    ++
+      rule (!isFull && utxoPool != null)
+        "[utxo_pool] is not allowed with profile = \"${profile}\": only full-lsp maintains an LSPS2 UTXO pool. Remove it."
+    ++
+      rule (utxoPoolOn && utxoPool.target_utxo_sats == null)
+        "utxo_pool.target_utxo_sats is required when [utxo_pool] is enabled: set target_utxo_sats (10000 to 1000000000 sat, e.g. 500000), or set utxo_pool.enable = false."
+    ++
+      rule (utxoPoolOn && utxoPool.max_fee_rate_sat_per_vb == null)
+        "utxo_pool.max_fee_rate_sat_per_vb is required when [utxo_pool] is enabled: set max_fee_rate_sat_per_vb (1 to 500 sat/vB, e.g. 25), or set utxo_pool.enable = false."
+    ++
+      rule (utxoPoolOn && utxoTargetCount <= utxoMinCount)
+        "utxo_pool.target_utxo_count (${toString utxoTargetCount}) must exceed utxo_pool.min_utxo_count (${toString utxoMinCount}): raise target_utxo_count or lower min_utxo_count."
+    ++
+      rule (utxoPoolOn && utxoMaxDailyFee < utxoMaxTotalFee)
+        "utxo_pool.max_daily_fee_sats (${toString utxoMaxDailyFee}) is below utxo_pool.max_total_fee_sats (${toString utxoMaxTotalFee}): raise max_daily_fee_sats or lower max_total_fee_sats."
     ++ walletOnly "wallet_backend"
     ++ walletOnly "backup"
     ++ walletOnly "proxy"

@@ -137,7 +137,7 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
   specifier expansion; `nix/bitcoind/module.nix` (which reads `passwordFile`
   in `ExecStartPre` rather than `LoadCredential=`) enforces paths outside
   `/nix/store` without a `%` check. Units load secrets via `LoadCredential=` (backup passphrases and S3 keys, bitcoind RPC passwords,
-  LDK Server LSPS2 require tokens, proxy custom TLS keys, `vmagent` auth files) or privileged `ExecStartPre`
+  LDK Server LSPS2 require tokens, scoped `utxo-split.macaroon` and `tls.crt` for `tender-stack-utxo-pool-<net>`, proxy custom TLS keys, `vmagent` auth files) or privileged `ExecStartPre`
   writing `0600` runtime files in `/run` (`bitcoind` `passwordFile` to
   `rpcauth.conf`). By contrast, `bitcoind` `passwordHMAC` and `vmagent` URLs,
   usernames, and external labels enter `/nix/store`, so `passwordHMAC` needs a
@@ -379,7 +379,8 @@ drop-in, and point-in-time restores with `--type=time` need
   forbids `.` and `..` and fails evaluation if it overlaps `/tmp`, `/var/tmp`,
   `/run`, another cluster's repository, or any enabled service's state or blocks
   directory (including `/var/lib/private/*`, `tender-stack-vmagent`,
-  auto-generated `relay` and `relay-client` key directories, and auto-generated
+  auto-generated `relay` and `relay-client` key directories,
+  `tender-stack-utxo-pool-<net>`, and auto-generated
   `ldk-server` RPC password paths).
 - **WAL conversion and disk mounts.** To convert a cluster made with another
   WAL segment size, stop PostgreSQL cleanly, run `pg_resetwal --wal-segsize=1`,

@@ -258,7 +258,7 @@ fn collect_reads_the_timer_first_and_asks_only_healthy_services() {
             "show rgs-n-freshness-check.service",
         ]
     );
-    assert_eq!(report.checks[0].reason, None);
+    assert_eq!(report.checks[0].verdict, crate::verdict::CheckVerdict::Ok);
     assert_eq!(report.checks[0].last_trigger_monotonic, Some(5));
     assert_eq!(report.services[0].kind, "bitcoind");
     assert_eq!(report.services[0].networks, [("n".into(), Vec::new())]);

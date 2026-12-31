@@ -264,6 +264,28 @@ in
               inboundSpliceMinDepth = term "inbound_splice_min_depth";
               requireTokenFile = term "require_token_file";
             };
+            utxoPool =
+              let
+                u = d.utxo_pool or null;
+                poolTerm =
+                  key:
+                  let
+                    value = if u == null then null else u.${key} or null;
+                  in
+                  mkIf (value != null && u.enable && node.lsps2.enable) (mkDefault value);
+              in
+              {
+                enable = mkIf (u != null && node.lsps2.enable) (mkDefault u.enable);
+                minUtxoCount = poolTerm "min_utxo_count";
+                targetUtxoCount = poolTerm "target_utxo_count";
+                targetUtxoSats = poolTerm "target_utxo_sats";
+                maxFeeRateSatPerVb = poolTerm "max_fee_rate_sat_per_vb";
+                maxTotalFeeSats = poolTerm "max_total_fee_sats";
+                maxDailyFeeSats = poolTerm "max_daily_fee_sats";
+                allowSplitLastConfirmedCoin = poolTerm "allow_split_last_confirmed_coin";
+                interval = poolTerm "interval";
+                dryRun = poolTerm "dry_run";
+              };
           };
       };
 

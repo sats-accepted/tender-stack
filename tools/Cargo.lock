@@ -90,6 +90,7 @@ dependencies = [
  "tender-stack-core",
  "tender-stack-init",
  "tender-stack-status",
+ "tender-stack-utxo-pool",
 ]
 
 [[package]]
@@ -112,6 +113,13 @@ dependencies = [
 
 [[package]]
 name = "tender-stack-status"
+version = "0.1.0"
+dependencies = [
+ "tender-stack-core",
+]
+
+[[package]]
+name = "tender-stack-utxo-pool"
 version = "0.1.0"
 dependencies = [
  "tender-stack-core",

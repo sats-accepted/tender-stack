@@ -21,6 +21,7 @@ pub struct PairingEntry {
     pub vss: Option<String>,
     pub rgs: Option<String>,
     pub lsp_address: Option<String>,
+    pub lsps2_token_required: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +60,8 @@ pub enum Kind {
     LdkServer {
         cli: PathBuf,
         funding_coins: bool,
+        utxo_pool_status_file: Option<PathBuf>,
+        utxo_pool_interval_secs: Option<u64>,
     },
     /// A service with no facts beyond its unit's state.
     Other(String),
@@ -178,6 +181,9 @@ fn daemon(entry: &JsonValue, at: &str) -> Result<Daemon, FieldError> {
         "ldk-server" => Kind::LdkServer {
             cli: path(entry, at, "cli")?,
             funding_coins: optional_bool(entry, at, "funding_coins")?,
+            utxo_pool_status_file: optional_text(entry, at, "utxo_pool_status_file")?
+                .map(PathBuf::from),
+            utxo_pool_interval_secs: optional_u64(entry, at, "utxo_pool_interval_secs")?,
         },
         other => Kind::Other(other.to_owned()),
     };
@@ -200,6 +206,15 @@ fn optional_bool(value: &JsonValue, at: &str, key: &str) -> Result<bool, FieldEr
     }
 }
 
+fn optional_u64(value: &JsonValue, at: &str, key: &str) -> Result<Option<u64>, FieldError> {
+    match value.get(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(v) => v.as_u64().map(Some).ok_or_else(|| FieldError {
+            field: format!("{at}{key}"),
+        }),
+    }
+}
+
 fn optional_text(value: &JsonValue, at: &str, key: &str) -> Result<Option<String>, FieldError> {
     match value.get(key) {
         None | Some(JsonValue::Null) => Ok(None),
@@ -217,6 +232,7 @@ fn pairing(entry: &JsonValue, at: &str) -> Result<PairingEntry, FieldError> {
         vss: optional_text(entry, at, "vss")?,
         rgs: optional_text(entry, at, "rgs")?,
         lsp_address: optional_text(entry, at, "lsp_address")?,
+        lsps2_token_required: optional_bool(entry, at, "lsps2_token_required")?,
     })
 }
 

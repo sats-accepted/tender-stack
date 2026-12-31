@@ -1,5 +1,5 @@
 [workspace]
-members = ["tender-stack", "tender-stack-bootstrap", "tender-stack-core", "tender-stack-init", "tender-stack-status"]
+members = ["tender-stack", "tender-stack-bootstrap", "tender-stack-core", "tender-stack-init", "tender-stack-status", "tender-stack-utxo-pool"]
 resolver = "3"
 
 [workspace.dependencies]

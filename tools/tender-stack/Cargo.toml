@@ -12,3 +12,4 @@ tender-stack-bootstrap = { path = "../tender-stack-bootstrap" }
 tender-stack-core = { path = "../tender-stack-core" }
 tender-stack-init = { path = "../tender-stack-init" }
 tender-stack-status = { path = "../tender-stack-status" }
+tender-stack-utxo-pool = { path = "../tender-stack-utxo-pool" }

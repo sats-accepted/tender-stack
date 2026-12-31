@@ -58,7 +58,7 @@ pub fn describe(error: &clap::Error, args: &[OsString]) -> Refusal {
         ErrorKind::InvalidSubcommand => ("unknown_subcommand", "unknown subcommand".to_owned()),
         ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => (
             "missing_subcommand",
-            "name a subcommand: init, bootstrap, status or skill".to_owned(),
+            "name a subcommand: init, bootstrap, status, utxo-pool or skill".to_owned(),
         ),
         ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
             ("bad_value", format!("missing or invalid value for {named}"))

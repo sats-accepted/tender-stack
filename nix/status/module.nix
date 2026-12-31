@@ -27,6 +27,20 @@ let
   bin = name: "/run/current-system/sw/bin/${name}";
   hasLdkServerCap = c: cap: c.package.tender-stack.${cap} or false == true;
 
+  durationSecs =
+    s:
+    let
+      m = builtins.match "([1-9][0-9]*)(s|m|h)" s;
+      n = lib.toInt (builtins.elemAt m 0);
+      unit = builtins.elemAt m 1;
+    in
+    if unit == "s" then
+      n
+    else if unit == "m" then
+      n * 60
+    else
+      n * 3600;
+
   daemon =
     kind: network: unit: extra:
     {
@@ -68,10 +82,16 @@ let
     )
     ++ perNetwork "ldk-server" (
       net: c: [
-        (daemon "ldk-server" net "ldk-server-${net}" {
-          cli = bin "ldk-server-cli-${net}";
-          funding_coins = hasLdkServerCap c "lsps2FundingCoins";
-        })
+        (daemon "ldk-server" net "ldk-server-${net}" (
+          {
+            cli = bin "ldk-server-cli-${net}";
+            funding_coins = hasLdkServerCap c "lsps2FundingCoins";
+          }
+          // lib.optionalAttrs c.utxoPool.enable {
+            utxo_pool_status_file = "/var/lib/tender-stack-utxo-pool-${net}/last-run.json";
+            utxo_pool_interval_secs = durationSecs c.utxoPool.interval;
+          }
+        ))
       ]
     )
     ++ optional (stack.proxy.enable or false) (helper "nginx")
@@ -102,6 +122,9 @@ let
     perNetwork "vss-server" (net: backupPairs "vss-${net}-postgresql")
     ++ perNetwork "rgs" (
       net: c: backupPairs "rgs-${net}-postgresql" c ++ [ (pair "rgs-${net}-freshness-check") ]
+    )
+    ++ perNetwork "ldk-server" (
+      net: c: optionals c.utxoPool.enable [ (pair "tender-stack-utxo-pool-${net}") ]
     )
     ++ optional (proxyOn && (stack.proxy.acme.enable or false)) (pair "tender-stack-proxy-cert-check")
     ++ optional (stack.relay-client.enable or false) (pair "tender-stack-relay-client-check");
@@ -156,6 +179,8 @@ let
           builtins.head ldkCfg.announcementAddresses
         else
           address.localTarget ldkCfg;
+      lsps2_token_required =
+        ldkCfg.enable && ldkCfg.lsps2.enable && ldkCfg.lsps2.requireTokenFile != null;
     in
     {
       network = net;
@@ -164,6 +189,7 @@ let
         vss
         rgs
         lsp_address
+        lsps2_token_required
         ;
     };
 

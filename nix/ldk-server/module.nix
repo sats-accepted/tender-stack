@@ -4,6 +4,7 @@
   lib,
   options,
   pkgs,
+  utils,
   ...
 }:
 let
@@ -93,9 +94,12 @@ let
 
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
   localEnabled = filterAttrs (name: _: cfg.${name}.bitcoind.remote == null) enabled;
+  utxoPoolEnabled = filterAttrs (name: _: cfg.${name}.utxoPool.enable) enabled;
 
   user = name: "ldk-server-${name}";
   stateDir = name: "/var/lib/${user name}";
+  utxoPoolUnit = name: "tender-stack-utxo-pool-${name}";
+  utxoPoolStateDir = name: "/var/lib/${utxoPoolUnit name}";
   autoPassword = filterAttrs (
     name: _: cfg.${name}.rpc.passwordFile == null && cfg.${name}.bitcoind.remote == null
   ) enabled;
@@ -537,7 +541,7 @@ in
     // spliceOptions name;
 
     utxoPool = {
-      enable = mkEnableOption "server-side `[wallet.utxo_split]` UTXO pool policy for ${name} LSPS2 funding coins (configures policy and mints `utxo-split.macaroon` only; splits run via `ldk-server-cli-${name} split-utxos`)";
+      enable = mkEnableOption "server-side `[wallet.utxo_split]` UTXO pool policy and the `tender-stack-utxo-pool-${name}` systemd timer for ${name} LSPS2 funding coins (mints least-privilege `utxo-split.macaroon` and runs `tender-stack utxo-pool` every `utxoPool.interval` as an unprivileged `DynamicUser`, automatically signing, broadcasting, and spending on-chain fees up to `maxDailyFeeSats`, default 250,000 sat/24h; set `utxoPool.dryRun = true` to preview before spending)";
       minUtxoCount = mkOption {
         type = types.ints.between 1 49;
         default = 4;
@@ -574,6 +578,16 @@ in
         type = types.bool;
         default = false;
         description = "`[wallet.utxo_split].allow_split_last_confirmed_coin`: allow splitting when no separate confirmed coin remains for anchor reserves, accepting a bounded one-block confirmed-reserve gap for single-coin bootstrap. Keep false in steady state.";
+      };
+      interval = mkOption {
+        type = types.strMatching "[1-9][0-9]*(s|m|h)";
+        default = "5m";
+        description = "How often `tender-stack-utxo-pool-${name}.timer` runs `tender-stack utxo-pool`, as `<n>s`, `<n>m` or `<n>h`.";
+      };
+      dryRun = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Pass `--dry-run` in `tender-stack-utxo-pool-${name}.service` so the scheduled timer previews split plans and estimated fees without signing, broadcasting, or spending fees (applies to the timer only; manual `tender-stack utxo-pool` still requires `--dry-run`).";
       };
     };
   }) networks;
@@ -656,7 +670,73 @@ in
           };
         }
       ) autoPassword)
+      (mapAttrs' (
+        name: network:
+        let
+          c = cfg.${name};
+          unit = utxoPoolUnit name;
+          macaroonPath = "${stateDir name}/${network.lsNetwork}/macaroons/utxo-split.macaroon";
+          tlsCertPath = "${stateDir name}/tls.crt";
+        in
+        nameValuePair unit {
+          description = "Maintain the LSPS2 funding UTXO pool for ${user name}";
+          after = [ "${user name}.service" ];
+          unitConfig.ConditionPathExists = [
+            macaroonPath
+            tlsCertPath
+          ];
+          serviceConfig = hardening // {
+            Type = "oneshot";
+            ExecStart = utils.escapeSystemdExecArgs (
+              [
+                (getExe config.services.tender-stack.internal.packages.tender-stack)
+                "utxo-pool"
+                "--cli-bin"
+                "${c.package}/bin/ldk-server-cli"
+                "--base-url"
+                "127.0.0.1:${toString c.grpc.port}"
+                "--macaroon-file"
+                "/run/credentials/${unit}.service/macaroon"
+                "--tls-cert"
+                "/run/credentials/${unit}.service/tls-cert"
+                "--status-file"
+                "${utxoPoolStateDir name}/last-run.json"
+              ]
+              ++ optionals c.utxoPool.dryRun [ "--dry-run" ]
+            );
+            DynamicUser = true;
+            StateDirectory = unit;
+            StateDirectoryMode = "0755";
+            LoadCredential = [
+              "macaroon:${macaroonPath}"
+              "tls-cert:${tlsCertPath}"
+            ];
+            TimeoutStartSec = "30s";
+            PrivateUsers = true;
+            IPAddressDeny = "any";
+            IPAddressAllow = "localhost";
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+            ];
+            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+          };
+        }
+      ) utxoPoolEnabled)
     ];
+
+    systemd.timers = mapAttrs' (
+      name: _:
+      nameValuePair (utxoPoolUnit name) {
+        description = "Periodic LSPS2 funding UTXO pool check for ${user name}";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnActiveSec = "60s";
+          OnUnitActiveSec = cfg.${name}.utxoPool.interval;
+          RandomizedDelaySec = "15s";
+        };
+      }
+    ) utxoPoolEnabled;
 
     environment.systemPackages =
       mapAttrsToList cli enabled ++ mapAttrsToList (name: _: exportSeed name) enabled;
@@ -723,7 +803,7 @@ in
         }
         {
           assertion = !c.utxoPool.enable || c.lsps2.enable;
-          message = "services.tender-stack.ldk-server.${name}.utxoPool.enable requires services.tender-stack.ldk-server.${name}.lsps2.enable = true: [wallet.utxo_split] configures server-side policy for `ldk-server-cli-${name} split-utxos` to split confirmed coins for LSPS2 opens and splices (it does not schedule automatic splits). Turn utxoPool.enable off, or set lsps2.enable = true only on a new node or an existing LSPS2 node (it switches package to packages.ldk-server; switching existing upstream state is unsupported, specs/ldk-server-fork.md).";
+          message = "services.tender-stack.ldk-server.${name}.utxoPool.enable requires services.tender-stack.ldk-server.${name}.lsps2.enable = true: [wallet.utxo_split] and tender-stack-utxo-pool-${name}.timer maintain confirmed coins for LSPS2 opens and splices. Turn utxoPool.enable off, or set lsps2.enable = true only on a new node or an existing LSPS2 node (it switches package to packages.ldk-server; switching existing upstream state is unsupported, specs/ldk-server-fork.md).";
         }
         {
           assertion = !c.lsps2.enable || !c.utxoPool.enable || has name "lsps2FundingCoins";
@@ -769,7 +849,11 @@ in
       ++ concatMap (name: [
         "/var/lib/${passwordUnit name}"
         "/var/lib/private/${passwordUnit name}"
-      ]) (attrNames autoPassword);
+      ]) (attrNames autoPassword)
+      ++ concatMap (name: [
+        (utxoPoolStateDir name)
+        "/var/lib/private/${utxoPoolUnit name}"
+      ]) (attrNames utxoPoolEnabled);
 
     users = {
       users = genAttrs (map user (attrNames enabled)) (name: {

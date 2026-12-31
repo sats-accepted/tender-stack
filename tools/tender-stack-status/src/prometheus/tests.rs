@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::manifest::{Kind, Service};
-use crate::verdict::{CheckStatus, Networks, ProbeError, Reason, UnitStatus};
+use crate::verdict::{CheckStatus, CheckVerdict, Networks, ProbeError, Reason, UnitStatus};
 
 fn details(text: &str) -> Details {
     match JsonValue::parse(text).expect(text) {
@@ -25,11 +25,11 @@ fn unit(name: &str, service: Option<(&str, Kind)>, reason: Option<Reason>) -> Un
     }
 }
 
-fn check(name: &str, reason: Option<Reason>) -> CheckStatus {
+fn check(name: &str, verdict: CheckVerdict) -> CheckStatus {
     CheckStatus {
         unit: format!("{name}.service"),
         timer: format!("{name}.timer"),
-        reason,
+        verdict,
         last_trigger_monotonic: Some(7),
         shown: Ok(Default::default()),
     }
@@ -58,7 +58,11 @@ fn full() -> Report {
             unit("bitcoind-a.service", Some(("a", bitcoind)), None),
             unit("nginx.service", None, Some(Reason::NotActive)),
         ],
-        checks: vec![check("one", None), check("two", Some(Reason::Failed))],
+        checks: vec![
+            check("one", CheckVerdict::Ok),
+            check("two", CheckVerdict::Unhealthy(Reason::Failed)),
+            check("three", CheckVerdict::Skipped),
+        ],
         services: vec![
             service(
                 "bitcoind",
@@ -100,7 +104,8 @@ fn full() -> Report {
                             "active_lsps2_buy_reservations_count": 17,
                             "pending_self_split_txid": "secret-txid",
                             "pending_self_split_age_blocks": 18,
-                            "oldest_signed_unnegotiated_splice_age_secs": 19}}"#,
+                            "oldest_signed_unnegotiated_splice_age_secs": 19},
+                        "utxo_pool": {"blocked": true, "txid": "secret-split-txid"}}"#,
                 )],
             ),
         ],
@@ -119,6 +124,7 @@ fn every_metric_is_written_and_nothing_else_from_the_report() {
             r#"tender_stack_unit_healthy{unit="nginx.service",kind="helper",network=""} 0"#,
             r#"tender_stack_check_healthy{unit="one.service",timer="one.timer"} 1"#,
             r#"tender_stack_check_healthy{unit="two.service",timer="two.timer"} 0"#,
+            r#"tender_stack_check_healthy{unit="three.service",timer="three.timer"} 1"#,
             r#"tender_stack_bitcoind_blocks{network="a"} 1"#,
             r#"tender_stack_bitcoind_headers{network="a"} 2"#,
             r#"tender_stack_bitcoind_ibd{network="a"} 1"#,
@@ -140,6 +146,7 @@ fn every_metric_is_written_and_nothing_else_from_the_report() {
             r#"tender_stack_lsps2_active_buy_reservations{network="a"} 17"#,
             r#"tender_stack_lsps2_pending_split_age_blocks{network="a"} 18"#,
             r#"tender_stack_lsps2_signed_splice_age_secs{network="a"} 19"#,
+            r#"tender_stack_lsps2_utxo_pool_blocked{network="a"} 1"#,
         ]
     );
     assert!(!metrics.contains("secret"), "{metrics}");
@@ -170,7 +177,8 @@ fn a_fact_not_read_has_no_series() {
                     r#"{"node": {"error": "secret-error-text"}, "channels": {"count": 0},
                         "balances": {"error": "secret-error-text"},
                         "funding_coins": {"pending_self_split_age_blocks": null,
-                            "oldest_signed_unnegotiated_splice_age_secs": null}}"#,
+                            "oldest_signed_unnegotiated_splice_age_secs": null},
+                        "utxo_pool": {"blocked": null, "stale": true}}"#,
                 )],
             ),
         ],

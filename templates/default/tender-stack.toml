@@ -25,6 +25,23 @@ max_payment_size_msat = 250000000
 over_provisioning_ppm = 1000000
 # require_token_file = "/run/secrets/lsps2-token"  # require this token on LSPS2 requests
 
+# Optional UTXO pool maintenance for full-lsp (off by default). Uncommenting
+# [utxo_pool] with target_utxo_sats and max_fee_rate_sat_per_vb enables a
+# scheduled timer that automatically signs, broadcasts, and spends on-chain
+# fees up to max_daily_fee_sats (default 250,000 sat/24h). Start with
+# dry_run = true to preview plans before spending fees.
+# [utxo_pool]
+# target_utxo_sats = 500000
+# max_fee_rate_sat_per_vb = 25
+# min_utxo_count = 4
+# target_utxo_count = 10
+# max_total_fee_sats = 50000
+# max_daily_fee_sats = 250000
+# Single-coin funding stays skipped until >= 2 confirmed coins exist or this is temporarily opted in.
+# allow_split_last_confirmed_coin = false
+# interval = "5m"
+# dry_run = true
+
 # Do not move a node that has run full-lsp to private-node or routing-node on
 # the same network. Those profiles run a different build on the same state,
 # which is untested and unsafe.

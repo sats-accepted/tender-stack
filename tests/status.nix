@@ -176,6 +176,7 @@ in
                     "lsp_address": "127.0.0.1:19735",
                     "lsp_node_id": node_id,
                     "lsp_peer": f"{node_id}@127.0.0.1:19735",
+                    "lsps2_token_required": False,
                 }
             ],
         }, pairing_json

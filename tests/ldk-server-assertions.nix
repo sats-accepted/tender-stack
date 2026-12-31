@@ -866,6 +866,8 @@ let
           defaultTarget = defaults.targetUtxoCount;
           defaultMaxTotal = defaults.maxTotalFeeSats;
           defaultMaxDaily = defaults.maxDailyFeeSats;
+          defaultInterval = defaults.interval;
+          defaultDryRun = defaults.dryRun;
           valid = failing (regtest {
             utxoPool = validPool;
           });
@@ -899,6 +901,8 @@ let
         defaultTarget = 10;
         defaultMaxTotal = 50000;
         defaultMaxDaily = 250000;
+        defaultInterval = "5m";
+        defaultDryRun = false;
         valid = [ ];
         missingRequired = [
           "services.tender-stack.ldk-server.regtest.utxoPool.targetUtxoSats"
@@ -964,6 +968,14 @@ let
             50000000
             50000001
           ];
+          interval = map (admits "interval") [
+            "30s"
+            "5m"
+            "2h"
+            "0s"
+            "5d"
+            "abc"
+          ];
         };
       expected = {
         minUtxoCount = [
@@ -1004,6 +1016,105 @@ let
           true
           false
         ];
+        interval = [
+          true
+          true
+          true
+          false
+          false
+          false
+        ];
+      };
+    };
+    testUtxoPoolUnits = {
+      expr =
+        let
+          disabledCfg = configWith { };
+          enabledCfg = configWith (regtest {
+            utxoPool = {
+              enable = true;
+              targetUtxoSats = 500000;
+              maxFeeRateSatPerVb = 25;
+              interval = "10m";
+              dryRun = true;
+            };
+          });
+          mutinynetCfg =
+            (evalNixos [
+              module
+              {
+                services.tender-stack.ldk-server.mutinynet = {
+                  enable = true;
+                  rpc.passwordFile = "/run/secrets/rpc";
+                  lsps2 = {
+                    enable = true;
+                    openingFeePpm = 10000;
+                    minOpeningFeeMsat = 0;
+                    minPaymentSizeMsat = 1010102;
+                    maxPaymentSizeMsat = 250000000;
+                    overProvisioningPpm = 1000000;
+                  };
+                  utxoPool = {
+                    enable = true;
+                    targetUtxoSats = 500000;
+                    maxFeeRateSatPerVb = 25;
+                  };
+                };
+                system.stateVersion = lib.trivial.release;
+              }
+            ]).config;
+          svc = enabledCfg.systemd.services.tender-stack-utxo-pool-regtest;
+          timer = enabledCfg.systemd.timers.tender-stack-utxo-pool-regtest;
+          execStr = builtins.unsafeDiscardStringContext svc.serviceConfig.ExecStart;
+        in
+        {
+          absentWhenDisabled = !(disabledCfg.systemd.services ? tender-stack-utxo-pool-regtest);
+          timerAbsentWhenDisabled = !(disabledCfg.systemd.timers ? tender-stack-utxo-pool-regtest);
+          inherit (svc) after;
+          conditions = svc.unitConfig.ConditionPathExists;
+          mutinynetConditions =
+            mutinynetCfg.systemd.services.tender-stack-utxo-pool-mutinynet.unitConfig.ConditionPathExists;
+          dynamicUser = svc.serviceConfig.DynamicUser;
+          stateDirectory = svc.serviceConfig.StateDirectory;
+          creds = svc.serviceConfig.LoadCredential;
+          families = svc.serviceConfig.RestrictAddressFamilies;
+          hasDryRun = lib.hasInfix ''"--dry-run"'' execStr;
+          hasMacaroonFile = lib.hasInfix ''"--macaroon-file" "/run/credentials/tender-stack-utxo-pool-regtest.service/macaroon"'' execStr;
+          hasBaseUrl = lib.hasInfix ''"--base-url" "127.0.0.1:13536"'' execStr;
+          hasStatusFile = lib.hasInfix ''"--status-file" "/var/lib/tender-stack-utxo-pool-regtest/last-run.json"'' execStr;
+          timerInterval = timer.timerConfig.OnUnitActiveSec;
+          stateRegistered =
+            lib.elem "/var/lib/tender-stack-utxo-pool-regtest" enabledCfg.services.tender-stack.internal.stateDirectories
+            && lib.elem "/var/lib/private/tender-stack-utxo-pool-regtest" enabledCfg.services.tender-stack.internal.stateDirectories;
+        };
+      expected = {
+        absentWhenDisabled = true;
+        timerAbsentWhenDisabled = true;
+        after = [ "ldk-server-regtest.service" ];
+        conditions = [
+          "/var/lib/ldk-server-regtest/regtest/macaroons/utxo-split.macaroon"
+          "/var/lib/ldk-server-regtest/tls.crt"
+        ];
+        mutinynetConditions = [
+          "/var/lib/ldk-server-mutinynet/signet/macaroons/utxo-split.macaroon"
+          "/var/lib/ldk-server-mutinynet/tls.crt"
+        ];
+        dynamicUser = true;
+        stateDirectory = "tender-stack-utxo-pool-regtest";
+        creds = [
+          "macaroon:/var/lib/ldk-server-regtest/regtest/macaroons/utxo-split.macaroon"
+          "tls-cert:/var/lib/ldk-server-regtest/tls.crt"
+        ];
+        families = [
+          "AF_INET"
+          "AF_INET6"
+        ];
+        hasDryRun = true;
+        hasMacaroonFile = true;
+        hasBaseUrl = true;
+        hasStatusFile = true;
+        timerInterval = "10m";
+        stateRegistered = true;
       };
     };
   };

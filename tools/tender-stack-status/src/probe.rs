@@ -15,14 +15,16 @@ use tender_stack_core::json::JsonValue;
 use crate::manifest::{Check, Daemon, Kind, Manifest, Tools};
 use crate::verdict::{
     CheckStatus, Details, HttpFailure, Networks, ProbeError, Report, Shown, TIMEOUT_SECS,
-    UnitStatus, bitcoind_chain, check_reason, daemon_reason, error_value, excerpt, last_backup,
-    ldk_balances, ldk_channels, ldk_funding_coins, ldk_node, parse_show, parse_trigger, string,
-    unit_path,
+    UnitStatus, bitcoind_chain, check_verdict, daemon_reason, error_value, excerpt, last_backup,
+    ldk_balances, ldk_channels, ldk_funding_coins, ldk_node, ldk_utxo_pool_status, object,
+    parse_show, parse_trigger, string, unit_path,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(TIMEOUT_SECS);
 /// Far above an Esplora tip height response.
 const MAX_RESPONSE: usize = 8192;
+/// Far above a `last-run.json` UTXO pool status file.
+const MAX_STATUS_FILE: u64 = 16384;
 /// Bytes of a height or a timestamp that are read.
 const NUMBER_BYTES: usize = 32;
 
@@ -197,12 +199,14 @@ fn check_status(tools: &Tools, check: &Check) -> CheckStatus {
             "Job",
             "Result",
             "InactiveEnterTimestampMonotonic",
+            "ConditionResult",
+            "ConditionTimestampMonotonic",
         ],
     );
     CheckStatus {
         unit: check.service.clone(),
         timer: check.timer.clone(),
-        reason: check_reason(&timer, &trigger, &shown),
+        verdict: check_verdict(&timer, &trigger, &shown),
         last_trigger_monotonic: trigger.ok(),
         shown,
     }
@@ -391,13 +395,61 @@ pub(crate) fn unix_now() -> i64 {
         .unwrap_or_default()
 }
 
+fn utxo_pool_details(
+    path: &Path,
+    interval_secs: Option<u64>,
+    skipped: bool,
+    now: i64,
+) -> JsonValue {
+    if skipped {
+        return object([
+            ("skipped", JsonValue::Bool(true)),
+            (
+                "reason",
+                string(
+                    "unit condition not met (utxo-split.macaroon or tls.crt absent; check first-boot startup, .utxo-split-revoked, or root-name collision)",
+                ),
+            ),
+        ]);
+    }
+    let mut text = String::new();
+    match File::open(path).and_then(|file| file.take(MAX_STATUS_FILE).read_to_string(&mut text)) {
+        Ok(_) => match JsonValue::parse(&text) {
+            Ok(doc) => {
+                ldk_utxo_pool_status(&doc, now, interval_secs).unwrap_or_else(|e| error_value(&e))
+            }
+            Err(e) => object([(
+                "error",
+                string(excerpt(&format!("{}: {e}", path.display()))),
+            )]),
+        },
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            object([("error", string("permission denied (run as root)"))])
+        }
+        Err(e) => object([(
+            "error",
+            string(excerpt(&format!("{}: {e}", path.display()))),
+        )]),
+    }
+}
+
+fn utxo_pool_check_skipped(network: &str, checks: &[CheckStatus]) -> bool {
+    let unit = format!("tender-stack-utxo-pool-{network}.service");
+    checks
+        .iter()
+        .find(|c| c.unit == unit)
+        .is_some_and(|c| c.verdict.is_skipped())
+}
+
 fn details(kind: &Kind) -> Details {
     match kind {
         Kind::Bitcoind { cli } => bitcoind_details(cli),
         Kind::Esplora { url } => esplora_details(url),
         Kind::Rgs { update_time } => rgs_details(update_time, unix_now()),
         Kind::VssServer { pgbackrest } => vss_details(pgbackrest.as_deref()),
-        Kind::LdkServer { cli, funding_coins } => ldk_details(cli, *funding_coins),
+        Kind::LdkServer {
+            cli, funding_coins, ..
+        } => ldk_details(cli, *funding_coins),
         Kind::Other(_) => Vec::new(),
     }
 }
@@ -428,6 +480,19 @@ fn services(daemons: &[Daemon], units: &[UnitStatus], checks: &[CheckStatus]) ->
             facts.push((
                 "freshness_result".to_owned(),
                 freshness_result(&service.network, checks),
+            ));
+        }
+        if status.reason.is_none()
+            && let Kind::LdkServer {
+                utxo_pool_status_file: Some(path),
+                utxo_pool_interval_secs,
+                ..
+            } = &service.kind
+        {
+            let skipped = utxo_pool_check_skipped(&service.network, checks);
+            facts.push((
+                "utxo_pool".to_owned(),
+                utxo_pool_details(path, *utxo_pool_interval_secs, skipped, unix_now()),
             ));
         }
         let entry = (service.network.clone(), facts);

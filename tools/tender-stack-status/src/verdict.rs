@@ -158,8 +158,54 @@ keyword_enum!(Reason {
     DependencyFailedTrigger => "dependency_failed_trigger",
 });
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckVerdict {
+    Ok,
+    Skipped,
+    Unhealthy(Reason),
+}
+
+impl CheckVerdict {
+    pub fn is_healthy(self) -> bool {
+        matches!(self, Self::Ok | Self::Skipped)
+    }
+
+    pub fn is_skipped(self) -> bool {
+        matches!(self, Self::Skipped)
+    }
+
+    pub fn reason(self) -> Option<Reason> {
+        match self {
+            Self::Unhealthy(reason) => Some(reason),
+            Self::Ok | Self::Skipped => None,
+        }
+    }
+
+    pub fn state_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Skipped => "skipped",
+            Self::Unhealthy(_) => "unhealthy",
+        }
+    }
+
+    pub fn health_label(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Skipped => "skipped",
+            Self::Unhealthy(reason) => reason.as_str(),
+        }
+    }
+}
+
 fn prop<'a>(props: &'a Props, key: &str) -> Option<&'a str> {
     props.get(key).map(String::as_str)
+}
+
+fn parse_u64_prop(props: &Props, key: &str) -> Option<u64> {
+    prop(props, key)
+        .filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|text| text.parse::<u64>().ok())
 }
 
 /// `None` when healthy.
@@ -176,47 +222,51 @@ pub fn daemon_reason(shown: &Shown) -> Option<Reason> {
     None
 }
 
-/// A oneshot and its timer: `None` when healthy.
-pub fn check_reason(
+/// A oneshot and its timer: `Ok` or `Skipped` when healthy, `Unhealthy` otherwise.
+pub fn check_verdict(
     timer: &Shown,
     trigger: &Result<u64, ProbeError>,
     service: &Shown,
-) -> Option<Reason> {
+) -> CheckVerdict {
     let (Ok(timer), Ok(service)) = (timer, service) else {
-        return Some(Reason::SystemctlError);
+        return CheckVerdict::Unhealthy(Reason::SystemctlError);
     };
     if prop(timer, "LoadState") != Some("loaded") {
-        return Some(Reason::TimerNotLoaded);
+        return CheckVerdict::Unhealthy(Reason::TimerNotLoaded);
     }
     if prop(timer, "ActiveState") != Some("active") {
-        return Some(Reason::TimerNotActive);
+        return CheckVerdict::Unhealthy(Reason::TimerNotActive);
     }
     let Ok(trigger) = *trigger else {
-        return Some(Reason::BusctlError);
+        return CheckVerdict::Unhealthy(Reason::BusctlError);
     };
     if prop(service, "LoadState") != Some("loaded") {
-        return Some(Reason::NotLoaded);
+        return CheckVerdict::Unhealthy(Reason::NotLoaded);
+    }
+    // Evaluate condition skip before failed/result: a ConditionPathExists skip leaves prior failure state intact, and ts > 0 excludes never-evaluated units.
+    if prop(service, "ConditionResult") == Some("no")
+        && parse_u64_prop(service, "ConditionTimestampMonotonic")
+            .is_some_and(|ts| ts > 0 && ts >= trigger)
+    {
+        return CheckVerdict::Skipped;
     }
     let active = prop(service, "ActiveState");
     if active == Some("failed") {
-        return Some(Reason::Failed);
+        return CheckVerdict::Unhealthy(Reason::Failed);
     }
     if !matches!(prop(service, "Result"), Some("success" | "")) {
-        return Some(Reason::BadResult);
+        return CheckVerdict::Unhealthy(Reason::BadResult);
     }
     if active == Some("inactive") && matches!(prop(service, "Job"), None | Some("" | "0")) {
-        let entered = prop(service, "InactiveEnterTimestampMonotonic")
-            .filter(|text| text.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|text| text.parse::<u64>().ok());
-        let Some(entered) = entered else {
-            return Some(Reason::SystemctlError);
+        let Some(entered) = parse_u64_prop(service, "InactiveEnterTimestampMonotonic") else {
+            return CheckVerdict::Unhealthy(Reason::SystemctlError);
         };
         // A trigger whose job failed on a dependency leaves the service as it was.
         if trigger > 0 && trigger > entered {
-            return Some(Reason::DependencyFailedTrigger);
+            return CheckVerdict::Unhealthy(Reason::DependencyFailedTrigger);
         }
     }
-    None
+    CheckVerdict::Ok
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,7 +282,7 @@ pub struct UnitStatus {
 pub struct CheckStatus {
     pub unit: String,
     pub timer: String,
-    pub reason: Option<Reason>,
+    pub verdict: CheckVerdict,
     pub last_trigger_monotonic: Option<u64>,
     pub shown: Shown,
 }
@@ -256,7 +306,7 @@ pub struct Report {
 impl Report {
     pub fn healthy(&self) -> bool {
         self.units.iter().all(|u| u.reason.is_none())
-            && self.checks.iter().all(|c| c.reason.is_none())
+            && self.checks.iter().all(|c| c.verdict.is_healthy())
     }
 }
 
@@ -372,6 +422,89 @@ pub fn ldk_funding_coins(info: &JsonValue) -> Result<JsonValue, ProbeError> {
     Ok(JsonValue::Object(members))
 }
 
+fn is_blocked_skip_reason(reason: &str) -> bool {
+    matches!(
+        reason,
+        "ReservePreservationBlocksSplit"
+            | "LastConfirmedCoinProtected"
+            | "InsufficientOversizedCoins"
+            | "FeeRateExceedsCap"
+            | "TotalFeeExceedsCap"
+            | "DailyFeeBudgetExceeded"
+    )
+}
+
+/// Projects `last-run.json` written by `tender-stack utxo-pool`, omitting `blocked` when stale.
+pub fn ldk_utxo_pool_status(
+    info: &JsonValue,
+    now: i64,
+    interval_secs: Option<u64>,
+) -> Result<JsonValue, ProbeError> {
+    let ts = info
+        .get("timestamp_unix_secs")
+        .and_then(JsonValue::as_u64)
+        .ok_or(ProbeError::MissingField)?;
+    let outcome = info
+        .get("outcome")
+        .and_then(JsonValue::as_str)
+        .ok_or(ProbeError::MissingField)?;
+    let dry_run = info
+        .get("dry_run")
+        .and_then(JsonValue::as_bool)
+        .ok_or(ProbeError::MissingField)?;
+    let skipped = info
+        .get("skipped")
+        .and_then(JsonValue::as_bool)
+        .ok_or(ProbeError::MissingField)?;
+    let skip_reason = match info.get("skip_reason") {
+        None | Some(JsonValue::Null) => None,
+        Some(JsonValue::Str(s)) => Some(s.as_str()),
+        Some(_) => return Err(ProbeError::MissingField),
+    };
+    let txid = match info.get("txid") {
+        None | Some(JsonValue::Null) => JsonValue::Null,
+        Some(JsonValue::Str(s)) => string(s),
+        Some(_) => return Err(ProbeError::MissingField),
+    };
+    let max_age_secs = interval_secs.unwrap_or(300).saturating_mul(3).max(900);
+    let age_seconds = i128::from(now) - i128::from(ts);
+    let stale = age_seconds > i128::from(max_age_secs);
+    let blocked = if stale {
+        JsonValue::Null
+    } else {
+        JsonValue::Bool(skipped && skip_reason.is_some_and(is_blocked_skip_reason))
+    };
+
+    let mut members = vec![
+        ("timestamp_unix_secs".to_owned(), JsonValue::Int(ts.into())),
+        ("age_seconds".to_owned(), JsonValue::Int(age_seconds)),
+        ("stale".to_owned(), JsonValue::Bool(stale)),
+        ("outcome".to_owned(), string(outcome)),
+        ("dry_run".to_owned(), JsonValue::Bool(dry_run)),
+        ("skipped".to_owned(), JsonValue::Bool(skipped)),
+        (
+            "skip_reason".to_owned(),
+            skip_reason.map_or(JsonValue::Null, string),
+        ),
+        ("blocked".to_owned(), blocked),
+        ("txid".to_owned(), txid),
+    ];
+    for key in [
+        "confirmed_utxos_before",
+        "outputs_created",
+        "eligible_outputs_created",
+        "inputs_consumed",
+        "fee_sats",
+        "fee_rate_sat_per_kwu",
+        "used_last_coin_opt_in",
+    ] {
+        if let Some(value) = info.get(key) {
+            members.push((key.to_owned(), value.clone()));
+        }
+    }
+    Ok(JsonValue::Object(members))
+}
+
 fn optional(text: Option<&String>) -> JsonValue {
     text.map_or(JsonValue::Null, string)
 }
@@ -417,8 +550,18 @@ pub fn report_value(report: &Report) -> JsonValue {
         owned(members)
     });
     let checks = report.checks.iter().map(|c| {
-        let mut members = vec![("unit", string(&c.unit)), ("timer", string(&c.timer))];
-        members.extend(verdict_fields(c.reason));
+        let mut members = vec![
+            ("unit", string(&c.unit)),
+            ("timer", string(&c.timer)),
+            ("healthy", JsonValue::Bool(c.verdict.is_healthy())),
+            ("state", string(c.verdict.state_str())),
+            (
+                "reason",
+                c.verdict
+                    .reason()
+                    .map_or(JsonValue::Null, |r| string(r.as_str())),
+            ),
+        ];
         let trigger = c
             .last_trigger_monotonic
             .map_or(JsonValue::Null, |t| JsonValue::Int(t.into()));
@@ -532,17 +675,23 @@ pub fn render_json(report: &Report) -> String {
 
 /// The default report, without a trailing newline.
 pub fn table(report: &Report) -> String {
-    let units = report.units.iter().map(|u| (&u.unit, &u.shown, u.reason));
-    let checks = report.checks.iter().map(|c| (&c.unit, &c.shown, c.reason));
+    let units = report
+        .units
+        .iter()
+        .map(|u| (&u.unit, &u.shown, u.reason.map_or("ok", Reason::as_str)));
+    let checks = report
+        .checks
+        .iter()
+        .map(|c| (&c.unit, &c.shown, c.verdict.health_label()));
     let mut rows = vec![("UNIT", "STATE", "HEALTH")];
-    rows.extend(units.chain(checks).map(|(unit, shown, reason)| {
+    rows.extend(units.chain(checks).map(|(unit, shown, health)| {
         let state = shown
             .as_ref()
             .ok()
             .and_then(|props| prop(props, "ActiveState"))
             .filter(|state| !state.is_empty())
             .unwrap_or("unknown");
-        (unit.as_str(), state, reason.map_or("ok", Reason::as_str))
+        (unit.as_str(), state, health)
     }));
     let unit_width = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
     let state_width = rows.iter().map(|r| r.1.chars().count()).max().unwrap_or(0);

@@ -99,11 +99,22 @@ fn help_points_agents_at_the_skill() {
 
     assert_eq!(dir.run(&["help", "init"]).0, Some(2));
 
-    for command in ["bootstrap", "status"] {
+    for command in ["bootstrap", "status", "utxo-pool"] {
         let (code, stdout, _) = dir.run(&[command, "--help"]);
         assert_eq!(code, Some(0));
         assert!(stdout.contains("--manifest <PATH>"), "{stdout}");
     }
+    let (code, stdout, _) = dir.run(&["--help"]);
+    assert_eq!(code, Some(0));
+    assert!(
+        stdout.contains("broadcasts and spends fees unless --inspect or --dry-run"),
+        "{stdout}"
+    );
+    let (code, stdout, _) = dir.run(&["utxo-pool", "--help"]);
+    assert_eq!(code, Some(0));
+    assert!(stdout.contains("--inspect"), "{stdout}");
+    assert!(stdout.contains("--dry-run"), "{stdout}");
+    assert!(stdout.contains("--macaroon-file"), "{stdout}");
 }
 
 #[test]
@@ -335,6 +346,57 @@ fn status_prints_pairing() {
         str_at(&entries[0], &["lsp_peer"]),
         format!("{node_id}@203.0.113.10:39735")
     );
+    assert_eq!(
+        entries[0].get("lsps2_token_required"),
+        Some(&JsonValue::Bool(false))
+    );
+
+    dir.put(
+        "status-token.json",
+        &format!(
+            r#"{{
+              "tools": {{"systemctl": "{systemctl}", "busctl": "{busctl}"}},
+              "daemons": [
+                {{"unit": "ldk-server-mutinynet.service", "kind": "ldk-server", "network": "mutinynet", "cli": "{ldk_cli}"}}
+              ],
+              "checks": [],
+              "pairing": [
+                {{
+                  "network": "mutinynet",
+                  "esplora": "https://esplora.example.test",
+                  "vss": "https://vss.example.test/vss",
+                  "rgs": null,
+                  "lsp_address": "203.0.113.10:39735",
+                  "lsps2_token_required": true
+                }}
+              ]
+            }}"#
+        ),
+    );
+    let token_manifest = dir.0.join("status-token.json").display().to_string();
+    let (code, stdout, stderr) = dir.run(&["status", "--pairing", "--manifest", &token_manifest]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert!(
+        stdout.contains("# Note: LSPS2 token authentication is enabled"),
+        "{stdout}"
+    );
+    let (code, stdout, stderr) = dir.run(&[
+        "status",
+        "--pairing",
+        "--json",
+        "--manifest",
+        &token_manifest,
+    ]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    let report = parsed(&stdout);
+    let entries = report
+        .get("pairing")
+        .and_then(JsonValue::as_array)
+        .expect("pairing array");
+    assert_eq!(
+        entries[0].get("lsps2_token_required"),
+        Some(&JsonValue::Bool(true))
+    );
 
     let (code, stdout, stderr) = dir.run(&["status", "--pairing", "--prometheus"]);
     assert_eq!((code, stdout.as_str()), (Some(2), ""));
@@ -467,15 +529,173 @@ fn a_refused_command_line_names_the_flag() {
     assert_eq!((code, stdout.as_str()), (Some(2), ""));
     assert_eq!(
         stderr,
-        "tender-stack: name a subcommand: init, bootstrap, status or skill. See `tender-stack --help`\n"
+        "tender-stack: name a subcommand: init, bootstrap, status, utxo-pool or skill. See `tender-stack --help`\n"
     );
+}
+
+#[test]
+fn utxo_pool_inspects_dry_runs_splits_and_writes_status_file() {
+    let dir = Scratch::new("utxo-pool");
+    let cli = dir.tool("ldk-server-cli");
+    let status_file = dir.0.join("last-run.json");
+    let status_path = status_file.display().to_string();
+    let manifest = dir.0.join("status.json");
+    dir.put(
+        "status.json",
+        &format!(
+            r#"{{
+              "tools": {{"systemctl": "/bin/true", "busctl": "/bin/true"}},
+              "daemons": [
+                {{"unit": "ldk-server-regtest.service", "kind": "ldk-server", "network": "regtest", "cli": "{cli}"}}
+              ],
+              "checks": [],
+              "pairing": []
+            }}"#
+        ),
+    );
+    let manifest_path = manifest.display().to_string();
+
+    dir.put(
+        "ldk-server-cli.out",
+        r#"{"confirmed_unlocked_sats":1000000,"confirmed_unlocked_count":2,"confirmed_unlocked_largest_sats":700000,"unconfirmed_change_sats":0,"total_anchor_channels_reserve_sats":25000,"active_lsps2_buy_reservations_count":0,"active_lsps2_buy_reservations_sats":0,"onchain_payment_fee_rate_sat_per_kwu":253,"rolling_24h_split_fees_sats":0}"#,
+    );
+    let (code, stdout, stderr) = dir.run(&["utxo-pool", "--inspect", "--manifest", &manifest_path]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert!(
+        stdout.contains("Confirmed unlocked: 2 coins, 1000000 sat (largest: 700000 sat)"),
+        "{stdout}"
+    );
+
+    dir.put(
+        "ldk-server-cli.out",
+        r#"{"txid":null,"dry_run":true,"skipped":false,"outputs_created":6,"eligible_outputs_created":5,"inputs_consumed":1,"fee_sats":800,"fee_rate_sat_per_kwu":253,"confirmed_utxos_before":2,"used_last_coin_opt_in":false}"#,
+    );
+    let (code, stdout, stderr) = dir.run(&[
+        "utxo-pool",
+        "--dry-run",
+        "--cli-bin",
+        &cli,
+        "--base-url",
+        "127.0.0.1:13536",
+        "--status-file",
+        &status_path,
+    ]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert!(
+        stdout.contains("DRY RUN (no transaction signed or broadcast)"),
+        "{stdout}"
+    );
+    let recorded = parsed(&fs::read_to_string(&status_file).expect("status file"));
+    assert_eq!(str_at(&recorded, &["outcome"]), "dry_run");
+    assert_eq!(recorded.get("blocked"), Some(&JsonValue::Bool(false)));
+
+    dir.put(
+        "ldk-server-cli.out",
+        r#"{"txid":null,"dry_run":false,"skipped":true,"skip_reason":"FeeRateExceedsCap","detail":"feerate above cap","outputs_created":0,"eligible_outputs_created":0,"inputs_consumed":0,"fee_sats":0,"fee_rate_sat_per_kwu":0,"confirmed_utxos_before":2,"used_last_coin_opt_in":false}"#,
+    );
+    let (code, stdout, stderr) = dir.run(&[
+        "utxo-pool",
+        "--json",
+        "--cli-bin",
+        &cli,
+        "--status-file",
+        &status_path,
+    ]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    let report = parsed(&stdout);
+    assert_eq!(str_at(&report, &["outcome"]), "skipped");
+    assert_eq!(str_at(&report, &["skip_reason"]), "FeeRateExceedsCap");
+    assert_eq!(report.get("blocked"), Some(&JsonValue::Bool(true)));
+
+    let (code, stdout, stderr) = dir.run(&[
+        "utxo-pool",
+        "--json",
+        "--cli-bin",
+        &cli,
+        "--base-url",
+        "https://127.0.0.1:13536",
+    ]);
+    assert_eq!((code, stderr.as_str()), (Some(1), ""));
+    assert_eq!(str_at(&parsed(&stdout), &["error_kind"]), "config");
+
+    let victim = dir.0.join("victim");
+    fs::write(&victim, "untouched").expect("victim");
+    let bad_status = dir.0.join("symlink-status.json");
+    symlink(&victim, &bad_status).expect("symlink");
+    let bad_status_path = bad_status.display().to_string();
+    dir.put(
+        "ldk-server-cli.out",
+        r#"{"txid":"cafebabe0123","dry_run":false,"skipped":false,"outputs_created":6,"eligible_outputs_created":5,"inputs_consumed":1,"fee_sats":900,"fee_rate_sat_per_kwu":253,"confirmed_utxos_before":2,"used_last_coin_opt_in":false}"#,
+    );
+    let (code, stdout, stderr) = dir.run(&[
+        "utxo-pool",
+        "--cli-bin",
+        &cli,
+        "--status-file",
+        &bad_status_path,
+    ]);
+    assert_eq!((code, stdout.as_str()), (Some(1), ""));
+    assert!(stderr.contains("it is a symlink"), "{stderr}");
+
+    let mid_status = dir.0.join("midflight-status.json");
+    let mid_status_path = mid_status.display().to_string();
+    let mid_cli = dir.0.join("midflight-cli");
+    fs::write(
+        &mid_cli,
+        format!(
+            "#!/bin/sh\nln -sf {} {}\nprintf '%s\\n' '{{\"txid\":\"cafebabe0123\",\"dry_run\":false,\"skipped\":false,\"outputs_created\":6,\"eligible_outputs_created\":5,\"inputs_consumed\":1,\"fee_sats\":900,\"fee_rate_sat_per_kwu\":253,\"confirmed_utxos_before\":2,\"used_last_coin_opt_in\":false}}'\n",
+            victim.display(),
+            mid_status.display()
+        ),
+    )
+    .expect("midflight-cli");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&mid_cli, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let mid_cli_path = mid_cli.display().to_string();
+
+    let (code, stdout, stderr) = dir.run(&[
+        "utxo-pool",
+        "--cli-bin",
+        &mid_cli_path,
+        "--status-file",
+        &mid_status_path,
+    ]);
+    assert_eq!(code, Some(1));
+    assert!(
+        stdout.contains("BROADCAST: self-split transaction cafebabe0123"),
+        "{stdout}"
+    );
+    assert!(stderr.contains("it is a symlink"), "{stderr}");
+    fs::remove_file(&mid_status).expect("rm mid_status");
+
+    let (code, stdout, stderr) = dir.run(&[
+        "utxo-pool",
+        "--json",
+        "--cli-bin",
+        &mid_cli_path,
+        "--status-file",
+        &mid_status_path,
+    ]);
+    assert_eq!((code, stderr.as_str()), (Some(1), ""));
+    let report = parsed(&stdout);
+    assert_eq!(report.get("ok"), Some(&JsonValue::Bool(false)));
+    assert_eq!(str_at(&report, &["error_kind"]), "status_file");
+    assert_eq!(
+        report.get("may_have_broadcast"),
+        Some(&JsonValue::Bool(true))
+    );
+    assert_eq!(str_at(&report, &["outcome", "txid"]), "cafebabe0123");
+    assert_eq!(fs::read_to_string(&victim).expect("victim"), "untouched");
 }
 
 #[test]
 fn no_refusal_repeats_a_value() {
     let dir = Scratch::new("secret");
     // No `--json` here: each line runs without it and with it appended.
-    let lines: [&[&str]; 24] = [
+    let lines: [&[&str]; 31] = [
         &["init", "--bogus=hunter2"],
         &["init", "--non-interactive", "repo", "hunter2"],
         &["init", "--", "--hunter2"],
@@ -494,6 +714,13 @@ fn no_refusal_repeats_a_value() {
         &["status", "--prometheus=hunter2"],
         &["status", "hunter2"],
         &["status", "--", "--hunter2"],
+        &["utxo-pool", "--bogus=hunter2"],
+        &["utxo-pool", "--max-fee-rate-sat-per-vb=hunter2"],
+        &["utxo-pool", "--max-outputs=hunter2"],
+        &["utxo-pool", "--dry-run=hunter2"],
+        &["utxo-pool", "--macaroon-file=hunter2", "--manifest=hunter2"],
+        &["utxo-pool", "hunter2"],
+        &["utxo-pool", "--", "--hunter2"],
         &["skill", "hunter2"],
         &["skill", "--", "--hunter2"],
         &["--bogus=hunter2"],

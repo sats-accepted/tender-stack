@@ -141,7 +141,15 @@ tender-stack status --json       # the same as JSON
 tender-stack status --pairing    # copy-pasteable client endpoints (add --json for JSON)
 tender-stack status --check      # exit 1 if a unit or timer is unhealthy
 tender-stack status --prometheus # the same as Prometheus metrics
+tender-stack utxo-pool --inspect # inspect confirmed LSPS2 funding coins without splitting
+tender-stack utxo-pool --dry-run # preview an internal UTXO self-split without broadcasting
+tender-stack utxo-pool           # run one internal UTXO self-split (signs, broadcasts, and spends fees)
 ```
+
+Without `--inspect` or `--dry-run`, `tender-stack utxo-pool` signs, broadcasts,
+and spends on-chain fees for an internal self-split within the server's
+`[wallet.utxo_split]` caps. `utxoPool.dryRun` (`[utxo_pool].dry_run`) applies
+to the scheduled timer only.
 
 `--check` tests whether units and timers are healthy, not whether a service
 has synced. An Esplora that is still indexing passes.
@@ -219,7 +227,7 @@ channel. On `wallet-backend`, it only waits for the chain to sync.
   `services.tender-stack.useVersionLockedPkgs = false`: `mkPackages` would then receive
   the already-patched `pkgs.bitcoind`.
 - `packages.<system>.tender-stack`, also the default package, is the `tender-stack` command:
-  `init`, `bootstrap`, `status` and `skill`
+  `init`, `bootstrap`, `status`, `utxo-pool` and `skill`
   ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)).
 - `services.tender-stack.useVersionLockedPkgs` defaults to `true`, which makes this
   flake's pinned `packages.<system>` each module's default `package`. Set it

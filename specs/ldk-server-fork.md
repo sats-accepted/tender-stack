@@ -44,19 +44,26 @@ upstream (all four `false`).
 - `lsps2.requireTokenFile` loads a non-empty authentication token through
   `LoadCredential=` and exports `LDK_SERVER_LSPS2_REQUIRE_TOKEN` (refusing an
   empty file before exec). It requires `lsps2.enable = true` and
-  `passthru.tender-stack.lsps2RequireToken = true`. Inferred from source
-  (untested in VM), when set the fork mixes the token into the LSPS2
+  `passthru.tender-stack.lsps2RequireToken = true`, and rejects unauthenticated
+  LSPS2 clients while admitting clients presenting the token. Inferred from
+  source (untested in VM), when set the fork mixes the token into the LSPS2
   `promise_secret` so rotating `requireTokenFile` and restarting invalidates
   unbought quotes immediately while already-accepted buys remain payable until
   their `valid_until`.
-- `utxoPool.enable` renders `[wallet.utxo_split]` in `ldk-server-<network>.toml`
-  and requires `lsps2.enable = true`,
+- `utxoPool.enable` renders `[wallet.utxo_split]` in `ldk-server-<network>.toml`,
+  mints least-privilege `<ldk-network>/macaroons/utxo-split.macaroon`
+  (`node:read`, `onchain:split`), and installs the hardened `DynamicUser`
+  `tender-stack-utxo-pool-<network>.{service,timer}` (`utxoPool.interval`,
+  default `5m`; `utxoPool.dryRun`, default `false`) loading only
+  `utxo-split.macaroon` and `tls.crt` through `LoadCredential=` with
+  `ConditionPathExists` on both files. It requires `lsps2.enable = true`,
   `passthru.tender-stack.lsps2FundingCoins = true`, explicit
   `utxoPool.targetUtxoSats` and `utxoPool.maxFeeRateSatPerVb`,
   `targetUtxoCount > minUtxoCount`, and `maxDailyFeeSats >= maxTotalFeeSats`.
   `utxoPool.allowSplitLastConfirmedCoin` defaults to `false` so steady-state
-  splits preserve a separate confirmed anchor-reserve coin set (runtime split
-  enforcement is inferred from source, untested in VM).
+  splits preserve a separate confirmed anchor-reserve coin set (steady-state
+  reserve-set preservation under `false` remains inferred from source, untested
+  in VM).
 
 Switching between `packages.ldk-server` and `packages.ldk-server-upstream`
 remains unsupported, and downgrading between fork tags is unsupported.
@@ -104,17 +111,21 @@ The LSP opens and splices only with confirmed coins. The node also plans and
 quotes LSPS2 buys against confirmed unlocked coins. Holding several UTXOs lets
 the node serve several buys per block; `[wallet.utxo_split]` (via
 `utxoPool.enable`) configures server-side policy for internal self-splits via
-`SplitUtxos` and mints a least-privilege
-`<ldk-network>/macaroons/utxo-split.macaroon` (`node:read` and
-`onchain:split`). Inferred from source (untested in VM), self-splits enforce
-server-side output size, coin count, per-tx fee rate and total fee caps, a
+`SplitUtxos`, mints least-privilege `<ldk-network>/macaroons/utxo-split.macaroon`
+(`node:read` and `onchain:split`, which denies `onchain-send`), and schedules
+`tender-stack-utxo-pool-<network>.{service,timer}` to call
+`tender-stack utxo-pool` without access to `keys_mnemonic` or `admin.macaroon`.
+Self-splits enforce server-side output size, coin count, per-tx fee rate and
+total fee caps (client caps above server policy are rejected), the
 persisted rolling 24-hour fee budget (`maxDailyFeeSats`), confirmed-only
-inputs, at most one tracked pending split at a time, and no automatic RBF; if
-an operator already created a root named `utxo-split` with different
-permissions, startup logs an error, removes any stale `utxo-split.macaroon`,
-and skips minting without stopping live channels, and revoking the
-least-privilege `utxo-split` root writes `.utxo-split-revoked` so restarts do
-not re-mint it until the marker is removed.
+inputs, and at most one tracked pending split at a time
+(`PendingSplitInFlight`), while revoking the least-privilege `utxo-split` root
+removes `utxo-split.macaroon` and writes `.utxo-split-revoked` so restarts do
+not re-mint it until the marker is removed. Refusal of automatic RBF on tracked
+splits and name-collision handling (if an operator already created a root named
+`utxo-split` with different permissions, startup logs an error, removes any
+stale `utxo-split.macaroon`, and skips minting without stopping live channels)
+remain inferred from source (untested in VM).
 
 - `zeroFeeCommitments` defaults to `true` (`enable_zero_fee_commitments`).
   Peers supporting zero-fee commitments negotiate v3 commitments with 0 fee

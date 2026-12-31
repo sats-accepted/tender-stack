@@ -66,6 +66,7 @@ fn daemon_verdicts() {
 
 #[test]
 fn check_verdicts() {
+    use CheckVerdict::{Ok as CheckOk, Skipped, Unhealthy};
     use Reason::*;
     let denied = || Err(ProbeError::MissingField);
     let not_found = Ok(props(&[
@@ -77,68 +78,124 @@ fn check_verdicts() {
         ("ActiveState", "inactive"),
     ]));
     let cases = [
-        (timer(), Ok(0), service(&[]), None),
-        (timer(), Ok(100), service(&[]), None),
+        (timer(), Ok(0), service(&[]), CheckOk),
+        (timer(), Ok(100), service(&[]), CheckOk),
         (
             timer(),
             Ok(101),
             service(&[]),
-            Some(DependencyFailedTrigger),
+            Unhealthy(DependencyFailedTrigger),
         ),
         (
             timer(),
             Ok(101),
             service(&[("Job", "0")]),
-            Some(DependencyFailedTrigger),
+            Unhealthy(DependencyFailedTrigger),
         ),
-        (timer(), Ok(101), service(&[("Job", "7")]), None),
+        (timer(), Ok(101), service(&[("Job", "7")]), CheckOk),
         (
             timer(),
             Ok(101),
             service(&[("ActiveState", "activating")]),
-            None,
+            CheckOk,
         ),
         (
             timer(),
             Ok(1),
             service(&[("InactiveEnterTimestampMonotonic", "0")]),
-            Some(DependencyFailedTrigger),
+            Unhealthy(DependencyFailedTrigger),
         ),
         (
             timer(),
             Ok(1),
             service(&[("InactiveEnterTimestampMonotonic", "")]),
-            Some(SystemctlError),
+            Unhealthy(SystemctlError),
         ),
         (
             timer(),
             Ok(0),
             service(&[("ActiveState", "failed"), ("Result", "exit-code")]),
-            Some(Failed),
+            Unhealthy(Failed),
         ),
         (
             timer(),
             Ok(0),
             service(&[("Result", "exit-code")]),
-            Some(BadResult),
+            Unhealthy(BadResult),
         ),
-        (timer(), Ok(0), service(&[("Result", "")]), None),
+        (timer(), Ok(0), service(&[("Result", "")]), CheckOk),
         (
             timer(),
             Ok(0),
             service(&[("LoadState", "not-found")]),
-            Some(NotLoaded),
+            Unhealthy(NotLoaded),
         ),
-        (not_found, Ok(0), service(&[]), Some(TimerNotLoaded)),
-        (stopped, Ok(0), service(&[]), Some(TimerNotActive)),
-        (timer(), denied(), service(&[]), Some(BusctlError)),
-        (Err(timed_out()), Ok(0), service(&[]), Some(SystemctlError)),
-        (timer(), Ok(0), Err(timed_out()), Some(SystemctlError)),
+        (
+            timer(),
+            Ok(0),
+            service(&[
+                ("ConditionResult", "no"),
+                ("ConditionTimestampMonotonic", "0"),
+            ]),
+            CheckOk,
+        ),
+        (
+            timer(),
+            Ok(0),
+            service(&[
+                ("ActiveState", "failed"),
+                ("Result", "exit-code"),
+                ("ConditionResult", "no"),
+                ("ConditionTimestampMonotonic", "0"),
+            ]),
+            Unhealthy(Failed),
+        ),
+        (
+            timer(),
+            Ok(150),
+            service(&[
+                ("InactiveEnterTimestampMonotonic", "0"),
+                ("ConditionResult", "no"),
+                ("ConditionTimestampMonotonic", "150"),
+            ]),
+            Skipped,
+        ),
+        (
+            timer(),
+            Ok(200),
+            service(&[
+                ("ActiveState", "failed"),
+                ("Result", "exit-code"),
+                ("ConditionResult", "no"),
+                ("ConditionTimestampMonotonic", "205"),
+            ]),
+            Skipped,
+        ),
+        (
+            timer(),
+            Ok(200),
+            service(&[
+                ("InactiveEnterTimestampMonotonic", "100"),
+                ("ConditionResult", "no"),
+                ("ConditionTimestampMonotonic", "150"),
+            ]),
+            Unhealthy(DependencyFailedTrigger),
+        ),
+        (not_found, Ok(0), service(&[]), Unhealthy(TimerNotLoaded)),
+        (stopped, Ok(0), service(&[]), Unhealthy(TimerNotActive)),
+        (timer(), denied(), service(&[]), Unhealthy(BusctlError)),
+        (
+            Err(timed_out()),
+            Ok(0),
+            service(&[]),
+            Unhealthy(SystemctlError),
+        ),
+        (timer(), Ok(0), Err(timed_out()), Unhealthy(SystemctlError)),
     ];
-    for (timer, trigger, shown, reason) in cases {
+    for (timer, trigger, shown, verdict) in cases {
         assert_eq!(
-            check_reason(&timer, &trigger, &shown),
-            reason,
+            check_verdict(&timer, &trigger, &shown),
+            verdict,
             "{timer:?} {trigger:?} {shown:?}"
         );
     }
@@ -260,6 +317,33 @@ fn the_latest_backup_is_reported() {
     );
 }
 
+#[test]
+fn utxo_pool_status_projects_blocked_and_omits_when_stale() {
+    let blocked_doc = json(
+        r#"{"version":1,"timestamp_unix_secs":1000,"outcome":"skipped","dry_run":false,
+            "skipped":true,"skip_reason":"FeeRateExceedsCap","txid":null,
+            "confirmed_utxos_before":1}"#,
+    );
+    let fresh = ldk_utxo_pool_status(&blocked_doc, 1900, Some(300)).unwrap();
+    assert_eq!(fresh.get("stale"), Some(&JsonValue::Bool(false)));
+    assert_eq!(fresh.get("blocked"), Some(&JsonValue::Bool(true)));
+
+    let stale = ldk_utxo_pool_status(&blocked_doc, 1901, Some(300)).unwrap();
+    assert_eq!(stale.get("stale"), Some(&JsonValue::Bool(true)));
+    assert_eq!(stale.get("blocked"), Some(&JsonValue::Null));
+
+    let wide = ldk_utxo_pool_status(&blocked_doc, 1901, Some(600)).unwrap();
+    assert_eq!(wide.get("stale"), Some(&JsonValue::Bool(false)));
+    assert_eq!(wide.get("blocked"), Some(&JsonValue::Bool(true)));
+
+    let pending = json(
+        r#"{"version":1,"timestamp_unix_secs":1000,"outcome":"skipped","dry_run":false,
+            "skipped":true,"skip_reason":"PendingSplitInFlight","txid":null}"#,
+    );
+    let ok = ldk_utxo_pool_status(&pending, 1100, Some(300)).unwrap();
+    assert_eq!(ok.get("blocked"), Some(&JsonValue::Bool(false)));
+}
+
 fn report() -> Report {
     Report {
         units: vec![UnitStatus {
@@ -272,13 +356,27 @@ fn report() -> Report {
                 ("SubState", "running"),
             ])),
         }],
-        checks: vec![CheckStatus {
-            unit: "a.service".into(),
-            timer: "a.timer".into(),
-            reason: Some(Reason::SystemctlError),
-            last_trigger_monotonic: Some(u64::MAX),
-            shown: Err(timed_out()),
-        }],
+        checks: vec![
+            CheckStatus {
+                unit: "a.service".into(),
+                timer: "a.timer".into(),
+                verdict: CheckVerdict::Unhealthy(Reason::SystemctlError),
+                last_trigger_monotonic: Some(u64::MAX),
+                shown: Err(timed_out()),
+            },
+            CheckStatus {
+                unit: "b.service".into(),
+                timer: "b.timer".into(),
+                verdict: CheckVerdict::Skipped,
+                last_trigger_monotonic: Some(50),
+                shown: Ok(props(&[
+                    ("LoadState", "loaded"),
+                    ("ActiveState", "inactive"),
+                    ("SubState", "dead"),
+                    ("Result", "success"),
+                ])),
+            },
+        ],
         services: vec![
             Networks {
                 kind: "rgs".into(),
@@ -301,9 +399,10 @@ fn report() -> Report {
 #[test]
 fn the_table_aligns_units_and_omits_services_without_facts() {
     let expected = [
-        "UNIT                 STATE    HEALTH",
-        "rgs-regtest.service  active   ok",
-        "a.service            unknown  systemctl_error",
+        "UNIT                 STATE     HEALTH",
+        "rgs-regtest.service  active    ok",
+        "a.service            unknown   systemctl_error",
+        "b.service            inactive  skipped",
         r#"rgs regtest: {"age_seconds": -4, "note": "a\"\n"}"#,
     ];
     assert_eq!(table(&report()), expected.join("\n"));
@@ -329,9 +428,22 @@ fn the_json_report_has_every_member_in_order() {
       "unit": "a.service",
       "timer": "a.timer",
       "healthy": false,
+      "state": "unhealthy",
       "reason": "systemctl_error",
       "last_trigger_monotonic": 18446744073709551615,
       "error": "systemctl: no answer in 5 s"
+    },
+    {
+      "unit": "b.service",
+      "timer": "b.timer",
+      "healthy": true,
+      "state": "skipped",
+      "reason": null,
+      "last_trigger_monotonic": 50,
+      "load_state": "loaded",
+      "active_state": "inactive",
+      "sub_state": "dead",
+      "result": "success"
     }
   ],
   "services": {

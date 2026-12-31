@@ -36,7 +36,7 @@ const fn number(
     }
 }
 
-const FACTS: [Fact; 21] = [
+const FACTS: [Fact; 22] = [
     number(
         "tender_stack_bitcoind_blocks",
         "Blocks bitcoind has validated.",
@@ -167,6 +167,13 @@ const FACTS: [Fact; 21] = [
             "oldest_signed_unnegotiated_splice_age_secs",
         ],
     ),
+    Fact {
+        name: "tender_stack_lsps2_utxo_pool_blocked",
+        help: "1 when the latest UTXO pool check was blocked by fees, budget, reserves, or coin sizes.",
+        kind: "ldk-server",
+        path: &["utxo_pool", "blocked"],
+        value: Value::Flag,
+    },
 ];
 
 type Labels<'a> = Vec<(&'static str, &'a str)>;
@@ -252,7 +259,7 @@ pub fn render(report: &Report, collected_at: i64) -> String {
         .iter()
         .map(|c| {
             let labels = vec![("unit", c.unit.as_str()), ("timer", c.timer.as_str())];
-            (labels, c.reason.is_none().into())
+            (labels, c.verdict.is_healthy().into())
         })
         .collect();
     family(

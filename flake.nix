@@ -658,6 +658,13 @@
             }
           );
 
+          ldk-server-utxo-pool = runVMTest (
+            import ./tests/ldk-server-utxo-pool.nix {
+              module = self.nixosModules.default;
+              package = self.packages.${system}.ldk-server;
+            }
+          );
+
           ldk-server-upstream-regtest = runVMTest (
             import ./tests/ldk-server-upstream.nix {
               module = self.nixosModules.ldk-server;

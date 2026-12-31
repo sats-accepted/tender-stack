@@ -10,7 +10,7 @@ const FULL: &str = r#"{
     {"unit": "fulcrum-regtest.service", "kind": "fulcrum", "network": "regtest"},
     {"unit": "vss-server-regtest.service", "kind": "vss-server", "network": "regtest", "pgbackrest": null},
     {"unit": "rgs-regtest.service", "kind": "rgs", "network": "regtest", "update_time": "/r/t"},
-    {"unit": "ldk-server-regtest.service", "kind": "ldk-server", "network": "regtest", "cli": "/l/cli", "funding_coins": true},
+    {"unit": "ldk-server-regtest.service", "kind": "ldk-server", "network": "regtest", "cli": "/l/cli", "funding_coins": true, "utxo_pool_status_file": "/var/lib/tender-stack-utxo-pool-regtest/last-run.json", "utxo_pool_interval_secs": 300},
     {"unit": "nginx.service"}
   ],
   "checks": [{"service": "a.service", "timer": "a.timer"}],
@@ -63,6 +63,10 @@ fn every_kind_of_entry_is_read() {
                 Kind::LdkServer {
                     cli: "/l/cli".into(),
                     funding_coins: true,
+                    utxo_pool_status_file: Some(
+                        "/var/lib/tender-stack-utxo-pool-regtest/last-run.json".into(),
+                    ),
+                    utxo_pool_interval_secs: Some(300),
                 },
             ),
             Daemon {
@@ -91,7 +95,8 @@ fn pairing_entries_are_parsed_and_validated() {
           "esplora": "https://esplora.example.test",
           "vss": "https://vss.example.test/vss",
           "rgs": null,
-          "lsp_address": "203.0.113.10:39735"
+          "lsp_address": "203.0.113.10:39735",
+          "lsps2_token_required": true
         }
       ]
     }"#;
@@ -104,6 +109,7 @@ fn pairing_entries_are_parsed_and_validated() {
             vss: Some("https://vss.example.test/vss".into()),
             rgs: None,
             lsp_address: Some("203.0.113.10:39735".into()),
+            lsps2_token_required: true,
         }]
     );
 
@@ -141,6 +147,14 @@ fn a_missing_or_mistyped_member_is_named() {
         (
             r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[{"unit":"u","kind":"ldk-server","network":"n","cli":"/l/cli","funding_coins":"yes"}],"checks":[],"pairing":[]}"#,
             "daemons[0].funding_coins",
+        ),
+        (
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[{"unit":"u","kind":"ldk-server","network":"n","cli":"/l/cli","utxo_pool_interval_secs":"5m"}],"checks":[],"pairing":[]}"#,
+            "daemons[0].utxo_pool_interval_secs",
+        ),
+        (
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[],"checks":[],"pairing":[{"network":"n","lsps2_token_required":"yes"}]}"#,
+            "pairing[0].lsps2_token_required",
         ),
         (
             r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[],"checks":[{"service":"s","timer":1}],"pairing":[]}"#,

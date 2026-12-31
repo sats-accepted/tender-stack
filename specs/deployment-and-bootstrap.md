@@ -1,7 +1,7 @@
 # Deployment and bootstrap
 
 This document specifies the `tender-stack.toml` deployment contract, the unified `tender-stack`
-CLI (`init`, `bootstrap`, `status`, and `skill`), host health reporting, and
+CLI (`init`, `bootstrap`, `status`, `utxo-pool`, and `skill`), host health reporting, and
 the resumable bootstrap state machine. Pinned upstream, protocol, and systemd
 facts live in `specs/upstream-evidence.md`.
 
@@ -46,6 +46,7 @@ optional tables and `[[peers]]` entries do not bump `schema_version`.
 | `mainnet` | Refused | Refused | Allowed | Refused |
 | `[node]` | No `alias` or `announcement_addresses` | `alias` required | Refused | Allowed |
 | `[lsps2]` | Refused | Refused | Refused | Required |
+| `[utxo_pool]` | Refused | Refused | Refused | Allowed |
 | `[wallet_backend]`, `[backup]`, `[proxy]` | Refused | Refused | Allowed | Allowed |
 | `[[peers]]` | Allowed | Allowed | Refused | Allowed |
 
@@ -61,6 +62,11 @@ Cross-key rules enforced at evaluation:
   `open` or `splice_or_open`.
 - `lsps2.require_token_file` sets a non-store secret path without `%` for
   `LDK_SERVER_LSPS2_REQUIRE_TOKEN`.
+- `[utxo_pool]` is allowed only with `profile = "full-lsp"` (`enable` defaults
+  to `true` when the table is present). When enabled, `target_utxo_sats` and
+  `max_fee_rate_sat_per_vb` are required, `target_utxo_count` must exceed
+  `min_utxo_count`, and `max_daily_fee_sats` must be at least
+  `max_total_fee_sats`.
 - On `testnet4`, `wallet_backend.rgs.enable = true`, `rgs.peers`, and
   `[proxy.rgs]` (with proxy on) are refused. `rgs.peers` is refused whenever
   RGS is off (including omitted `enable` on `regtest` or `signet`).
@@ -121,10 +127,13 @@ Cross-key rules enforced at evaluation:
 
 - `/etc/tender-stack/status.json` is written when `services.tender-stack.status.enable` is on
   (default off, on by default under all four profiles), which also installs
-  `tender-stack`. It lists enabled daemons, oneshot checks with their timers,
-  wrappers under `/run/current-system/sw/bin`, and per-network client-facing
-  `pairing` endpoints (Esplora, VSS, RGS, and LDK Server address, preferring
-  enabled proxy HTTPS domains over direct `http://` targets).
+  `tender-stack`. It lists enabled daemons (including `utxo_pool_status_file`
+  and `utxo_pool_interval_secs` on `ldk-server` when `utxoPool.enable` is on),
+  oneshot checks with their timers (including `tender-stack-utxo-pool-<net>`
+  when `utxoPool.enable` is on), wrappers under `/run/current-system/sw/bin`,
+  and per-network client-facing `pairing` endpoints (Esplora, VSS, RGS, LDK
+  Server address, and `lsps2_token_required`, preferring enabled proxy HTTPS
+  domains over direct `http://` targets).
 - `/etc/tender-stack/bootstrap.json` is written when `configFile` is set. It reads
   `node.alias`, LSPS2 terms, and each peer's `announce` from resolved node
   options so host Nix overrides win (unset `announce` defaults to true when
@@ -136,7 +145,7 @@ Cross-key rules enforced at evaluation:
 ## Unified `tender-stack` CLI
 
 `packages.<system>.tender-stack` (also `packages.<system>.default`) puts `git` on
-`PATH` and exposes `init`, `bootstrap`, `status`, and `skill`. `tender-stack skill` and
+`PATH` and exposes `init`, `bootstrap`, `status`, `utxo-pool`, and `skill`. `tender-stack skill` and
 `tender-stack init --skill` print `skills/deploy-tender-stack/SKILL.md` byte for byte and write
 nothing.
 
@@ -156,6 +165,7 @@ Non-secret validation errors in `tools/tender-stack-init/src/validate.rs` (such 
 | ---------- | ---------- | -------------------- |
 | `tender-stack init` | `0` success, `1` validation, downgrade, abandoned prompt, or I/O error, `2` usage or non-TTY stdin | `--json` (`tools/tender-stack-init/src/json.rs`) emits one JSON object to stdout and nothing to stderr, with `error_kind` in `usage`, `validation`, `downgrade`, or `io`. Requires `--non-interactive`, conflicts with `--toml-only -`. Unreadable command lines with `--json` still emit JSON. `--help`, `--version`, and `--skill` print text. Stdout write failures report on stderr. |
 | `tender-stack status` | `0` ok (or valid manifest without `--check`), `1` unhealthy or manifest error, `2` usage (including `--prometheus` with `--json` or `--pairing`) | `--json` (`tools/tender-stack-status/src/verdict.rs`) emits one JSON object (`--pairing --json` emits `healthy` and `pairing` from `tools/tender-stack-status/src/pairing.rs`). Manifest read, parse, or use errors emit `ok: false` and `error_kind: "manifest"`. |
+| `tender-stack utxo-pool` | `0` inspect, broadcast, dry-run, or typed policy skip, `1` RPC, manifest, config, or status-file error, `2` usage | `--json` (`tools/tender-stack-utxo-pool/src/model.rs`) emits one JSON object with `ok: true`, `mode` (`"inspect"` or `"split"`), and outcome fields (or `ok: false` and `error_kind` in `manifest`, `config`, `rpc`, `status_file`, or `usage`). |
 | `tender-stack bootstrap` | `0` ready, `10` paused, `1` runtime, lock, or state error, `2` usage or disallowed flag | `--json` (`tools/tender-stack-bootstrap/src/report.rs`, `error.rs`) emits one JSON line per report. `--watch` prints and flushes only when the pause or a peer's state changes (moving block heights during sync do not trigger output). |
 
 ### `tender-stack init` safety and file generation
@@ -206,10 +216,11 @@ writes `tender-stack.toml` alone (`-` for stdout).
   `full-lsp`, unknown or absent network counts as same). The guard inspects
   only the replaced file and cannot see node state, writes to stdout or
   another path, or an earlier move through `wallet-backend`.
-- **Commented defaults and warnings.** Unset optional keys and tables appear
-  only as profile- and network-scoped comments with that network's ports,
-  never as active keys (avoiding overrides of defaults such as Fulcrum's
-  `txindex`). Set `[backup]`, `[proxy]`, or `[metrics]` tables omit unset
+- **Commented defaults and warnings.** Unset optional keys and tables known to
+  `tender-stack init` appear only as profile- and network-scoped comments with
+  that network's ports, never as active keys (avoiding overrides of defaults
+  such as Fulcrum's `txindex`; `[utxo_pool]` is not emitted by
+  `tender-stack init`). Set `[backup]`, `[proxy]`, or `[metrics]` tables omit unset
   keys. `tender-stack init` writes with a warning when a non-loopback listener lacks
   `firewall_interfaces`, when `node.announcement_addresses` are set while
   `node.bind_address` is loopback, when any peer has `capacity_sats < 20_000`, or when
@@ -232,13 +243,27 @@ bad member.
 indexing Esplora passes). A daemon is healthy when loaded and active. A check
 is healthy when its timer is loaded and active with `LastTriggerUSecMonotonic`
 read via `busctl` before the service (avoiding concurrent-trigger races), its
-service is loaded and not failed with `Result` `success` or empty, and if
-inactive with no queued job then `InactiveEnterTimestampMonotonic` is after
-`LastTriggerUSecMonotonic`. That catches `dependency_failed_trigger` (such as
-an unmounted backup disk leaving the service `inactive` with `Result=success`)
-without reboot false positives for `Persistent=true` timers. It persists
-until a run of the service completes (up to a whole backup schedule period);
-fixing the cause and running `systemctl start <service>` clears it.
+service is loaded, and either:
+
+- its condition check skipped the latest run (`ConditionResult=no` with
+  `ConditionTimestampMonotonic > 0` and
+  `ConditionTimestampMonotonic >= LastTriggerUSecMonotonic`), evaluated before
+  `failed` or `bad_result` for any check unit in `/etc/tender-stack/status.json`
+  (currently only `tender-stack-utxo-pool-<net>.service` sets
+  `ConditionPathExists=`), so first-boot absences and post-revocation skips
+  report a distinct healthy `"skipped"` state (`healthy: true`,
+  `state: "skipped"`, `reason: null`) without mislabeling never-evaluated units
+  (`ConditionTimestampMonotonic == 0`); or
+- its service is not failed with `Result` `success` or empty, and if inactive
+  with no queued job then `InactiveEnterTimestampMonotonic` is after
+  `LastTriggerUSecMonotonic` (`healthy: true`, `state: "ok"`, `reason: null`).
+
+That catches `dependency_failed_trigger` (such as an unmounted backup disk
+leaving the service `inactive` with `Result=success`) without reboot false
+positives for `Persistent=true` timers. It persists until a run of the service
+completes (up to a whole backup schedule period); fixing the cause and running
+`systemctl start <service>` clears it. Every check entry in `--json` carries
+`"state"` (`"ok"`, `"skipped"`, or `"unhealthy"`).
 
 `systemctl` and `busctl` calls have a 5 s timeout (failure, timeout, or bad
 output marks the unit unhealthy). Esplora tip height uses a `TcpStream`
@@ -250,9 +275,14 @@ accepting only status 200 and failing on a body cut short of
 For healthy daemons, `services.<kind>.<net>` reports `bitcoind` (chain,
 blocks, headers, IBD), `esplora` (tip height), `rgs` (`update_time.txt` time,
 age, freshness `Result`), `vss-server` (pgBackRest status and last backup when
-backups are on), and `ldk-server` (node ID, best block height, channel count,
-balances, and `funding_coins` when the package declares
-`passthru.tender-stack.lsps2FundingCoins`). Any fact that cannot be read becomes an `error` string and does
+backups are on), and `ldk-server` (node ID, best block height, channel count, balances,
+`funding_coins` when the package declares
+`passthru.tender-stack.lsps2FundingCoins`, and `utxo_pool` from
+`utxo_pool_status_file` when `utxoPool.enable` is on, reporting
+`{"skipped": true, "reason": "unit condition not met (utxo-split.macaroon or tls.crt absent; check first-boot startup, .utxo-split-revoked, or root-name collision)"}`
+while `tender-stack-utxo-pool-<net>.service` is `"skipped"`
+and `{"error": "permission denied (run as root)"}` for unprivileged callers).
+Any fact that cannot be read becomes an `error` string and does
 not change `healthy`. As non-root, all units are still judged and facts behind
 a group or service user become `error` strings. The report holds no secret,
 cookie, or mnemonic.
@@ -268,7 +298,11 @@ unreadable live node IDs. Each endpoint uses the enabled TLS proxy domain when
 fronted by `services.tender-stack.proxy`, falling back to the service's direct `http://`
 address (with IPv6 bracketed and wildcard binds mapped to loopback) and, for
 `LSP_ADDRESS`, the first `announcementAddresses` entry before the listener
-address. `--pairing --json` renders `{healthy, pairing}` as one JSON object.
+address. When `lsps2.requireTokenFile` is configured on an enabled
+`ldk-server`, text output appends a `# Note:` comment warning that clients must
+also configure the LSPS2 token out of band (never reading or printing the
+secret), and `--pairing --json` sets `"lsps2_token_required": true` (otherwise
+`false`). `--pairing --json` renders `{healthy, pairing}` as one JSON object.
 `--pairing` conflicts with `--prometheus` and never discloses secrets.
 
 ### Prometheus exposition
@@ -301,8 +335,64 @@ and (when the `ldk-server` package declares `lsps2FundingCoins`)
 `tender_stack_lsps2_unconfirmed_change_sats`,
 `tender_stack_lsps2_active_buy_reservations`,
 `tender_stack_lsps2_pending_split_age_blocks` (omitted when no split is pending),
-and `tender_stack_lsps2_signed_splice_age_secs` (omitted when no signed splice
-is awaiting negotiation completion).
+`tender_stack_lsps2_signed_splice_age_secs` (omitted when no signed splice
+is awaiting negotiation completion), and (when `utxoPool.enable` is on)
+`tender_stack_lsps2_utxo_pool_blocked` (`1` when the latest split check was
+blocked by `ReservePreservationBlocksSplit`, `LastConfirmedCoinProtected`,
+`InsufficientOversizedCoins`, `FeeRateExceedsCap`, `TotalFeeExceedsCap`, or
+`DailyFeeBudgetExceeded`, `0` otherwise, and omitted when
+`tender-stack-utxo-pool-<net>.service` is `"skipped"`, when `last-run.json` is
+unreadable, or when `last-run.json` is older than
+`max(3 * utxo_pool_interval_secs, 900 s)`).
+
+## UTXO pool maintenance (`tender-stack utxo-pool`)
+
+`tender-stack utxo-pool` (`tools/tender-stack-utxo-pool/`) wraps
+`ldk-server-cli` with a 25 s deadline to inspect or replenish confirmed LSPS2
+funding coins without duplicating gRPC or macaroon logic:
+
+- **Target resolution.** By default, resolves `ldk-server-cli-<net>` from
+  `--manifest`, else `TENDER_STACK_STATUS_MANIFEST`, else
+  `/etc/tender-stack/status.json` (accepting `--network` when multiple
+  `ldk-server` networks are enabled). Passing any direct connection flag
+  (`--cli-bin`, `--base-url`, `--macaroon-file`, `--tls-cert`, `--config`)
+  bypasses the manifest and invokes `ldk-server-cli` directly, passing
+  `--macaroon-file` (never `--macaroon`) so credentials never appear on argv
+  and rejecting `--base-url` values carrying `http://` or `https://`.
+- **Modes.** `--inspect` calls `get-funding-coins` read-only (optional
+  `--min-utxo-sats`). Without `--inspect`, calls `split-utxos` under server
+  `[wallet.utxo_split]` policy, accepting `--dry-run` (zero mutation) and
+  tighter caps (`--max-fee-rate-sat-per-vb`, `--max-total-fee-sats`,
+  `--max-outputs`). `--status-file` is pre-checked before running the split
+  (rejecting symlinks, directories, or missing parent directories) and then
+  writes non-secret `last-run.json` (mode `0644`, atomic temp-file rename
+  refusing symlinks on the target and temp file while permitting a systemd
+  `DynamicUser` directory symlink). If writing `--status-file` fails after a
+  split completes, the command still prints the completed split outcome
+  (including any broadcast `txid`, under `outcome` in `--json` mode, with
+  `"may_have_broadcast": true` for a broadcast outcome and `false` for dry-run
+  or skipped) before exiting `1`; if a live split fails after sending or with
+  an indeterminate exit (timeout, I/O error, non-UTF-8 stdout or unparseable
+  reply, signal/panic, empty stderr, `Error serializing response`, or a server
+  or client transport error outside `Invalid Request`, `Authentication Error`,
+  and `Permission Denied`), the error message warns that the transaction may
+  still have broadcast and recommends `--inspect` (and `--json` sets
+  `"may_have_broadcast": true`), while local CLI/wrapper refusals (exit 1 or 2
+  with non-`Error` stderr, such as running without root or missing a macaroon
+  file) and pre-broadcast server rejections omit the warning. Stderr
+  classification and excerpts prefer the first line starting with `Error`,
+  then skip `warning: setlocale:` lines, so leading shell or locale warnings
+  do not mask the cause.
+- **Scheduled execution.** Enabling `services.tender-stack.ldk-server.<net>.utxoPool`
+  installs `tender-stack-utxo-pool-<net>.service` and `.timer`
+  (`OnActiveSec=60s`, `OnUnitActiveSec=utxoPool.interval`,
+  `RandomizedDelaySec=15s`). The unit runs as an unprivileged `DynamicUser`
+  with `nix/hardening.nix`, `PrivateUsers=true`, `IPAddressDeny=any`,
+  `IPAddressAllow=localhost`, `RestrictAddressFamilies=AF_INET AF_INET6`,
+  `TimeoutStartSec=30s`, `ConditionPathExists` on both
+  `macaroons/utxo-split.macaroon` and `tls.crt`, and `LoadCredential=` for
+  those two files only, writing `last-run.json` under
+  `/var/lib/tender-stack-utxo-pool-<net>`.
 
 ## Bootstrap state machine (`tender-stack bootstrap`)
 

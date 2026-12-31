@@ -347,6 +347,52 @@ let
       (wallet "testnet4" + proxy + vhost "rgs")
       [ (testnet4Rgs "[proxy.rgs]") ]
     ];
+    utxoPoolOnPrivate = [
+      (
+        head "private-node" "regtest"
+        + "[utxo_pool]\ntarget_utxo_sats = 500000\nmax_fee_rate_sat_per_vb = 25\n"
+      )
+      [
+        "tender-stack.toml: [utxo_pool] is not allowed with profile = \"private-node\": only full-lsp maintains an LSPS2 UTXO pool. Remove it."
+      ]
+    ];
+    utxoPoolMissingRequired = [
+      (full "regtest" + "[utxo_pool]\n")
+      [
+        "tender-stack.toml: utxo_pool.target_utxo_sats is required when [utxo_pool] is enabled: set target_utxo_sats (10000 to 1000000000 sat, e.g. 500000), or set utxo_pool.enable = false."
+        "tender-stack.toml: utxo_pool.max_fee_rate_sat_per_vb is required when [utxo_pool] is enabled: set max_fee_rate_sat_per_vb (1 to 500 sat/vB, e.g. 25), or set utxo_pool.enable = false."
+      ]
+    ];
+    utxoPoolTargetNotAboveMin = [
+      (
+        full "regtest"
+        + ''
+          [utxo_pool]
+          min_utxo_count = 10
+          target_utxo_count = 10
+          target_utxo_sats = 500000
+          max_fee_rate_sat_per_vb = 25
+        ''
+      )
+      [
+        "tender-stack.toml: utxo_pool.target_utxo_count (10) must exceed utxo_pool.min_utxo_count (10): raise target_utxo_count or lower min_utxo_count."
+      ]
+    ];
+    utxoPoolDailyBelowTotal = [
+      (
+        full "regtest"
+        + ''
+          [utxo_pool]
+          target_utxo_sats = 500000
+          max_fee_rate_sat_per_vb = 25
+          max_total_fee_sats = 60000
+          max_daily_fee_sats = 50000
+        ''
+      )
+      [
+        "tender-stack.toml: utxo_pool.max_daily_fee_sats (50000) is below utxo_pool.max_total_fee_sats (60000): raise max_daily_fee_sats or lower max_total_fee_sats."
+      ]
+    ];
   };
 
   # Each rejected file, beside a twin that differs only in the mistake.
@@ -1254,6 +1300,53 @@ let
       expected = {
         overDefault = "node-a";
         underHost = "host-wins";
+      };
+    };
+
+    testUtxoPoolTable = {
+      expr =
+        let
+          enabledCfg = evalToml (
+            full "regtest"
+            + ''
+              [utxo_pool]
+              min_utxo_count = 3
+              target_utxo_count = 8
+              target_utxo_sats = 500000
+              max_fee_rate_sat_per_vb = 25
+              max_total_fee_sats = 40000
+              max_daily_fee_sats = 200000
+              allow_split_last_confirmed_coin = true
+              interval = "10m"
+              dry_run = true
+            ''
+          ) { };
+          disabledCfg = evalToml (full "regtest" + "[utxo_pool]\nenable = false\n") { };
+        in
+        {
+          enabledFailing = failing enabledCfg;
+          disabledFailing = failing disabledCfg;
+          disabledEnable = disabledCfg.services.tender-stack.ldk-server.regtest.utxoPool.enable;
+          pool = enabledCfg.services.tender-stack.ldk-server.regtest.utxoPool;
+          timerPresent = enabledCfg.systemd.timers ? tender-stack-utxo-pool-regtest;
+        };
+      expected = {
+        enabledFailing = [ ];
+        disabledFailing = [ ];
+        disabledEnable = false;
+        pool = {
+          enable = true;
+          minUtxoCount = 3;
+          targetUtxoCount = 8;
+          targetUtxoSats = 500000;
+          maxFeeRateSatPerVb = 25;
+          maxTotalFeeSats = 40000;
+          maxDailyFeeSats = 200000;
+          allowSplitLastConfirmedCoin = true;
+          interval = "10m";
+          dryRun = true;
+        };
+        timerPresent = true;
       };
     };
   };
