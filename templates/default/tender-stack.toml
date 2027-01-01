@@ -64,6 +64,21 @@ over_provisioning_ppm = 1000000
 # testnet4). It has no hot keys, so pair it with manual channels or any LSPS2
 # LSP.
 # Set profile = "wallet-backend" and remove [lsps2].
+#
+# Optional RGS snapshot pruning overrides (enabled by default on mainnet and
+# mutinynet at 26,000 channels / 6,500 nodes; set max_channels = 0 or
+# max_nodes = 0 to unbind a cap. Setting enable = false serves unbounded
+# snapshots immediately, which memory-bounded clients may reject, and requires
+# keeping the pruning-capable binary until a snapshot published after the
+# toggle reports both pruning_enabled: false and drain_active: false, 42 days):
+# [wallet_backend.rgs.pruning]
+# enable = true
+# max_channels = 26000
+# max_nodes = 6500
+# min_capacity_sats = 0
+# pinned_nodes = ["02<64-hex-pubkey>"]
+# hysteresis_bps = 2000
+# disable_grace_secs = 86400
 
 # [bitcoind.p2p] accepts inbound peers. listen = true without bind makes
 # Bitcoin Core listen on every interface.

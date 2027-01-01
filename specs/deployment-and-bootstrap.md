@@ -67,9 +67,21 @@ Cross-key rules enforced at evaluation:
   `max_fee_rate_sat_per_vb` are required, `target_utxo_count` must exceed
   `min_utxo_count`, and `max_daily_fee_sats` must be at least
   `max_total_fee_sats`.
-- On `testnet4`, `wallet_backend.rgs.enable = true`, `rgs.peers`, and
-  `[proxy.rgs]` (with proxy on) are refused. `rgs.peers` is refused whenever
-  RGS is off (including omitted `enable` on `regtest` or `signet`).
+- On `testnet4`, `wallet_backend.rgs.enable = true`, `rgs.peers`,
+  `[wallet_backend.rgs.pruning]`, and `[proxy.rgs]` (with proxy on) are refused.
+  `rgs.peers` and `[wallet_backend.rgs.pruning]` are refused whenever RGS is off
+  (including omitted `enable` on `regtest` or `signet`). Under
+  `[wallet_backend.rgs.pruning]`, `max_channels = 0` or `max_nodes = 0` maps to
+  NixOS `null` (unbounded, overriding the network default because TOML has no
+  `null` literal; omitting them keeps the network default, `26,000` / `6,500` on
+  `mainnet` and `mutinynet` where pruning defaults on). When pruning is
+  effectively enabled, at least one of `max_channels`, `max_nodes`, or
+  `min_capacity_sats > 0` must be active, `pinned_nodes` entries must be unique,
+  and `pinned_nodes` count must not exceed `max_nodes`; when
+  `wallet_backend.rgs.pruning.enable = false`, keeping `pinned_nodes` or
+  other pruning keys configured is allowed so disabling pruning stays a one-line
+  edit (on `regtest` and `signet`, where pruning defaults off, setting pruning
+  keys while omitting `enable` is refused so caps are never silently ignored).
 - `network = "mainnet"` with `profile = "wallet-backend"` requires `[backup]`
   (either POSIX/S3 backups or `backup.acknowledge_no_backup = true` for
   disposable test setups; `tender-stack init` exposes `--acknowledge-no-backup`
@@ -219,8 +231,8 @@ writes `tender-stack.toml` alone (`-` for stdout).
 - **Commented defaults and warnings.** Unset optional keys and tables known to
   `tender-stack init` appear only as profile- and network-scoped comments with
   that network's ports, never as active keys (avoiding overrides of defaults
-  such as Fulcrum's `txindex`; `[utxo_pool]` is not emitted by
-  `tender-stack init`). Set `[backup]`, `[proxy]`, or `[metrics]` tables omit unset
+  such as Fulcrum's `txindex`; `[utxo_pool]` and `[wallet_backend.rgs.pruning]`
+  are not emitted by `tender-stack init`). Set `[backup]`, `[proxy]`, or `[metrics]` tables omit unset
   keys. `tender-stack init` writes with a warning when a non-loopback listener lacks
   `firewall_interfaces`, when `node.announcement_addresses` are set while
   `node.bind_address` is loopback, when any peer has `capacity_sats < 20_000`, or when

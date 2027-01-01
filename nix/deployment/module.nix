@@ -300,9 +300,30 @@ in
       };
 
       rgs = optionalAttrs (active && d.network != "testnet4") {
-        ${d.network}.backup = mkIf config.services.tender-stack.rgs.${d.network}.enable (
-          backup "rgs-${d.network}-postgresql"
-        );
+        ${d.network} =
+          let
+            p = d.wallet_backend.rgs.pruning or null;
+            hasP = p != null;
+          in
+          {
+            backup = mkIf config.services.tender-stack.rgs.${d.network}.enable (
+              backup "rgs-${d.network}-postgresql"
+            );
+            pruning = {
+              enable = setIf hasP (p.enable or null);
+              # TOML has no null; 0 maps to NixOS null (unbounded) and must bypass `set`, which drops null.
+              maxChannels = mkIf (active && hasP && p.max_channels != null) (
+                mkDefault (if p.max_channels == 0 then null else p.max_channels)
+              );
+              maxNodes = mkIf (active && hasP && p.max_nodes != null) (
+                mkDefault (if p.max_nodes == 0 then null else p.max_nodes)
+              );
+              minCapacitySats = setIf hasP (p.min_capacity_sats or null);
+              pinnedNodes = setIf hasP (p.pinned_nodes or null);
+              hysteresisBps = setIf hasP (p.hysteresis_bps or null);
+              disableGraceSecs = setIf hasP (p.disable_grace_secs or null);
+            };
+          };
       };
 
       metrics = {

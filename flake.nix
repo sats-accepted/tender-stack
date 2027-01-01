@@ -25,7 +25,7 @@
       flake = false;
     };
     rgs = {
-      url = "github:amackillop/rapid-gossip-sync-server/79588567ef50b50bbe69a6e6480f857fd47685e5";
+      url = "github:amackillop/rapid-gossip-sync-server/f9fa15dcba8910f3792aa341683d7cc054946452";
       flake = false;
     };
     # Fork branch wallet-lease, adding store leases, write fencing, and HTTP/TCP keep-alive.
@@ -293,7 +293,7 @@
             module = self.nixosModules.ldk-server;
           };
 
-          # Builds RGS; an unknown network is its first panic, before any connection.
+          # Builds RGS; bad pruning env exits 1 before any connection, and an unknown network panics first otherwise.
           rapid-gossip-sync-server =
             pkgs.runCommand "rapid-gossip-sync-server-network"
               { nativeBuildInputs = [ self.packages.${system}.rapid-gossip-sync-server ]; }
@@ -301,6 +301,9 @@
                 if RAPID_GOSSIP_SYNC_SERVER_NETWORK=bogus rapid-gossip-sync-server 2> err; then exit 1; else status=$?; fi
                 [ "$status" -eq 134 ]
                 grep -q 'Invalid network' err
+                if RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_CHANNELS=0 rapid-gossip-sync-server 2> prune-err; then exit 1; else status=$?; fi
+                [ "$status" -eq 1 ]
+                grep -q 'RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_CHANNELS must be at least 1' prune-err
                 touch $out
               '';
 

@@ -436,10 +436,103 @@ For VSS, never start `vss-server-<net>` until affected clients are held offline.
 2. Move any damaged `/var/lib/<cluster>/<major>` aside.
 3. Run `pgbackrest-<cluster> restore` as root to restore and replay WAL.
 4. Start `<cluster>.service` (if WAL replay may exceed `TimeoutSec = 120` s, add a temporary `TimeoutStartSec=` drop-in first), then run `<cluster>-backup.service` (new timeline).
-5. Start `vss-server-<net>` only after every instance of any store written or
+5. For VSS, start `vss-server-<net>` only after every instance of any store written or
    leased past the restore point stays stopped permanently (including previously
    fenced instances, because restore rolls back `lease_epoch` and writes check
-   `lease_epoch` without `owner_id`).
+   `lease_epoch` without `owner_id`). For RGS with snapshot pruning disabled
+   (never pruned or fully drained), also delete `/var/lib/rgs-<net>/network_graph.bin`
+   before starting `rgs-<net>` so `node_announcements` are re-ingested into
+   PostgreSQL (RGS's cached-graph backfill populates `channel_announcements` and
+   `channel_updates` only).
+
+### RGS snapshot pruning and rollback
+
+RGS keeps its in-memory `NetworkGraph` and core PostgreSQL tables
+(`channel_announcements`, `channel_updates`, `node_announcements`) unpruned
+(beyond LDK's 14-day stale-channel removal) and prunes only the published
+snapshots as a pure two-stage selection filter run once per 3-hour cycle under
+one `network_graph.read_only()` lock intersected with PostgreSQL:
+
+- **Defaults and client-cap derivation.** `services.tender-stack.rgs.<net>.pruning.enable`
+  defaults to `true` on `mainnet` and `mutinynet` (so staging exercises the
+  pruning persistence, publish-consistency guard, and observability paths before
+  mainnet), with `maxChannels = 26,000`, `maxNodes = 6,500`, `hysteresisBps = 2000`
+  (+20%), and `disableGraceSecs = 86400` (24 h), and defaults to `false` on
+  `regtest` and `signet`. Under `hashbrown` 0.13.2 (`lightning/Cargo.toml`,
+  `specs/upstream-evidence.md`), a memory-bounded LDK/RGS client that
+  pre-reserves 65,536 channel buckets and 16,384 node buckets is guaranteed to
+  rehash in place without reallocating while live counts stay at or below `65,536 * 7 / 8 / 2 - 1 = 28,671`
+  channels and `16,384 * 7 / 8 / 2 - 1 = 7,167` nodes; the `26,000` / `6,500`
+  defaults hold ~90.7% of both ceilings, leaving `2,671` channels and `667`
+  nodes of delta-churn headroom. Evicted channels are omitted rather than sent
+  with synthetic `disable` updates (which would refresh client timestamps and
+  delay LDK's `<= 7`-day stale expiry).
+- **Two-stage selection and pinning.** Stage 1 bounds distinct endpoints to
+  `maxNodes` (ranking `pinnedNodes` first, then their 1-hop counterparties by
+  pinned link capacity, then active capacity with incumbent hysteresis and
+  24-hour disable grace); Stage 2 bounds the induced subgraph to `maxChannels`,
+  guaranteeing `|E| <= maxChannels`, `|V| <= maxNodes`, and zero isolated nodes.
+  `pinnedNodes` defaults to `[ ]` in the public module; LSP operators add their
+  bootstrapped node public key once known. `services.tender-stack.rgs.<net>.package`
+  must declare `passthru.tender-stack.snapshotPruning = true` while
+  `pruning.enable` is on (blocking downgrade before pruning is disabled; after
+  setting `pruning.enable = false`, operators must still keep the
+  pruning-capable package until `symlinks/snapshot_stats.json` from a snapshot
+  published after the toggle reports both `pruning_enabled: false` and
+  `drain_active: false`, or follow the emergency rollback procedure below).
+- **Delta continuity, lazy tables, and toggle-off drain.** Pruning state lives
+  in four lazily created tables (`rgs_pruning_meta`, `rgs_pruned_channels`,
+  `rgs_pruned_nodes`, `rgs_pruning_events`), leaving upstream `SCHEMA_VERSION = 17`
+  untouched and creating zero extra tables when pruning has never run. Each
+  managed cycle records monotonic entry stamps (`stamp_ts = max(reference_timestamp, max_published_reference)`),
+  commits state before swapping `snapshots/` and `symlinks/`, writes
+  `symlinks/snapshot_stats.json` (non-sensitive aggregate counts only, not served
+  by `rgs-<net>-http`), forces full announcements and both directional updates
+  for re-entering channels across coarsened symlink buckets, and forces full v2
+  node details at `T = 0` and on detail entry. Disabling pruning is a single-line
+  toggle (`pruning.enable = false`, even while `pinnedNodes` remains set): the
+  binary keeps tracking re-entries in drain mode for `max(2 * MAX_SNAPSHOT_SCOPE, max_finite_scope)`
+  (42 days at default 3-hour intervals; missing a snapshot slot restarts the
+  42-day drain timer) before truncating the pruning tables and returning to the
+  unpruned path.
+- **Rollback to unpatched `7958856`.**
+  - *Clean rollback:* set `pruning.enable = false`, wait until
+    `symlinks/snapshot_stats.json` from a snapshot published after the toggle
+    reports both `pruning_enabled: false` and `drain_active: false` (42 days at
+    default intervals; unbounded snapshots start immediately on the first off
+    cycle, so memory-bounded clients will reject snapshots once the live graph
+    exceeds their cap), then switch `package` back to `7958856`.
+  - *Emergency immediate rollback (before drain completes):* set
+    `pruning.enable = false`, stop `rgs-<net>.service`, drop database
+    `rgs-<net>` as `rgs-<net>-postgresql`, delete `/var/lib/rgs-<net>/network_graph.bin`,
+    restart `rgs-<net>-postgresql.service` (recreating the database owned by
+    `rgs-<net>`), deploy `7958856`, and start `rgs-<net>.service`. Deleting both
+    the database and `network_graph.bin` forces a full 2-week P2P gossip
+    re-ingest with `seen = NOW()` across channels and `node_announcements`.
+- **Threat model and publish-consistency residuals.**
+  - *UTXO spentness:* `rapid-gossip-sync-server` verifies channel funding against
+    historical blocks only and does not check whether the funding UTXO remains
+    unspent (`specs/upstream-evidence.md`). Honestly closed channels can occupy
+    pruned-set slots until stale (up to 14 days), and an attacker recycling funds
+    could rank inflated capacity if any configured peer relayed updates for spent
+    channels; `pinnedNodes` channels stay protected in the pinned tier and
+    `rgs-<net>` dials established public routing peers that prune spent channels
+    after 72 blocks (BOLT #7).
+  - *Pinned-node spam:* public channels opened to a pinned node bypass
+    `minCapacitySats` and elevate their counterparty into the 1-hop
+    pinned-neighbour priority tier; LSP nodes bound this via inbound channel
+    policy, while Stage 1 still ranks 1-hop pinned neighbours by pinned link
+    capacity and enforces both hard caps.
+  - *Unrecoverable on-host rollback residuals:* the publish-consistency guard
+    detects database-only PITR, missing or mismatched `snapshot_stats.json`,
+    crash-before-rename, backward clock steps, and multi-slot forward gaps
+    (`> snapshot_interval`), forcing a full re-entry restamp. Three compound
+    cases remain undetectable from on-host state alone: (1) rolling back both
+    PostgreSQL and `symlinks/` together within at most one snapshot interval,
+    (2) disabling pruning while simultaneously restoring PostgreSQL to before
+    pruning ever ran and wiping `symlinks/`, and (3) a backward clock step
+    combined with losing `snapshot_stats.json` and restoring PostgreSQL to
+    before the fast-clock period.
 
 ### Legacy VSS singleton orphan guard and migration
 
@@ -559,15 +652,22 @@ network before starting any `vss-server-<net>`.
   HTTP `port` binds after the first pass, while `monitoringPort` binds at
   startup before opening the database (a bind conflict aborts startup before
   HTTP opens, and systemd retries on `RestartSec=30s` until the port clears).
-- **RGS.** PostgreSQL grows without bound because RGS runs no `DELETE`.
+- **RGS.** Core gossip tables (`channel_announcements`, `channel_updates`,
+  `node_announcements`) grow without bound because RGS runs no `DELETE` on them
+  (the four `rgs_prun*` state tables are bounded and truncated after a 42-day
+  toggle-off drain).
   Snapshots run every 10,800 s (3 hours) with a brief 404 swap window
   (`rgs-<net>-freshness-check` retries 5 times, 3 s apart, with initial-sync
   grace from `/run/rgs-<net>` mtime). Log filtering avoids journald's 10,000
-  per 30 s rate limit dropping warnings, but breaks if upstream rewords those
+  per 30 s rate limit dropping warnings (leaving per-cycle `Snapshot summary`
+  and pruning `WARN` lines visible), but breaks if upstream rewords those
   lines. Symlink targets exceed ext4's 60-byte fast-symlink limit and take one
   4 KiB block each (about 23 MiB per year per network).
   `bitcoind.remote.address` rejects IPv6 because `lightning-block-sync` sends
-  unbracketed `Host` headers.
+  unbracketed `Host` headers. When `http.enable = false`, an external reverse
+  proxy serving `/var/lib/rgs-<net>/symlinks` directly should map only
+  `/snapshot/v2/<timestamp>` to `v2/<timestamp>.bin`; `snapshot_stats.json`
+  holds non-sensitive aggregate counts only (zero secrets, pubkeys, or IPs).
 - **Proxy (`nix/proxy/module.nix`).** `proxy_request_buffering off` keeps large
   VSS bodies off disk, so large unauthenticated POSTs race between HTTP `401`
   and nginx `502` (`EPIPE`). Bodies over `maxRequestBodySize` return HTTP `413`.
@@ -664,7 +764,7 @@ network before starting any `vss-server-<net>`.
 | `bitcoind` | Stock Core or Inquisition on mutinynet, default inbound P2P, custom unit, `-disablewallet` on mainnet, flavour options | Mutinynet 30 s blocks change consensus. Inquisition trails Core. Outbound-only needs no port. nixpkgs' unit keeps data dirs. No-wallet builds omit wallet code. `passthru` travels with the build. |
 | Fulcrum | Fulcrum 1.12.0.1 and older, Electrum peering, local RPC users | Zero-fee commitments need Electrum 1.6 (`broadcast_package`). Peering dials testnet3 on signet. Local cookie avoids secrets. |
 | Esplora | `mempool/electrs`, nixpkgs `blockstream-electrs`, `blk*.dat` import, `--cookie USER:PASS` | `mempool/electrs` skips confirmed history when 50 mempool txs fill page 1 (inferred from reading, not run). nixpkgs mismatches RocksDB 10.10.1 against 10.4.2. `blk*.dat` hardcodes signet magic. CLI flags leak secrets. |
-| RGS | v1-only snapshots, `static-web-server`, host web server inside RGS, `testnet4` | v1 lacks BOLT 12 node details. nginx `try_files` rewrites `/<timestamp>` cleanly. Using the host web server inside RGS would mutate another service's config and make every host repeat the rewrite (solved opt-in by `nixosModules.proxy`). Pinned RGS panics on `testnet4`. |
+| RGS | v1-only snapshots, `static-web-server`, host web server inside RGS, `testnet4`, channel-only pruning without a node cap, synthetic `disable` updates for evicted channels, bumping upstream `SCHEMA_VERSION` to 18 | v1 lacks BOLT 12 node details. nginx `try_files` rewrites `/<timestamp>` cleanly. Using the host web server inside RGS would mutate another service's config and make every host repeat the rewrite (solved opt-in by `nixosModules.proxy`). Pinned RGS panics on `testnet4`. Top-capacity channels alone can exceed a client's 7,167-node cap on large graphs. Synthetic `disable` updates refresh client timestamps and delay stale eviction. Lazy pruning tables avoid upstream schema-version collisions while `snapshotPruning` blocks downgrades while pruning is enabled. |
 | Regtest | Named `ldk-server` instances for payer, mining to payer | Named instances complicate all `ldk-server` options for one test node. Clients fund via `bitcoind` wallet RPCs. |
 | Proxy | Embedding nginx and ACME in service modules, shared port 80 and 443 blocks, disabling TLS or store TLS keys | Couples services, risks plaintext serving or Esplora URL logging, and exposes private keys. |
 | VPS ingress | VPS TLS termination, Cloudflare Tunnel, L3 `nftables` DNAT for Lightning P2P, `networking.wireguard` with `generatePrivateKeyFile` | VPS or CDN TLS termination exposes Esplora queries and 24-hour-replayable VSS auth headers, and Cloudflare Tunnel cannot carry raw TCP Lightning P2P. L3 DNAT weakens `forward policy drop` and needs origin policy routing while LDK applies no per-IP peer limit. NixOS `networking.wireguard` forbids `generatePrivateKeyFile` under `networking.useNetworkd = true` and creates `0755` parent directories non-atomically. |
@@ -680,8 +780,10 @@ network before starting any `vss-server-<net>`.
   growth from `tx_graph` rewrites or scope VSS `logLevel` to VSS crates alone.
 - **Mainnet sizing and sync time.** Mainnet measurements still missing cover
   Esplora JSON-RPC indexing time, memory, and disk growth (`light` versus
-  `full`). They also cover RGS memory, database growth, pruning, default-peer
-  completeness, and Fulcrum `dbMem` impact on initial sync time.
+  `full`). They also cover RGS memory, database growth, live mainnet pruning
+  churn versus delta headroom, optional `bitcoind` `/rest/getutxos/` spentness
+  checking, default-peer completeness, and Fulcrum `dbMem` impact on initial
+  sync time.
 - **Off-LAN TLS and test gaps.** Whether off-LAN Fulcrum, Esplora, or
   `node_exporter` deployments need built-in TLS and auth. Untested VM paths
   include live ACME HTTP-01/DNS-01 issuance.

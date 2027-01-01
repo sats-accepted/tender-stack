@@ -774,6 +774,36 @@ let
         missing = false;
       };
     };
+
+    testProfilesInheritRgsPruning = {
+      expr =
+        let
+          wm = wallet "mainnet" { services.tender-stack.profiles.walletBackend.backupDir = "/mnt/backup"; };
+          wmu = wallet "mutinynet" { };
+          fmu = full "mutinynet" { };
+          pick = p: {
+            inherit (p) enable maxChannels maxNodes;
+          };
+        in
+        {
+          walletMainnet = pick wm.services.tender-stack.rgs.mainnet.pruning;
+          walletMutinynet = pick wmu.services.tender-stack.rgs.mutinynet.pruning;
+          fullMutinynet = pick fmu.services.tender-stack.rgs.mutinynet.pruning;
+        };
+      expected =
+        let
+          defaultOn = {
+            enable = true;
+            maxChannels = 26000;
+            maxNodes = 6500;
+          };
+        in
+        {
+          walletMainnet = defaultOn;
+          walletMutinynet = defaultOn;
+          fullMutinynet = defaultOn;
+        };
+    };
   };
 in
 pkgs.runCommand "profiles-assertions" { } (

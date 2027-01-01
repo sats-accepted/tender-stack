@@ -26,13 +26,14 @@ let
     optionalAttrs
     optionals
     types
+    unique
     ;
 
   cfg = config.services.tender-stack.rgs;
   hardening = import ../hardening.nix;
   restartSec = 30;
 
-  # testnet4 is omitted: pinned rgs (7958856 src/config.rs:55-65) panics on "testnet4".
+  # testnet4 is omitted: pinned rgs (f9fa15d src/config.rs:55-64) panics on "testnet4".
   networks = {
     mainnet = {
       rgsNetwork = "bitcoin";
@@ -212,44 +213,95 @@ in
     }
   ];
 
-  options.services.tender-stack.rgs = mapAttrs (name: network: {
-    enable = mkEnableOption "a rapid gossip sync server for ${name}, over services.tender-stack.bitcoind.${name}'s REST (enabled automatically when `bitcoind.remote` is unset), with its own PostgreSQL";
+  options.services.tender-stack.rgs = mapAttrs (
+    name: network:
+    let
+      prunedByDefault = name == "mainnet" || name == "mutinynet";
+    in
+    {
+      enable = mkEnableOption "a rapid gossip sync server for ${name}, over services.tender-stack.bitcoind.${name}'s REST (enabled automatically when `bitcoind.remote` is unset), with its own PostgreSQL";
 
-    package = mkOption {
-      type = types.package;
-      default = config.services.tender-stack.internal.packages.rapid-gossip-sync-server;
-      defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`, or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false";
-      description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), which links each snapshot's reference timestamp for v2 too, and the cached-graph restart catch-up fix (7958856), which lets a restart from `network_graph.bin` resume snapshotting without waiting for a new channel announcement.";
-    };
+      package = mkOption {
+        type = types.package;
+        default = config.services.tender-stack.internal.packages.rapid-gossip-sync-server;
+        defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`, or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false";
+        description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), the cached-graph restart catch-up fix (7958856), and stable-criteria snapshot pruning with delta re-entry and toggle-off drain (f9fa15d).";
+      };
 
-    peers =
-      mkOption {
-        type = types.nonEmptyListOf (types.strMatching "0[23][0-9a-f]{64}@[^,[:space:]]+:[0-9]+");
-        example = [ "<node id>@<host>:9735" ];
-        description = "Lightning nodes RGS takes gossip from, as `<node id>@<host>:<port>`. It asks the two-week backlog of the first five that connect, so name nodes that answer it.";
-      }
-      // optionalAttrs (network ? peers) { default = network.peers; };
+      peers =
+        mkOption {
+          type = types.nonEmptyListOf (types.strMatching "0[23][0-9a-f]{64}@[^,[:space:]]+:[0-9]+");
+          example = [ "<node id>@<host>:9735" ];
+          description = "Lightning nodes RGS takes gossip from, as `<node id>@<host>:<port>`. It asks the two-week backlog of the first five that connect, so name nodes that answer it.";
+        }
+        // optionalAttrs (network ? peers) { default = network.peers; };
 
-    freshnessCheck.maxAge = mkOption {
-      type = types.ints.positive;
-      default = 14400;
-      description = "Maximum age in seconds of `symlinks/update_time.txt` before `rgs-${name}-freshness-check.service` fails. Must exceed RGS's 10,800 s snapshot interval; the default leaves a 1 h margin.";
-    };
+      pruning = {
+        enable = mkOption {
+          type = types.bool;
+          default = prunedByDefault;
+          description = "Prune published RGS snapshots for ${name} to stay within the configured channel and node limits while keeping the in-memory graph and PostgreSQL unpruned. Defaults to `true` on `mainnet` and `mutinynet` (26,000 channels / 6,500 nodes, leaving delta-churn headroom below hashbrown 0.13.2's 28,671-channel / 7,167-node in-place rehash ceiling for memory-bounded LDK/RGS clients) and `false` on `regtest` and `signet`. Setting `false` omits all `RAPID_GOSSIP_SYNC_SERVER_PRUNE_*` variables even when other pruning options remain set; unbounded snapshots start on the first off cycle (which memory-bounded clients may reject once the live graph exceeds their cap), and the pruning-capable package must stay deployed until `symlinks/snapshot_stats.json` from a snapshot published after the toggle reports both `pruning_enabled: false` and `drain_active: false` (42 days at default 3-hour intervals; otherwise follow the rollback runbook in `specs/architecture.md`).";
+        };
 
-    http.enable = mkOption {
-      type = types.bool;
-      default = true;
-      description = "Run `rgs-${name}-http.service` (nginx) to serve `/var/lib/rgs-${name}/symlinks` over plain HTTP. Disable when an external reverse proxy serves that directory directly via group `rgs-${name}` and maps `/snapshot/v2/<timestamp>` to `symlinks/v2/<timestamp>.bin`.";
-    };
+        maxChannels = mkOption {
+          type = types.nullOr types.ints.positive;
+          default = if prunedByDefault then 26000 else null;
+          description = "Maximum channels kept in each published snapshot when pruning is enabled, or `null` for unbounded. Defaults to `26000` on `mainnet` and `mutinynet`, and `null` on `regtest` and `signet`.";
+        };
 
-    bitcoind.remote = remoteBitcoind.option {
-      withUser = false;
-      withPasswordFile = false;
-      description = "Connect to a remote unpruned bitcoind REST endpoint over IPv4 instead of enabling local `services.tender-stack.bitcoind.${name}`.";
-    };
+        maxNodes = mkOption {
+          type = types.nullOr (types.ints.between 2 2147483647);
+          default = if prunedByDefault then 6500 else null;
+          description = "Maximum distinct nodes kept in each published snapshot when pruning is enabled (at least 2), or `null` for unbounded. Defaults to `6500` on `mainnet` and `mutinynet`, and `null` on `regtest` and `signet`.";
+        };
 
-    backup = postgresql.backupOptions "rgs-${name}-postgresql";
-  }) networks;
+        minCapacitySats = mkOption {
+          type = types.ints.unsigned;
+          default = 0;
+          description = "Minimum funding capacity in satoshis for non-pinned channels when pruning is enabled (`0` disables the capacity floor). Channels incident to `pinnedNodes` bypass this floor.";
+        };
+
+        pinnedNodes = mkOption {
+          type = types.listOf (types.strMatching "0[23][0-9a-f]{64}");
+          default = [ ];
+          example = [ "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798" ];
+          description = "Compressed 66-hex secp256k1 node public keys whose public bidirectional channels bypass `minCapacitySats` and rank ahead of non-pinned channels and nodes during pruning. Nix validates 66-hex compressed format (`02`/`03` prefix) while `rapid-gossip-sync-server` validates the secp256k1 curve point at startup (exiting `1` on an off-curve key). May stay configured when `pruning.enable = false` so disabling pruning is a single-line toggle.";
+        };
+
+        hysteresisBps = mkOption {
+          type = types.ints.between 0 10000;
+          default = 2000;
+          description = "Capacity bonus in basis points (`0` to `10000`) granted to incumbent channels and nodes during pruning to prevent boundary flapping. Defaults to `2000` (+20%).";
+        };
+
+        disableGraceSecs = mkOption {
+          type = types.ints.unsigned;
+          default = 86400;
+          description = "Seconds an incumbent channel disabled in both directions keeps active priority before being demoted behind active channels during pruning. Defaults to `86400` (24 hours).";
+        };
+      };
+
+      freshnessCheck.maxAge = mkOption {
+        type = types.ints.positive;
+        default = 14400;
+        description = "Maximum age in seconds of `symlinks/update_time.txt` before `rgs-${name}-freshness-check.service` fails. Must exceed RGS's 10,800 s snapshot interval; the default leaves a 1 h margin.";
+      };
+
+      http.enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Run `rgs-${name}-http.service` (nginx) to serve `/var/lib/rgs-${name}/symlinks` over plain HTTP. Disable when an external reverse proxy serves that directory directly via group `rgs-${name}` and maps `/snapshot/v2/<timestamp>` to `symlinks/v2/<timestamp>.bin`.";
+      };
+
+      bitcoind.remote = remoteBitcoind.option {
+        withUser = false;
+        withPasswordFile = false;
+        description = "Connect to a remote unpruned bitcoind REST endpoint over IPv4 instead of enabling local `services.tender-stack.bitcoind.${name}`.";
+      };
+
+      backup = postgresql.backupOptions "rgs-${name}-postgresql";
+    }
+  ) networks;
 
   config = {
     services.tender-stack.bitcoind = mapAttrs (_: _: {
@@ -277,19 +329,41 @@ in
             "${user}-postgresql.service"
           ]
           ++ optionals (remote == null) [ "bitcoind-${name}.service" ];
-          environment = {
-            RAPID_GOSSIP_SYNC_SERVER_NETWORK = network.rgsNetwork;
-            RAPID_GOSSIP_SYNC_SERVER_DB_HOST = postgres.${name}.socketDir;
-            RAPID_GOSSIP_SYNC_SERVER_DB_USER = user;
-            RAPID_GOSSIP_SYNC_SERVER_DB_NAME = user;
-            # RGS lowercases it, so it must be lowercase already.
-            RAPID_GOSSIP_SYNC_SERVER_CACHES_PATH = "/var/lib/${user}";
-            BITCOIN_REST_DOMAIN = if remote != null then remote.address else "127.0.0.1";
-            BITCOIN_REST_PORT = toString (
-              if remote != null then remote.port else config.services.tender-stack.bitcoind.${name}.rpc.port
+          environment =
+            let
+              p = cfg.${name}.pruning;
+            in
+            {
+              RAPID_GOSSIP_SYNC_SERVER_NETWORK = network.rgsNetwork;
+              RAPID_GOSSIP_SYNC_SERVER_DB_HOST = postgres.${name}.socketDir;
+              RAPID_GOSSIP_SYNC_SERVER_DB_USER = user;
+              RAPID_GOSSIP_SYNC_SERVER_DB_NAME = user;
+              # RGS lowercases it, so it must be lowercase already.
+              RAPID_GOSSIP_SYNC_SERVER_CACHES_PATH = "/var/lib/${user}";
+              BITCOIN_REST_DOMAIN = if remote != null then remote.address else "127.0.0.1";
+              BITCOIN_REST_PORT = toString (
+                if remote != null then remote.port else config.services.tender-stack.bitcoind.${name}.rpc.port
+              );
+              LN_PEERS = concatStringsSep "," cfg.${name}.peers;
+            }
+            // optionalAttrs p.enable (
+              {
+                RAPID_GOSSIP_SYNC_SERVER_PRUNE_HYSTERESIS_BPS = toString p.hysteresisBps;
+                RAPID_GOSSIP_SYNC_SERVER_PRUNE_DISABLE_GRACE_SECS = toString p.disableGraceSecs;
+              }
+              // optionalAttrs (p.maxChannels != null) {
+                RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_CHANNELS = toString p.maxChannels;
+              }
+              // optionalAttrs (p.maxNodes != null) {
+                RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_NODES = toString p.maxNodes;
+              }
+              // optionalAttrs (p.minCapacitySats > 0) {
+                RAPID_GOSSIP_SYNC_SERVER_PRUNE_MIN_CAPACITY_SATS = toString p.minCapacitySats;
+              }
+              // optionalAttrs (p.pinnedNodes != [ ]) {
+                RAPID_GOSSIP_SYNC_SERVER_PRUNE_PINNED_NODES = concatStringsSep "," p.pinnedNodes;
+              }
             );
-            LN_PEERS = concatStringsSep "," cfg.${name}.peers;
-          };
           serviceConfig = hardening // {
             ExecStart = "${cfg.${name}.package}/bin/rapid-gossip-sync-server";
             User = user;
@@ -401,6 +475,10 @@ in
     assertions =
       concatMap (
         name:
+        let
+          p = cfg.${name}.pruning;
+          uniquePinned = unique p.pinnedNodes;
+        in
         optionals cfg.${name}.http.enable (
           listener.assertions {
             cfg = cfg.${name};
@@ -429,6 +507,22 @@ in
             message = "services.tender-stack.rgs.${name}.freshnessCheck.maxAge (${
               toString cfg.${name}.freshnessCheck.maxAge
             }) must exceed RGS's 10,800 s snapshot interval; set it above 10800.";
+          }
+          {
+            assertion = !p.enable || (cfg.${name}.package.tender-stack.snapshotPruning or false == true);
+            message = "services.tender-stack.rgs.${name}.package does not support snapshot pruning (missing passthru.tender-stack.snapshotPruning): use this flake's rapid-gossip-sync-server package; setting services.tender-stack.rgs.${name}.pruning.enable = false is safe only if this host has never published pruned snapshots (otherwise follow the rollback procedure in specs/architecture.md).";
+          }
+          {
+            assertion = !p.enable || p.maxChannels != null || p.maxNodes != null || p.minCapacitySats > 0;
+            message = "services.tender-stack.rgs.${name}.pruning.enable is true without any pruning limit: set maxChannels, maxNodes, or minCapacitySats > 0, or set services.tender-stack.rgs.${name}.pruning.enable = false.";
+          }
+          {
+            assertion = !p.enable || p.maxNodes == null || builtins.length uniquePinned <= p.maxNodes;
+            message = "services.tender-stack.rgs.${name}.pruning.pinnedNodes lists ${toString (builtins.length uniquePinned)} distinct nodes, exceeding services.tender-stack.rgs.${name}.pruning.maxNodes (${toString p.maxNodes}): raise maxNodes or remove pinnedNodes entries.";
+          }
+          {
+            assertion = !p.enable || builtins.length p.pinnedNodes == builtins.length uniquePinned;
+            message = "services.tender-stack.rgs.${name}.pruning.pinnedNodes contains duplicate public keys: keep each node public key at most once.";
           }
         ]
       ) (attrNames enabled)

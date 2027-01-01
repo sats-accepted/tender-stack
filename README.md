@@ -10,7 +10,7 @@ desktop and a dedicated host run the same configuration.
 | VSS | [lightningdevkit/vss-server](https://github.com/lightningdevkit/vss-server), from [our fork's branch `wallet-lease`](https://github.com/amackillop/vss-server/tree/wallet-lease) with store leases, write fencing and HTTP/TCP keep-alive | `nixosModules.vss-server` | [architecture](specs/architecture.md) | ldk-node clients |
 | bitcoind | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin), with [a signet block-time patch](https://github.com/amackillop/bitcoin/commit/98946bed9e20b860f89aef39133563d1d863bfc4) for mutinynet | `nixosModules.bitcoind` | [architecture](specs/architecture.md) | local and remote chain clients |
 | Fulcrum | [cculianu/Fulcrum](https://github.com/cculianu/Fulcrum) | `nixosModules.fulcrum` | [architecture](specs/architecture.md) | Electrum clients on the LAN |
-| RGS | [lightningdevkit/rapid-gossip-sync-server](https://github.com/lightningdevkit/rapid-gossip-sync-server), from [our fork's branch `lsp`](https://github.com/amackillop/rapid-gossip-sync-server/tree/lsp) with [a v2 reference-timestamp fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e) and [a cached-graph restart fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/79588567ef50b50bbe69a6e6480f857fd47685e5) | `nixosModules.rgs` | [architecture](specs/architecture.md) | ldk-node clients whose chain source cannot verify gossip |
+| RGS | [lightningdevkit/rapid-gossip-sync-server](https://github.com/lightningdevkit/rapid-gossip-sync-server), from [our fork's branch `lsp`](https://github.com/amackillop/rapid-gossip-sync-server/tree/lsp) with [a v2 reference-timestamp fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/5e9bf584934f6396fb1a7f8ef7b02603e8a3fe9e), [a cached-graph restart fix](https://github.com/amackillop/rapid-gossip-sync-server/commit/79588567ef50b50bbe69a6e6480f857fd47685e5), and [stable-criteria snapshot pruning](https://github.com/amackillop/rapid-gossip-sync-server/commit/f9fa15dcba8910f3792aa341683d7cc054946452) | `nixosModules.rgs` | [architecture](specs/architecture.md) | ldk-node clients whose chain source cannot verify gossip |
 | LSP node | [lightningdevkit/ldk-server](https://github.com/lightningdevkit/ldk-server) (default); with `lsps2.enable = true`, [our fork's tag `tender-lsp-6-coins-2`](https://github.com/amackillop/ldk-server/tree/tender-lsp-6-coins-2) with LSPS2 splice-in and funding-coin pools | `nixosModules.ldk-server` | [ldk-server-fork](specs/ldk-server-fork.md) | ldk-node clients using LSPS2 |
 | Esplora | [Blockstream/electrs](https://github.com/Blockstream/electrs), new-index | `nixosModules.esplora` | [architecture](specs/architecture.md) | Esplora clients on the LAN (ldk-node) |
 | Regtest network | the modules above, on regtest | `nixosModules.regtest` | [architecture](specs/architecture.md) | a client's end-to-end tests |
@@ -41,8 +41,10 @@ mobile `ldk-node` wallets. It provides:
 
 - your own Esplora
 - VSS, which stores what the wallet encrypts
-- RGS where available: on by default on mainnet and mutinynet, optional
-  with named peers on signet and regtest, and absent on testnet4
+- RGS where available: on by default on mainnet and mutinynet (with snapshot
+  pruning enabled by default at 26,000 channels and 6,500 nodes for
+  memory-bounded clients), optional with named peers on signet and regtest, and
+  absent on testnet4
 
 It has no hot keys, so pair it with manual channels or any LSPS2 LSP.
 

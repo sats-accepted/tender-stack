@@ -1302,6 +1302,16 @@ let
         restPort = "58332";
       };
     };
+    testRgsSnapshotPruningPassthru = {
+      expr = {
+        package = self.packages.${system}.rapid-gossip-sync-server.tender-stack.snapshotPruning or false;
+        overlay = overlaid.tender-stack.rapid-gossip-sync-server.tender-stack.snapshotPruning or false;
+      };
+      expected = {
+        package = true;
+        overlay = true;
+      };
+    };
   };
 
   allPortSpecs =

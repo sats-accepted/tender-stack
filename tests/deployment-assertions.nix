@@ -303,6 +303,91 @@ let
       (full "signet" + "[wallet_backend.rgs]\n" + peers)
       [ peersRefusal ]
     ];
+    testnet4RgsPruning = [
+      (wallet "testnet4" + "[wallet_backend.rgs.pruning]\nenable = false\n")
+      [ (testnet4Rgs "[wallet_backend.rgs.pruning]") ]
+    ];
+    rgsPruningDisabled = [
+      (
+        wallet "mutinynet"
+        + "[wallet_backend.rgs]\nenable = false\n[wallet_backend.rgs.pruning]\nenable = true\n"
+      )
+      [
+        "tender-stack.toml: [wallet_backend.rgs.pruning] is set while RGS is off: set wallet_backend.rgs.enable = true, or remove [wallet_backend.rgs.pruning]."
+      ]
+    ];
+    rgsPruningRegtestDefaultOff = [
+      (wallet "regtest" + "[wallet_backend.rgs.pruning]\nenable = true\nmax_channels = 10\n")
+      [
+        "tender-stack.toml: [wallet_backend.rgs.pruning] is set while RGS is off: set wallet_backend.rgs.enable = true, or remove [wallet_backend.rgs.pruning]."
+      ]
+    ];
+    rgsPruningPrivateNode = [
+      (head "private-node" "regtest" + "[wallet_backend.rgs.pruning]\nenable = true\n")
+      [ (walletOnly "private-node" "wallet_backend") ]
+    ];
+    rgsPruningMainnetNoLimit = [
+      (wallet "mainnet" + posix + "[wallet_backend.rgs.pruning]\nmax_channels = 0\nmax_nodes = 0\n")
+      [
+        "tender-stack.toml: wallet_backend.rgs.pruning is enabled without any limit: set max_channels (> 0), max_nodes (>= 2), or min_capacity_sats (> 0), or set wallet_backend.rgs.pruning.enable = false."
+      ]
+    ];
+    rgsPruningRegtestNoLimit = [
+      (
+        wallet "regtest"
+        + "[wallet_backend.rgs]\nenable = true\n"
+        + peers
+        + "[wallet_backend.rgs.pruning]\nenable = true\n"
+      )
+      [
+        "tender-stack.toml: wallet_backend.rgs.pruning is enabled without any limit: set max_channels (> 0), max_nodes (>= 2), or min_capacity_sats (> 0), or set wallet_backend.rgs.pruning.enable = false."
+      ]
+    ];
+    rgsPruningRegtestOmittedEnable = [
+      (
+        wallet "regtest"
+        + "[wallet_backend.rgs]\nenable = true\n"
+        + peers
+        + "[wallet_backend.rgs.pruning]\nmax_channels = 26000\n"
+      )
+      [
+        "tender-stack.toml: wallet_backend.rgs.pruning options are set on regtest, where pruning defaults off: set wallet_backend.rgs.pruning.enable = true to activate them, set enable = false explicitly, or remove [wallet_backend.rgs.pruning]."
+      ]
+    ];
+    rgsPruningPinnedExceedsMaxNodes = [
+      (
+        wallet "mutinynet"
+        + ''
+          [wallet_backend.rgs.pruning]
+          max_nodes = 2
+          pinned_nodes = [
+            "02${lib.fixedWidthString 64 "1" ""}",
+            "02${lib.fixedWidthString 64 "2" ""}",
+            "03${lib.fixedWidthString 64 "3" ""}"
+          ]
+        ''
+      )
+      [
+        "tender-stack.toml: wallet_backend.rgs.pruning.pinned_nodes lists 3 distinct nodes, exceeding wallet_backend.rgs.pruning.max_nodes (2): raise max_nodes (or set 0 for unbounded) or remove pinned_nodes entries."
+      ]
+    ];
+    rgsPruningDuplicatePinned = [
+      (
+        wallet "mutinynet"
+        + ''
+          [wallet_backend.rgs.pruning]
+          max_nodes = 2
+          pinned_nodes = [
+            "02${lib.fixedWidthString 64 "1" ""}",
+            "02${lib.fixedWidthString 64 "1" ""}",
+            "02${lib.fixedWidthString 64 "2" ""}"
+          ]
+        ''
+      )
+      [
+        "tender-stack.toml: wallet_backend.rgs.pruning.pinned_nodes contains duplicate public keys: keep each node public key at most once."
+      ]
+    ];
     walletPeers = [
       (wallet "regtest" + peerTable "")
       [
@@ -444,6 +529,25 @@ let
           + "[backup.encryption]\nenable = true\npassphrase_file = \"${moduleString}\"\n"
         )
         (wallet "regtest" + posix + encryption)
+      ];
+      rgsPruningMaxNodesOne = [
+        (wallet "mutinynet" + "[wallet_backend.rgs.pruning]\nmax_nodes = 1\n")
+        (wallet "mutinynet" + "[wallet_backend.rgs.pruning]\nmax_nodes = 2\n")
+      ];
+      rgsPruningMaxNodesTooLarge = [
+        (wallet "mutinynet" + "[wallet_backend.rgs.pruning]\nmax_nodes = 2147483648\n")
+        (wallet "mutinynet" + "[wallet_backend.rgs.pruning]\nmax_nodes = 2147483647\n")
+      ];
+      rgsPruningBadPubkey = [
+        (wallet "mutinynet" + "[wallet_backend.rgs.pruning]\npinned_nodes = [\"not-a-pubkey\"]\n")
+        (
+          wallet "mutinynet"
+          + "[wallet_backend.rgs.pruning]\npinned_nodes = [\"02${lib.fixedWidthString 64 "a" ""}\"]\n"
+        )
+      ];
+      rgsPruningHysteresisTooHigh = [
+        (wallet "mutinynet" + "[wallet_backend.rgs.pruning]\nhysteresis_bps = 10001\n")
+        (wallet "mutinynet" + "[wallet_backend.rgs.pruning]\nhysteresis_bps = 10000\n")
       ];
     };
 
@@ -1348,6 +1452,91 @@ let
         };
         timerPresent = true;
       };
+    };
+
+    testRgsPruningTable = {
+      expr =
+        let
+          pk1 = "02${lib.fixedWidthString 64 "a" ""}";
+          unboundedChannels = evalToml (
+            wallet "mainnet" + posix + "[wallet_backend.rgs.pruning]\nmax_channels = 0\n"
+          ) { };
+          unboundedNodes = evalToml (
+            wallet "mainnet" + posix + "[wallet_backend.rgs.pruning]\nmax_nodes = 0\n"
+          ) { };
+          disabledWithPins = evalToml (
+            wallet "mainnet"
+            + posix
+            + ''
+              [wallet_backend.rgs.pruning]
+              enable = false
+              pinned_nodes = ["${pk1}"]
+            ''
+          ) { };
+          customRegtest = evalToml (
+            wallet "regtest"
+            + "[wallet_backend.rgs]\nenable = true\n"
+            + peers
+            + ''
+              [wallet_backend.rgs.pruning]
+              enable = true
+              max_channels = 500
+              max_nodes = 200
+              min_capacity_sats = 50000
+              pinned_nodes = ["${pk1}"]
+              hysteresis_bps = 1500
+              disable_grace_secs = 3600
+            ''
+          ) { };
+          hostOverrides = evalToml (
+            wallet "mainnet" + posix + "[wallet_backend.rgs.pruning]\nmax_channels = 0\n"
+          ) { services.tender-stack.rgs.mainnet.pruning.maxChannels = 12000; };
+        in
+        {
+          unboundedChannelsFailing = failing unboundedChannels;
+          unboundedChannelsVal = unboundedChannels.services.tender-stack.rgs.mainnet.pruning.maxChannels;
+          unboundedChannelsKeepsMaxNodes =
+            unboundedChannels.services.tender-stack.rgs.mainnet.pruning.maxNodes;
+          unboundedNodesFailing = failing unboundedNodes;
+          unboundedNodesVal = unboundedNodes.services.tender-stack.rgs.mainnet.pruning.maxNodes;
+          unboundedNodesKeepsMaxChannels =
+            unboundedNodes.services.tender-stack.rgs.mainnet.pruning.maxChannels;
+          disabledFailing = failing disabledWithPins;
+          disabledEnable = disabledWithPins.services.tender-stack.rgs.mainnet.pruning.enable;
+          disabledEnvEmpty =
+            lib.filterAttrs (
+              k: _: lib.hasPrefix "RAPID_GOSSIP_SYNC_SERVER_PRUNE_" k
+            ) disabledWithPins.systemd.services.rgs-mainnet.environment == { };
+          customFailing = failing customRegtest;
+          customPruning = customRegtest.services.tender-stack.rgs.regtest.pruning;
+          hostOverrideVal = hostOverrides.services.tender-stack.rgs.mainnet.pruning.maxChannels;
+        };
+      expected =
+        let
+          pk1 = "02${lib.fixedWidthString 64 "a" ""}";
+        in
+        {
+          unboundedChannelsFailing = [ ];
+          unboundedChannelsVal = null;
+          unboundedChannelsKeepsMaxNodes = 6500;
+          unboundedNodesFailing = [ ];
+          unboundedNodesVal = null;
+          unboundedNodesKeepsMaxChannels = 26000;
+          disabledFailing = [ ];
+          disabledEnable = false;
+          disabledEnvEmpty = true;
+          customFailing = [ ];
+          customPruning = {
+            enable = true;
+            maxChannels = 500;
+            maxNodes = 200;
+            minCapacitySats = 50000;
+            pinnedNodes = [ pk1 ];
+            hysteresisBps = 1500;
+            disableGraceSecs = 3600;
+          };
+          hostOverrideVal = 12000;
+        };
     };
   };
 in

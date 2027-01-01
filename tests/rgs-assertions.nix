@@ -517,6 +517,251 @@ let
         s3PgNoListen = true;
       };
     };
+    testPruningDefaultsAndEnv = {
+      expr =
+        let
+          pk1 = "02${lib.fixedWidthString 64 "a" ""}";
+          pk2 = "03${lib.fixedWidthString 64 "b" ""}";
+          pruneEnv =
+            cfg: unit:
+            lib.filterAttrs (
+              k: _: lib.hasPrefix "RAPID_GOSSIP_SYNC_SERVER_PRUNE_" k
+            ) cfg.systemd.services.${unit}.environment;
+          mainnetCfg = evaluate { services.tender-stack.rgs.mainnet.enable = true; };
+          mutinynetCfg = evaluate { services.tender-stack.rgs.mutinynet.enable = true; };
+          regtestCfg = evaluate {
+            services.tender-stack.rgs.regtest = {
+              enable = true;
+              peers = [ "${pk1}@127.0.0.1:9735" ];
+            };
+          };
+          signetCfg = evaluate {
+            services.tender-stack.rgs.signet = {
+              enable = true;
+              peers = [ "${pk1}@127.0.0.1:9735" ];
+            };
+          };
+          customCfg = evaluate {
+            services.tender-stack.rgs.regtest = {
+              enable = true;
+              peers = [ "${pk1}@127.0.0.1:9735" ];
+              pruning = {
+                enable = true;
+                maxChannels = 100;
+                maxNodes = 50;
+                minCapacitySats = 100000;
+                pinnedNodes = [
+                  pk1
+                  pk2
+                ];
+                hysteresisBps = 1500;
+                disableGraceSecs = 3600;
+              };
+            };
+          };
+          optOutCfg = evaluate {
+            services.tender-stack.rgs.mainnet = {
+              enable = true;
+              pruning = {
+                enable = false;
+                minCapacitySats = 50000;
+                pinnedNodes = [ pk1 ];
+              };
+            };
+          };
+        in
+        {
+          mainnetPruning = mainnetCfg.services.tender-stack.rgs.mainnet.pruning;
+          mutinynetPruning = mutinynetCfg.services.tender-stack.rgs.mutinynet.pruning;
+          regtestPruning = regtestCfg.services.tender-stack.rgs.regtest.pruning;
+          signetPruning = signetCfg.services.tender-stack.rgs.signet.pruning;
+          mainnetEnv = pruneEnv mainnetCfg "rgs-mainnet";
+          mutinynetEnv = pruneEnv mutinynetCfg "rgs-mutinynet";
+          regtestEnv = pruneEnv regtestCfg "rgs-regtest";
+          signetEnv = pruneEnv signetCfg "rgs-signet";
+          customEnv = pruneEnv customCfg "rgs-regtest";
+          optOutEnv = pruneEnv optOutCfg "rgs-mainnet";
+          optOutFailing = map (a: a.message) (
+            lib.filter (
+              a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message
+            ) optOutCfg.assertions
+          );
+        };
+      expected =
+        let
+          pk1 = "02${lib.fixedWidthString 64 "a" ""}";
+          pk2 = "03${lib.fixedWidthString 64 "b" ""}";
+          defaultOn = {
+            enable = true;
+            maxChannels = 26000;
+            maxNodes = 6500;
+            minCapacitySats = 0;
+            pinnedNodes = [ ];
+            hysteresisBps = 2000;
+            disableGraceSecs = 86400;
+          };
+          defaultOff = {
+            enable = false;
+            maxChannels = null;
+            maxNodes = null;
+            minCapacitySats = 0;
+            pinnedNodes = [ ];
+            hysteresisBps = 2000;
+            disableGraceSecs = 86400;
+          };
+          defaultEnv = {
+            RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_CHANNELS = "26000";
+            RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_NODES = "6500";
+            RAPID_GOSSIP_SYNC_SERVER_PRUNE_HYSTERESIS_BPS = "2000";
+            RAPID_GOSSIP_SYNC_SERVER_PRUNE_DISABLE_GRACE_SECS = "86400";
+          };
+        in
+        {
+          mainnetPruning = defaultOn;
+          mutinynetPruning = defaultOn;
+          regtestPruning = defaultOff;
+          signetPruning = defaultOff;
+          mainnetEnv = defaultEnv;
+          mutinynetEnv = defaultEnv;
+          regtestEnv = { };
+          signetEnv = { };
+          customEnv = {
+            RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_CHANNELS = "100";
+            RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_NODES = "50";
+            RAPID_GOSSIP_SYNC_SERVER_PRUNE_MIN_CAPACITY_SATS = "100000";
+            RAPID_GOSSIP_SYNC_SERVER_PRUNE_PINNED_NODES = "${pk1},${pk2}";
+            RAPID_GOSSIP_SYNC_SERVER_PRUNE_HYSTERESIS_BPS = "1500";
+            RAPID_GOSSIP_SYNC_SERVER_PRUNE_DISABLE_GRACE_SECS = "3600";
+          };
+          optOutEnv = { };
+          optOutFailing = [ ];
+        };
+    };
+    testPruningAssertions = {
+      expr =
+        let
+          pk1 = "02${lib.fixedWidthString 64 "1" ""}";
+          pk2 = "02${lib.fixedWidthString 64 "2" ""}";
+          pk3 = "03${lib.fixedWidthString 64 "3" ""}";
+          msgs =
+            settings:
+            let
+              cfg = evaluate {
+                imports = [ settings ];
+                services.tender-stack.rgs.mutinynet.enable = true;
+              };
+            in
+            map (a: a.message) (
+              lib.filter (a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message) cfg.assertions
+            );
+        in
+        {
+          missingCapability = msgs { services.tender-stack.rgs.mutinynet.package = stand-in; };
+          missingCapabilityPruningOff = msgs {
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in;
+              pruning.enable = false;
+            };
+          };
+          noLimit = msgs {
+            services.tender-stack.rgs.mutinynet.pruning = {
+              maxChannels = null;
+              maxNodes = null;
+              minCapacitySats = 0;
+            };
+          };
+          minCapOnlyAllowed = msgs {
+            services.tender-stack.rgs.mutinynet.pruning = {
+              maxChannels = null;
+              maxNodes = null;
+              minCapacitySats = 100000;
+            };
+          };
+          pinnedExceedsMaxNodes = msgs {
+            services.tender-stack.rgs.mutinynet.pruning = {
+              maxNodes = 2;
+              pinnedNodes = [
+                pk1
+                pk2
+                pk3
+              ];
+            };
+          };
+          pinnedDuplicateOnly = msgs {
+            services.tender-stack.rgs.mutinynet.pruning = {
+              maxNodes = 2;
+              pinnedNodes = [
+                pk1
+                pk1
+                pk2
+              ];
+            };
+          };
+          pinnedEqualMaxNodesAllowed = msgs {
+            services.tender-stack.rgs.mutinynet.pruning = {
+              maxNodes = 2;
+              pinnedNodes = [
+                pk1
+                pk2
+              ];
+            };
+          };
+        };
+      expected = {
+        missingCapability = [
+          "services.tender-stack.rgs.mutinynet.package does not support snapshot pruning (missing passthru.tender-stack.snapshotPruning): use this flake's rapid-gossip-sync-server package; setting services.tender-stack.rgs.mutinynet.pruning.enable = false is safe only if this host has never published pruned snapshots (otherwise follow the rollback procedure in specs/architecture.md)."
+        ];
+        missingCapabilityPruningOff = [ ];
+        noLimit = [
+          "services.tender-stack.rgs.mutinynet.pruning.enable is true without any pruning limit: set maxChannels, maxNodes, or minCapacitySats > 0, or set services.tender-stack.rgs.mutinynet.pruning.enable = false."
+        ];
+        minCapOnlyAllowed = [ ];
+        pinnedExceedsMaxNodes = [
+          "services.tender-stack.rgs.mutinynet.pruning.pinnedNodes lists 3 distinct nodes, exceeding services.tender-stack.rgs.mutinynet.pruning.maxNodes (2): raise maxNodes or remove pinnedNodes entries."
+        ];
+        pinnedDuplicateOnly = [
+          "services.tender-stack.rgs.mutinynet.pruning.pinnedNodes contains duplicate public keys: keep each node public key at most once."
+        ];
+        pinnedEqualMaxNodesAllowed = [ ];
+      };
+    };
+    testPruningTypes = {
+      expr =
+        let
+          admits =
+            pruning:
+            (builtins.tryEval (
+              let
+                x =
+                  (evaluate {
+                    services.tender-stack.rgs.mutinynet = {
+                      enable = true;
+                      inherit pruning;
+                    };
+                  }).services.tender-stack.rgs.mutinynet.pruning;
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        map admits [
+          { }
+          { maxChannels = 0; }
+          { maxNodes = 1; }
+          { maxNodes = 2147483648; }
+          { hysteresisBps = 10001; }
+          { pinnedNodes = [ "04${lib.fixedWidthString 64 "a" ""}" ]; }
+          { pinnedNodes = [ "02${lib.fixedWidthString 63 "a" ""}" ]; }
+        ];
+      expected = [
+        true
+        false
+        false
+        false
+        false
+        false
+        false
+      ];
+    };
   };
   ipv6Conf = lib.last (
     lib.splitString " "

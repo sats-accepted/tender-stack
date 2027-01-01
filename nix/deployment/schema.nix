@@ -115,6 +115,15 @@ in
       rgs = defaultedTable {
         enable = nullable types.bool;
         peers = nullable service.rgs.regtest.peers.type;
+        pruning = optionalTable {
+          enable = nullable types.bool;
+          max_channels = nullable types.ints.unsigned;
+          max_nodes = nullable (types.either (types.enum [ 0 ]) (types.ints.between 2 2147483647));
+          min_capacity_sats = nullable types.ints.unsigned;
+          pinned_nodes = nullable service.rgs.regtest.pruning.pinnedNodes.type;
+          hysteresis_bps = nullable service.rgs.regtest.pruning.hysteresisBps.type;
+          disable_grace_secs = nullable service.rgs.regtest.pruning.disableGraceSecs.type;
+        };
       };
     };
 
@@ -197,7 +206,45 @@ in
 
       rgsEnable = d.wallet_backend.rgs.enable or null;
       rgsPeers = d.wallet_backend.rgs.peers or null;
+      rgsPruning = d.wallet_backend.rgs.pruning or null;
       rgsOff = rgsEnable == false || (rgsEnable == null && (network == "regtest" || network == "signet"));
+      rgsPruningOpts = if network != "testnet4" then service.rgs.${network}.pruning else null;
+      pruningDefaultOn = rgsPruningOpts != null && rgsPruningOpts.enable.default;
+      pruningEnable =
+        if rgsPruning != null && rgsPruning.enable != null then rgsPruning.enable else pruningDefaultOn;
+      pruningMaxChannels =
+        if rgsPruning != null && rgsPruning.max_channels != null then
+          (if rgsPruning.max_channels == 0 then null else rgsPruning.max_channels)
+        else if rgsPruningOpts != null then
+          rgsPruningOpts.maxChannels.default
+        else
+          null;
+      pruningMaxNodes =
+        if rgsPruning != null && rgsPruning.max_nodes != null then
+          (if rgsPruning.max_nodes == 0 then null else rgsPruning.max_nodes)
+        else if rgsPruningOpts != null then
+          rgsPruningOpts.maxNodes.default
+        else
+          null;
+      pruningMinCap =
+        if rgsPruning != null && rgsPruning.min_capacity_sats != null then
+          rgsPruning.min_capacity_sats
+        else
+          0;
+      pruningPinned =
+        if rgsPruning != null && rgsPruning.pinned_nodes != null then rgsPruning.pinned_nodes else [ ];
+      uniquePruningPinned = lib.unique pruningPinned;
+      pruningHasKeys =
+        rgsPruning != null
+        && (
+          rgsPruning.max_channels != null
+          || rgsPruning.max_nodes != null
+          || rgsPruning.min_capacity_sats != null
+          || rgsPruning.pinned_nodes != null
+          || rgsPruning.hysteresis_bps != null
+          || rgsPruning.disable_grace_secs != null
+        );
+      pruningOn = !isNode && network != "testnet4" && !rgsOff && rgsPruning != null && pruningEnable;
 
       acmeOn = (d.proxy.enable or false) && d.proxy.acme.enable;
       email = d.proxy.acme.email or null;
@@ -315,6 +362,33 @@ in
     ++
       rule (network != "testnet4" && rgsPeers != null && rgsOff)
         "wallet_backend.rgs.peers is set while RGS is off: set wallet_backend.rgs.enable = true, or remove peers."
+    ++
+      rule (!isNode && network == "testnet4" && rgsPruning != null)
+        "[wallet_backend.rgs.pruning] is not allowed with network = \"testnet4\", which RGS does not serve: remove it."
+    ++
+      rule (!isNode && network != "testnet4" && rgsPruning != null && rgsOff)
+        "[wallet_backend.rgs.pruning] is set while RGS is off: set wallet_backend.rgs.enable = true, or remove [wallet_backend.rgs.pruning]."
+    ++
+      rule
+        (
+          !isNode
+          && network != "testnet4"
+          && !rgsOff
+          && rgsPruning != null
+          && rgsPruning.enable == null
+          && !pruningDefaultOn
+          && pruningHasKeys
+        )
+        "wallet_backend.rgs.pruning options are set on ${network}, where pruning defaults off: set wallet_backend.rgs.pruning.enable = true to activate them, set enable = false explicitly, or remove [wallet_backend.rgs.pruning]."
+    ++
+      rule (pruningOn && pruningMaxChannels == null && pruningMaxNodes == null && pruningMinCap == 0)
+        "wallet_backend.rgs.pruning is enabled without any limit: set max_channels (> 0), max_nodes (>= 2), or min_capacity_sats (> 0), or set wallet_backend.rgs.pruning.enable = false."
+    ++
+      rule (pruningOn && pruningMaxNodes != null && builtins.length uniquePruningPinned > pruningMaxNodes)
+        "wallet_backend.rgs.pruning.pinned_nodes lists ${toString (builtins.length uniquePruningPinned)} distinct nodes, exceeding wallet_backend.rgs.pruning.max_nodes (${toString pruningMaxNodes}): raise max_nodes (or set 0 for unbounded) or remove pinned_nodes entries."
+    ++
+      rule (pruningOn && builtins.length pruningPinned != builtins.length uniquePruningPinned)
+        "wallet_backend.rgs.pruning.pinned_nodes contains duplicate public keys: keep each node public key at most once."
     ++
       rule (network == "mainnet" && isWallet && backup == null)
         "network = \"mainnet\" with profile = \"wallet-backend\" requires [backup] in tender-stack.toml because losing a mainnet VSS database loses every client's encrypted Lightning state: configure [backup] with directory (or type = \"s3\"), or set [backup] acknowledge_no_backup = true only for disposable test setups."
