@@ -59,12 +59,16 @@ never force-pushed, and pushes are the maintainer's.
 `cargo-deny` checks; runs without Nix evaluation, package builds, or
 NixOS VM tests), run by `.githooks/pre-commit` (installed when entering
 the dev shell; falls back to `nix develop` if a required tool is missing
-from `PATH`). `nix flake check` runs fast non-VM checks
-(`checks.<system>.*`), while NixOS VM tests live under
-`nixosTests.<system>.*`. `just check` is the full validation (every
-flake check, NixOS VM test, package, and devShell for the current
-system, run in parallel via `nix-fast-build` with bounded memory and
-concurrency; extra flags forward to `nix-fast-build`) and merge gate. `just cve-scan` scans a
+from `PATH`). `nix flake check` runs fast non-VM checks (`checks.<system>.*`), while NixOS
+VM tests live under `nixosTests.<system>.*`. `just check` runs every non-VM
+flake check, package, and devShell for the current system in parallel via
+`nix-fast-build` (bounded memory and concurrency; extra flags forward to
+`nix-fast-build`). `just test-vm <name>` runs a single NixOS VM test while
+iterating, and `just test-vms` runs every NixOS VM test in parallel via
+`nix-fast-build`. `just check` and `just test-vms` on the final branch commit
+together are the merge gate. `just warm` pins GC roots under `.gcroots/` for
+the devShell and crane dependency closures so Nix GC keeps them warm.
+`just cve-scan` scans a
 representative host closure with `vulnix`, and `just cargo-audit` audits
 `tools/Cargo.lock` and every shipped Rust service `Cargo.lock` with
 `cargo-audit`. Use `nix develop -c <command>` if not already in the dev shell.

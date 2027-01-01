@@ -36,13 +36,16 @@ pre-commit:
     cargo test --manifest-path tools/Cargo.toml --workspace --locked
     cargo deny --manifest-path tools/Cargo.toml --config tools/deny.toml --locked --offline check bans licenses sources
 
-# Every flake check, NixOS VM test, package, and devShell; full validation and merge gate; flags go to nix-fast-build
+[private]
 [positional-arguments]
-check *args:
+_fast-build selector_all selector_sys *args:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    system=$(nix config show system)
+    selector_all=$1
+    selector_sys=$2
+    shift 2
+
     has_target=false
     has_select=false
     has_systems=false
@@ -59,9 +62,9 @@ check *args:
         target_args+=(--flake .)
         if ! "$has_select"; then
             if "$has_systems"; then
-                target_args+=(--select 'f: { inherit (f.outputs) checks nixosTests packages devShells; }')
+                target_args+=(--select "$selector_all")
             else
-                target_args+=(--select "f: { checks = f.outputs.checks.\"${system}\"; nixosTests = f.outputs.nixosTests.\"${system}\"; packages = f.outputs.packages.\"${system}\"; devShells = f.outputs.devShells.\"${system}\"; }")
+                target_args+=(--select "$selector_sys")
             fi
         fi
     fi
@@ -71,14 +74,66 @@ check *args:
         cmd=(nix run --inputs-from . nixpkgs#nix-fast-build --)
     fi
 
+    # nix-fast-build puts temp GC roots under TMPDIR; keep TMPDIR on the shared workspace filesystem
+    # so a host nix-daemon sees live roots when running inside a private-/tmp sandbox.
+    nfb_tmp=""
+    if [ -e .git ]; then
+        git_common=$(git rev-parse --path-format=absolute --git-common-dir)
+        nfb_tmp=$(mktemp -d "${git_common}/nfb.XXXXXX")
+        trap 'rm -rf "$nfb_tmp"' EXIT
+        export TMPDIR="$nfb_tmp"
+    fi
+
     # Cap eval memory (6 * 3072 MiB = 18 GiB) and builds (2 workers * 1 nix job = 2) to avoid OOM.
-    exec "${cmd[@]}" \
+    "${cmd[@]}" \
         "${target_args[@]}" \
         --eval-workers 6 \
         --eval-max-memory-size 3072 \
         --max-jobs 2 \
         --option max-jobs 1 \
         "$@"
+
+# Fast non-VM flake checks, packages, and devShells via nix-fast-build; flags go to nix-fast-build
+[positional-arguments]
+check *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    system=$(nix config show system)
+    exec just _fast-build \
+        'f: { inherit (f.outputs) checks packages devShells; }' \
+        "f: { checks = f.outputs.checks.\"${system}\"; packages = f.outputs.packages.\"${system}\"; devShells = f.outputs.devShells.\"${system}\"; }" \
+        "$@"
+
+# Every NixOS VM test via nix-fast-build; flags go to nix-fast-build
+[positional-arguments]
+test-vms *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    system=$(nix config show system)
+    exec just _fast-build \
+        'f: { inherit (f.outputs) nixosTests; }' \
+        "f: { nixosTests = f.outputs.nixosTests.\"${system}\"; }" \
+        "$@"
+
+# Run a single NixOS VM test by name (e.g. `just test-vm proxy`); extra flags go to `nix build`
+[positional-arguments]
+test-vm name *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name=$1
+    shift
+    system=$(nix config show system)
+    exec nix build --no-link --print-build-logs ".#nixosTests.${system}.${name}" "$@"
+
+# Pin GC roots under .gcroots/ for the devShell and crane dependency closures so Nix GC keeps them warm
+warm:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    system=$(nix config show system)
+    mkdir -p .gcroots
+    nix build --out-link .gcroots/devShell ".#devShells.${system}.default"
+    nix build --out-link .gcroots/tender-stack-deps ".#packages.${system}.tender-stack.cargoArtifacts"
+    nix build --out-link .gcroots/tender-stack-vendor ".#packages.${system}.tender-stack.cargoVendorDir"
 
 # Format the tracked Nix files
 fmt:
