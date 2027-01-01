@@ -13,6 +13,7 @@ let
     escapeShellArg
     getExe'
     hasSuffix
+    mapAttrsToList
     match
     mkDefault
     mkEnableOption
@@ -21,6 +22,7 @@ let
     optional
     optionalAttrs
     optionalString
+    optionals
     toLower
     types
     unique
@@ -133,6 +135,25 @@ let
         exit 1
       fi
     fi
+
+    ${wg.routeOverlapGuardFn}
+    route_conflicts=0
+    check_route_overlap \
+      "tender-stack-relay-client-wg" \
+      "tunnel address" \
+      ${escapeShellArg cfg.address} \
+      "" \
+      "services.tender-stack.relay-client.address and the relay's services.tender-stack.relay.tunnels.<name>.address (plus services.tender-stack.proxy.bindAddresses and proxyProtocol.bindAddresses if used)"
+    check_route_overlap \
+      "tender-stack-relay-client-wg" \
+      "peer address" \
+      ${escapeShellArg cfg.serverAddress} \
+      "" \
+      "services.tender-stack.relay-client.serverAddress, the relay's services.tender-stack.relay.tunnel.address, and serverAddress on every other origin of that relay (plus services.tender-stack.proxy.proxyProtocol.trustedProxies if used)"
+    if [ "$route_conflicts" -gt 0 ]; then
+      exit 1
+    fi
+
     created=0
     cleanup() {
       if [ "$created" -eq 1 ]; then
@@ -407,10 +428,16 @@ in
         tender-stack-relay-client-wg = {
           description = "WireGuard tunnel interface for tender-stack relay client (${cfg.interface})";
           after = [
-            "network-pre.target"
+            "network-online.target"
             "nftables.service"
           ]
+          ++ optionals (!(config.networking.useNetworkd or false)) (
+            mapAttrsToList (n: i: "network-addresses-${i.name or n}.service") (
+              config.networking.interfaces or { }
+            )
+          )
           ++ optional autoKey "tender-stack-relay-client-key.service";
+          wants = [ "network-online.target" ];
           requires = [
             "nftables.service"
           ]

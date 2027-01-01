@@ -29,6 +29,7 @@ let
     optional
     optionalAttrs
     optionalString
+    optionals
     replaceStrings
     toLower
     types
@@ -428,6 +429,27 @@ let
         exit 1
       fi
     fi
+
+    ${wg.routeOverlapGuardFn}
+    route_conflicts=0
+    check_route_overlap \
+      "tender-stack-relay-wg" \
+      "tunnel address" \
+      ${escapeShellArg cfg.tunnel.address} \
+      "" \
+      "services.tender-stack.relay.tunnel.address (and each origin's services.tender-stack.relay-client.serverAddress, plus services.tender-stack.proxy.proxyProtocol.trustedProxies if used)"
+    ${concatMapStringsSep "\n    " (t: ''
+      check_route_overlap \
+        "tender-stack-relay-wg" \
+        ${escapeShellArg "tunnel ${t.name} peer address"} \
+        ${escapeShellArg t.address} \
+        ${escapeShellArg " (note: relay nftables output drop rules block off-tunnel traffic to ${t.address} until rebuilt)"} \
+        ${escapeShellArg "services.tender-stack.relay.tunnels.${t.name}.address and that origin's services.tender-stack.relay-client.address (plus that origin's services.tender-stack.proxy.bindAddresses and proxyProtocol.bindAddresses if used)"}
+    '') tunnelList}
+    if [ "$route_conflicts" -gt 0 ]; then
+      exit 1
+    fi
+
     created=0
     cleanup() {
       if [ "$created" -eq 1 ]; then
@@ -639,10 +661,16 @@ in
         tender-stack-relay-wg = {
           description = "WireGuard tunnel interface for tender-stack relay (${cfg.tunnel.interface})";
           after = [
-            "network-pre.target"
+            "network-online.target"
             "nftables.service"
           ]
+          ++ optionals (!(config.networking.useNetworkd or false)) (
+            mapAttrsToList (n: i: "network-addresses-${i.name or n}.service") (
+              config.networking.interfaces or { }
+            )
+          )
           ++ optional autoKey "tender-stack-relay-key.service";
+          wants = [ "network-online.target" ];
           requires = [
             "nftables.service"
           ]

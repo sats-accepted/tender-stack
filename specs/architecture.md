@@ -274,7 +274,31 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
     want) and verify via `nft list table` that their isolation table referencing
     the tunnel interface is loaded before bringing up the link, so neither a
     failed start nor a failed `nftables.service` reload brings up an unfiltered
-    tunnel.
+    tunnel. Both WireGuard units order after `network-online.target` (with
+    `wants = [ "network-online.target" ]`) plus any scripted
+    `network-addresses-<iface>.service` units when `networking.useNetworkd` is
+    false so scripted static LAN and VPC routes are installed before pre-flight
+    checks run at boot (`systemd-networkd` and `NetworkManager` wait-online
+    ordering is wired through `network-online.target`, while `dhcpcd` caveats
+    are noted under Failure modes). Before creating the WireGuard link, both
+    units check every configured local and peer tunnel IPv4 address via
+    `ip -4 -j route get` (and `ip -4 -j route show table <table> match` when a
+    unicast match has no gateway or a `local` match reports `lo`), reporting
+    every conflict and refusing startup before link creation if any address is
+    already assigned locally, matches the next-hop gateway of the route
+    selected for that address (such as an `onlink` default gateway), hits a
+    non-unicast route such as broadcast, matches a non-default on-link route
+    without a gateway on another interface, cannot be classified (for example
+    `ip -4 -j route show` exits non-zero or returns no matching route), or
+    fails `ip` with an unexpected error or unparseable output.
+    Unreachable/no-route hosts (RTNETLINK exit `2`
+    for `Network is unreachable`, `No route to host`, `Invalid argument`, or
+    `Permission denied`), gateway-backed routes whose next hop differs from the
+    tunnel address (IPv4 `gateway` or RFC 5549 `via.host`, so corporate or VPC
+    hosts routing a broad RFC 1918 aggregate via an upstream router can still
+    carve out `/32` tunnel endpoints), and gateway-less `default`, `0.0.0.0/1`,
+    or `128.0.0.0/1` routes (point-to-point PPPoE and full-tunnel or
+    split-default VPN links) are permitted.
 - **Unit sandboxing and resolver masking (`nix/hardening.nix`,
   `nix/resolver-mask.nix`).** Service units inherit `nix/hardening.nix`
   (`ProtectSystem=strict`, `ProtectProc=invisible`, `ProcSubset=pid`,
@@ -564,7 +588,21 @@ network before starting any `vss-server-<net>`.
   handshake (up to 180 s plus `persistentKeepalive`, or immediately on
   restarting `tender-stack-relay-client-wg`). Interface options require a `wg`
   prefix, setup and teardown refuse to replace a pre-existing link without the
-  unit's interface alias, and evaluation rejects naming a relay
+  unit's interface alias, setup runs the pre-flight route-overlap guard before
+  link creation (cold-boot ordering is verified for scripted static
+  non-gateway interfaces when the device is present at boot, while
+  `systemd-networkd` and `NetworkManager` cold-boot overlap refusal remains
+  inferred; under `dhcpcd`, `networking.dhcpcd.wait` defaults to `"any"` and
+  can release `network-online.target` on IPv6 before an IPv4 lease arrives;
+  setting `networking.dhcpcd.wait = "ipv4"` mitigates single-NIC dual-stack
+  races, though not multi-NIC leases; hotplugged NICs, late-starting VPN or
+  container interfaces such as `wg-quick`, Tailscale, or container bridges, and
+  dynamic post-boot route changes such as DHCP renewals are checked on the next
+  WireGuard unit restart; on an origin whose `proxy.bindAddresses` includes the
+  tunnel address, a refused `tender-stack-relay-client-wg` also prevents
+  `nginx.service` from starting after `proxy-await-binds` times out at 60 s,
+  leaving its LAN and loopback listeners down until resolved), and evaluation
+  rejects naming a relay
   `firewall.interfaces` NIC, an existing `networking.interfaces`,
   `networking.wireguard.interfaces`, `networking.wg-quick.interfaces`, or
   `systemd.network.netdevs` entry, an origin `endpoint` matching inner tunnel
@@ -576,9 +614,10 @@ network before starting any `vss-server-<net>`.
   keep `ldk-server` bound to `0.0.0.0` (filtering via `firewall.interfaces`)
   rather than binding the tunnel IP directly. On origins whose `endpoint` uses
   a DNS hostname, `tender-stack-relay-client-wg` brings up the interface and
-  peer immediately without blocking boot or switches, while a separate
-  `Type=simple` `tender-stack-relay-client-endpoint` unit resolves the hostname
-  after `network-online.target` and retries indefinitely via systemd
+  peer once `network-online.target` settles without running DNS resolution (so
+  DNS outages do not hang `nixos-rebuild switch` or block startup), while a
+  separate `Type=simple` `tender-stack-relay-client-endpoint` unit resolves the
+  hostname after `network-online.target` and retries indefinitely via systemd
   (`RestartSec=30`, `StartLimitIntervalSec=0`) on both transient and permanent
   DNS failures (since `wg`'s `WG_ENDPOINT_RESOLUTION_RETRIES` stops on
   `EAI_NONAME`, `EAI_FAIL`, and `EAI_NODATA`), re-resolving every
