@@ -21,6 +21,7 @@ on:
       - 'flake.lock'
   schedule:
     - cron: '17 3 * * *'
+    - cron: '47 3 * * 0'
   workflow_dispatch:
 
 permissions:
@@ -33,6 +34,7 @@ concurrency:
 jobs:
   audit:
     name: Flake and tools supply-chain audit
+    if: github.event_name != 'schedule' || github.event.schedule == '17 3 * * *'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -61,7 +63,7 @@ jobs:
 
   upstream-audit:
     name: Upstream service lockfile audit (non-blocking)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 3 * * *') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -115,3 +117,52 @@ jobs:
           done < "$manifest"
 
           cat "$details" >> "$GITHUB_STEP_SUMMARY"
+
+  vulnix:
+    name: NixOS closure CVE scan (non-blocking)
+    if: (github.event_name == 'schedule' && github.event.schedule == '47 3 * * 0') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Setup Cachix
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: sats-accepted
+          authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+
+      - name: Scan cve-scan NixOS closure with vulnix
+        run: |
+          set -euo pipefail
+          toplevel=$(nix build --no-link --print-out-paths .#nixosConfigurations.cve-scan.config.system.build.toplevel)
+          out=$(mktemp)
+          trap 'rm -f "$out"' EXIT
+          rc=0
+          nix develop -c vulnix --closure "$toplevel" > "$out" 2>&1 || rc=$?
+          cat "$out"
+          {
+            echo "## NixOS closure vulnix summary"
+            echo ""
+            if [ "$rc" -eq 0 ]; then
+              echo "Status: clean"
+            elif [ "$rc" -eq 2 ]; then
+              echo "Status: findings (exit 2, non-blocking)"
+            else
+              echo "Status: scan error (exit $rc)"
+            fi
+            echo ""
+            echo "<details><summary>vulnix output</summary>"
+            echo ""
+            echo '```'
+            cat "$out"
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+            exit "$rc"
+          fi

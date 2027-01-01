@@ -1,0 +1,81 @@
+name: NixOS VM tests
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'nix/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'templates/**'
+      - 'skills/**'
+      - '.github/workflows/nixos-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  nixos-tests:
+    name: NixOS VM tests (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            system-features = nixos-test benchmark big-parallel kvm
+
+      - name: Setup Cachix
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: sats-accepted
+          authToken: '${{ secrets.CACHIX_AUTH_TOKEN }}'
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run NixOS VM tests
+        env:
+          SHARD: ${{ strategy.job-index }}
+          SHARD_COUNT: ${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          all_tests=$(nix eval .#nixosTests.x86_64-linux --apply builtins.attrNames --json)
+          mapfile -t tests < <(
+            printf '%s\n' "$all_tests" \
+              | jq -r --argjson shard "$SHARD" --argjson count "$SHARD_COUNT" \
+                  'to_entries[] | select(.key % $count == $shard) | .value'
+          )
+          wait "$!"
+          echo "Shard ${SHARD}/${SHARD_COUNT} (${#tests[@]} tests): ${tests[*]:-}"
+          status=0
+          for name in "${tests[@]}"; do
+            echo "::group::$name"
+            if ! nix build ".#nixosTests.x86_64-linux.$name" --print-build-logs --no-link; then
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
