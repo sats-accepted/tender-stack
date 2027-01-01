@@ -790,6 +790,7 @@ let
         "relay-client"
         "rgs"
         "regtest"
+        "reservedPorts"
         "security"
         "vss-server"
         "useVersionLockedPkgs"
@@ -1472,6 +1473,23 @@ let
         sort -n "$ports_file" >&2
         exit 1
       fi
+
+      reserved_spec=${
+        lib.escapeShellArg allNetworks.config.boot.kernel.sysctl."net.ipv4.ip_local_reserved_ports"
+      }
+      expanded_reserved=$(mktemp)
+      IFS=',' read -ra tokens <<< "$reserved_spec"
+      for token in "''${tokens[@]}"; do
+        if [[ $token == *-* ]]; then
+          seq "''${token%-*}" "''${token#*-}" >> "$expanded_reserved"
+        else
+          echo "$token" >> "$expanded_reserved"
+        fi
+      done
+      # Exclude bitcoind-*-onion (not bound because -listenonion=0).
+      expected_reserved=$(mktemp)
+      awk '$2 !~ /-onion$/ { print $1 }' "$ports_file" | sort -nu > "$expected_reserved"
+      sort -nu "$expanded_reserved" | diff -u "$expected_reserved" -
 
       if grep -qF 'system = "x86_64-linux"' ${../templates/default/flake.nix}; then
         echo "templates/default/flake.nix still hardcodes x86_64-linux" >&2

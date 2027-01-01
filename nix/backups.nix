@@ -43,6 +43,7 @@ let
 in
 {
   key = "tender-stack#backups";
+  imports = [ ./reserved-ports.nix ];
 
   options.services.tender-stack.internal = {
     backupDirectories = mkOption {

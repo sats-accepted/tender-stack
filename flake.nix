@@ -471,6 +471,14 @@
             module = self.nixosModules.security;
           };
 
+          reserved-ports-assertions = import ./tests/reserved-ports-assertions.nix {
+            inherit pkgs;
+            defaultModule = self.nixosModules.default;
+            bitcoindModule = self.nixosModules.bitcoind;
+            rgsModule = self.nixosModules.rgs;
+            relayModule = self.nixosModules.relay;
+          };
+
           profiles-assertions = import ./tests/profiles-assertions.nix {
             inherit pkgs;
             module = self.nixosModules.default;

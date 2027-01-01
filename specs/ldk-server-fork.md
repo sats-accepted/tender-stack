@@ -429,8 +429,11 @@ holds `<ldk-network>/ldk_node_data.sqlite`, `tls.crt`, `tls.key`,
 - P2P listens on `bindAddress` (default `127.0.0.1`) using plain Noise over
   TCP and opens `port` only on `firewall.interfaces`. Default P2P (`39735`,
   `49735`, `59735`) and gRPC (`33536`, `43536`, `53536`) ports overlap
-  Linux's default ephemeral range (`32768-60999`), so reserve them in
-  `net.ipv4.ip_local_reserved_ports` or override them.
+  Linux's default ephemeral range (`32768-60999`); `nix/reserved-ports.nix`
+  reserves every enabled service's unprivileged listening ports in
+  `net.ipv4.ip_local_reserved_ports` by default (opt out via
+  `services.tender-stack.reservedPorts.enable = false` or override the ports or
+  sysctl directly).
 
 ## Rejected alternatives
 

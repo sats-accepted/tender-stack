@@ -37,6 +37,7 @@
         "dev/tty/ldisc_autoload": "0",
         "kernel/kptr_restrict": "2",
         "kernel/dmesg_restrict": "1",
+        "net/ipv4/ip_local_reserved_ports": "3002,13536,18080,18443,19735",
     }
 
     start_all()

@@ -229,6 +229,12 @@ channel. On `wallet-backend`, it only waits for the chain to sync.
 - `packages.<system>.tender-stack`, also the default package, is the `tender-stack` command:
   `init`, `bootstrap`, `status`, `utxo-pool` and `skill`
   ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.md)).
+- `services.tender-stack.reservedPorts.enable` defaults to `true`, reserving
+  every enabled service's unprivileged (`>= 1024`) listening ports in
+  `boot.kernel.sysctl."net.ipv4.ip_local_reserved_ports"` via `mkDefault`.
+  Hosts that previously configured `net.ipv4.ip_local_reserved_ports` by hand
+  replace the whole generated list; remove the manual sysctl or move any extra
+  ports into `services.tender-stack.reservedPorts.extraPorts`.
 - `services.tender-stack.useVersionLockedPkgs` defaults to `true`, which makes this
   flake's pinned `packages.<system>` each module's default `package`. Set it
   to `false` to build the default service packages from the host's `pkgs`.

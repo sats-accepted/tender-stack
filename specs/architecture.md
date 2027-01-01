@@ -114,10 +114,21 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
   IPv6-only and refuse IPv4. `bitcoind` and `proxy` therefore collapse
   wildcards per address family. Default ports inside Linux's `32768-60999`
   ephemeral range (`bitcoind` mutinynet, testnet4, and signet RPC and P2P
-  ports, plus `vss-server`, `fulcrum`, and `rgs` defaults) risk collisions.
-  Because `bitcoind` `rpc.port` (`38332`, `48332`, `58332`) is read-only, hosts
-  can only reserve those RPC ports in `net.ipv4.ip_local_reserved_ports`. Other
-  ephemeral-range ports can be reserved or overridden.
+  ports, plus `vss-server`, `fulcrum`, `rgs`, `ldk-server`, and `relay`
+  defaults) would otherwise risk ephemeral collisions. Every service module
+  imports `nix/reserved-ports.nix` (via `nix/backups.nix`), which collects all
+  unprivileged (`>= 1024`) listening ports of enabled `services.tender-stack.*`
+  services (plus `services.tender-stack.reservedPorts.extraPorts`), sorts,
+  deduplicates, collapses contiguous runs (e.g. `38332-38333`), and writes
+  `boot.kernel.sysctl."net.ipv4.ip_local_reserved_ports"` with `mkDefault`
+  whenever the set is non-empty and `services.tender-stack.reservedPorts.enable`
+  is `true` (default). Linux applies `net.ipv4.ip_local_reserved_ports` to both
+  IPv4 and IPv6 TCP/UDP ephemeral port allocation while permitting explicit
+  binds. Setting `services.tender-stack.reservedPorts.enable = false` opts out
+  (evaluation rejects non-empty `extraPorts` while disabled), and an explicit
+  host `boot.kernel.sysctl."net.ipv4.ip_local_reserved_ports"` replaces the
+  entire generated list without conflict (hosts migrating from manual sysctl
+  entries should remove them or move extra ports to `reservedPorts.extraPorts`).
 - **Package provenance (`nix/packages-option.nix`).**
   `services.tender-stack.useVersionLockedPkgs` defaults to `true`, using this flake's
   pinned `packages.<system>`. Setting it to `false` builds default service
