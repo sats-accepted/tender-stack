@@ -1,4 +1,4 @@
-# Spec: specs/architecture.md: RGS on regtest, taking public channel gossip from CLN nodes, writing v2 snapshots, and exercising snapshot pruning, delta re-entry, toggle-off drain, and status/Prometheus metrics.
+# Spec: specs/architecture.md: RGS on regtest, taking public channel gossip from CLN nodes, writing dual unpruned and pruned v2 snapshots, and exercising freshness grace, delta re-entry, toggle-off cleanup, pairing, and Prometheus metrics.
 { module, statusModule }:
 let
   # Test-only node secrets; ids from `lightning-hsmtool getnodeid`.
@@ -66,7 +66,7 @@ in
           maxNodes = 2;
           pinnedNodes = [ nodes.bob.id ];
         };
-        pruningDrain.configuration.services.tender-stack.rgs.regtest.pruning = {
+        pruningDisabled.configuration.services.tender-stack.rgs.regtest.pruning = {
           enable = false;
           maxChannels = 1;
           maxNodes = 2;
@@ -126,6 +126,7 @@ in
 
   testScript = ''
     import json
+    import shlex
     import time
 
     def cli(node, command):
@@ -176,6 +177,7 @@ in
     assert (
         unpruned_stats["pruning_enabled"] is False
         and unpruned_stats["drain_active"] is False
+        and unpruned_stats["dual_endpoints"] is False
         and unpruned_stats["candidate_channels"] == 1
         and unpruned_stats["kept_channels"] == 1
         and unpruned_stats["max_channels"] is None
@@ -240,10 +242,39 @@ in
     server.wait_for_open_port(18011)
     server.succeed(f"curl -sSf {http}/0 | cmp - {full}")
     server.succeed(f"curl -sSf -o /dev/null {http}/{reference}")
-    for path in ["/snapshot/v2/1", "/snapshot/v2/0.bin", "/snapshot/0", "/"]:
+    for path in [
+        "/snapshot/v2/1",
+        "/snapshot/v2/0.bin",
+        "/snapshot/v2/pruned/0",
+        "/snapshot/v2/pruned/0.bin",
+        "/snapshot/v2/pruned/",
+        "/snapshot/v2/pruned/pruned/0",
+        "/snapshot/0",
+        "/",
+    ]:
         code = server.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' http://127.0.0.1:18011{path}")
         assert code == "404", (path, code)
     server.wait_until_succeeds("journalctl -u rgs-regtest-http | grep -q '\"GET /snapshot/v2/0 HTTP/1.1\" 200'")
+    base_pairing_text = server.succeed("tender-stack status --pairing")
+    assert (
+        f"RGS_URL={http}" in base_pairing_text
+        and "RGS_PRUNED_URL=" not in base_pairing_text
+        and "# Note: RGS_PRUNED_URL" not in base_pairing_text
+    ), base_pairing_text
+    base_pairing_json = json.loads(server.succeed("tender-stack status --pairing --json"))
+    assert base_pairing_json["pairing"] == [
+        {
+            "network": "regtest",
+            "esplora": None,
+            "vss": None,
+            "rgs": http,
+            "rgs_pruned": None,
+            "lsp_address": None,
+            "lsp_node_id": None,
+            "lsp_peer": None,
+            "lsps2_token_required": False,
+        }
+    ], base_pairing_json
     listeners = server.succeed("ss -Hltn sport = 18011").split()
     assert listeners[3] == "127.0.0.1:18011" and len(listeners) == 5, listeners
 
@@ -478,7 +509,10 @@ in
         server.succeed("journalctl --sync")
         return server.succeed(f"journalctl -u rgs-regtest _PID={new_pid} --after-cursor='{cur}' -o cat")
 
-    with subtest("pruning enforces channel/node caps, pinnedNodes, delta re-entry, drain, and status/Prometheus"):
+    with subtest("dual-endpoint pruning enforces channel/node caps, freshness grace, pinnedNodes, delta re-entry, toggle-off cleanup, pairing, and Prometheus"):
+        base_prom = prom_samples(server.succeed("tender-stack status --prometheus"))
+        assert base_prom['tender_stack_rgs_dual_endpoints{network="regtest"}'] == 0, base_prom
+
         cli("alice", "connect ${nodes.charlie.id}@127.0.0.1:${toString nodes.charlie.port}")
         cli("alice", "-k fundchannel id=${nodes.charlie.id} amount=2000000 announce=true")
         mine(6, alice_address)
@@ -513,10 +547,32 @@ in
         ), cap_log
         kept_scids = server.succeed(f"{psql} --command='SELECT short_channel_id FROM rgs_pruned_channels'").split()
         assert kept_scids == [charlie_scid], (kept_scids, charlie_scid)
+
+        pruned_full = "/var/lib/rgs-regtest/symlinks/v2/pruned/0.bin"
+        pruned_header = server.succeed(f"head -c 40 {pruned_full} | xxd -p -c 40").strip()
+        assert pruned_header[:8] == "4c444b02", pruned_header
+        assert pruned_header[8:72] == "06226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f", pruned_header
+        pruned_ref = int(pruned_header[72:80], 16)
+        server.succeed(f"curl -sSf {http}/0 | cmp - {full}")
+        server.succeed(f"curl -sSf {http}/pruned/0 | cmp - {pruned_full}")
+        server.succeed(f"curl -sSf -o /dev/null {http}/{pruned_ref}")
+        server.succeed(f"curl -sSf -o /dev/null {http}/pruned/{pruned_ref}")
+        full_size = int(server.succeed(f"stat -L -c %s {full}").strip())
+        pruned_size = int(server.succeed(f"stat -L -c %s {pruned_full}").strip())
+        assert pruned_size < full_size, (pruned_size, full_size)
+        for path in [
+            "/snapshot/v2/pruned/0.bin",
+            "/snapshot/v2/pruned/",
+            "/snapshot/v2/pruned/pruned/0",
+        ]:
+            code = server.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' http://127.0.0.1:18011{path}")
+            assert code == "404", (path, code)
+
         cap_stats = json.loads(server.succeed("cat /var/lib/rgs-regtest/symlinks/snapshot_stats.json"))
         assert (
             cap_stats["pruning_enabled"] is True
             and cap_stats["drain_active"] is False
+            and cap_stats["dual_endpoints"] is True
             and cap_stats["candidate_channels"] == 2
             and cap_stats["kept_channels"] == 1
             and cap_stats["max_channels"] == 1
@@ -529,14 +585,77 @@ in
 
         cap_status = json.loads(server.succeed("tender-stack status --json --check"))
         assert cap_status["healthy"] is True, cap_status
+        assert cap_status["services"]["rgs"]["regtest"]["snapshot_stats"]["dual_endpoints"] is True, cap_status
         assert cap_status["services"]["rgs"]["regtest"]["snapshot_stats"]["kept_channels"] == 1, cap_status
+        cap_pairing_text = server.succeed("tender-stack status --pairing --check")
+        assert (
+            f"RGS_URL={http}" in cap_pairing_text
+            and f"RGS_PRUNED_URL={http}/pruned" in cap_pairing_text
+            and "# Note: RGS_PRUNED_URL is the bounded stream" in cap_pairing_text
+        ), cap_pairing_text
+        cap_pairing_json = json.loads(server.succeed("tender-stack status --pairing --json --check"))
+        assert cap_pairing_json["pairing"][0]["rgs"] == http, cap_pairing_json
+        assert cap_pairing_json["pairing"][0]["rgs_pruned"] == f"{http}/pruned", cap_pairing_json
         cap_prom = prom_samples(server.succeed("tender-stack status --prometheus"))
+        assert cap_prom['tender_stack_rgs_dual_endpoints{network="regtest"}'] == 1, cap_prom
         assert cap_prom['tender_stack_rgs_channels_kept{network="regtest"}'] == 1, cap_prom
         assert cap_prom['tender_stack_rgs_channels_candidate{network="regtest"}'] == 2, cap_prom
         assert cap_prom['tender_stack_rgs_nodes_kept{network="regtest"}'] == 2, cap_prom
         assert cap_prom['tender_stack_rgs_nodes_candidate{network="regtest"}'] == 3, cap_prom
         assert cap_prom['tender_stack_rgs_pinned_nodes{network="regtest"}'] == 0, cap_prom
         assert cap_prom['tender_stack_rgs_pinned_channels{network="regtest"}'] == 0, cap_prom
+
+        server.succeed("systemctl start rgs-regtest-freshness-check.service")
+        stats_path = "/var/lib/rgs-regtest/symlinks/snapshot_stats.json"
+        orig_cap_stats = server.succeed(f"cat {stats_path}")
+        orig_cap_ts = server.succeed("cat /var/lib/rgs-regtest/symlinks/update_time.txt").strip()
+        orig_cap_mtime = server.succeed("stat -c %Y /run/rgs-regtest").strip()
+
+        server.succeed(f"mv {pruned_full} {pruned_full}.bak")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+        assert status != 0, "freshness check granted grace after dual_endpoints: true"
+        fc_log = fc_journal(fc_cursor)
+        assert "snapshot missing or unreadable" in fc_log and "v2/pruned/0.bin" in fc_log, fc_log
+
+        pre_dual_stats = json.dumps({**cap_stats, "dual_endpoints": False})
+        server.succeed(f"printf '%s' {shlex.quote(pre_dual_stats)} > {stats_path}")
+        server.succeed(f"ln -s /nonexistent-pruned-target {pruned_full}")
+        server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+        assert status != 0, "freshness check granted grace to a dangling v2/pruned/0.bin symlink"
+        fc_log = fc_journal(fc_cursor)
+        assert "snapshot missing or unreadable" in fc_log, fc_log
+        server.succeed(f"rm -f {pruned_full}")
+
+        server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        server.succeed("systemctl start rgs-regtest-freshness-check.service")
+        fc_log = fc_journal(fc_cursor)
+        assert "within dual-endpoint initial-sync grace" in fc_log, fc_log
+
+        server.succeed("touch -d \"@$(($(date +%s) - 14401))\" /run/rgs-regtest")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+        assert status != 0, "freshness check accepted expired dual-endpoint grace"
+        fc_log = fc_journal(fc_cursor)
+        assert "no pruned snapshot after" in fc_log and "maxAge 14400s" in fc_log, fc_log
+        server.succeed(f"touch -d '@{orig_cap_mtime}' /run/rgs-regtest")
+
+        server.succeed("printf '%s' \"$(( $(date +%s) - 14401 ))\" > /var/lib/rgs-regtest/symlinks/update_time.txt")
+        server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+        assert status != 0, "freshness check masked stale update_time.txt during dual-endpoint grace"
+        fc_log = fc_journal(fc_cursor)
+        assert "snapshot stale" in fc_log and "v2/pruned/0.bin missing" in fc_log, fc_log
+
+        server.succeed(f"printf '%s' {orig_cap_ts} > /var/lib/rgs-regtest/symlinks/update_time.txt")
+        server.succeed(f"printf '%s' {shlex.quote(orig_cap_stats)} > {stats_path}")
+        server.succeed(f"mv {pruned_full}.bak {pruned_full}")
+        server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+        server.succeed("systemctl start rgs-regtest-freshness-check.service")
 
         # Backdate DB seen past the 3-hour scope so 10800s delta inclusion requires forced re-entry.
         server.succeed(
@@ -550,12 +669,20 @@ in
             "Persisting 10800-second pruned snapshot:" in line and "(3 messages, 1 announcements, 2 updates" in line
             for line in pinned_log.splitlines()
         ), pinned_log
+        assert any(
+            "Persisting 18446744073709551615-second snapshot: " in line
+            and "(6 messages, 2 announcements, 4 updates" in line
+            for line in pinned_log.splitlines()
+        ), pinned_log
+        server.succeed(f"curl -sSf {http}/0 | cmp - {full}")
+        server.succeed(f"curl -sSf {http}/pruned/0 | cmp - {pruned_full}")
         kept_scids = server.succeed(f"{psql} --command='SELECT short_channel_id FROM rgs_pruned_channels'").split()
         assert kept_scids == [bob_scid], (kept_scids, bob_scid)
         pinned_stats = json.loads(server.succeed("cat /var/lib/rgs-regtest/symlinks/snapshot_stats.json"))
         assert (
             pinned_stats["pruning_enabled"] is True
             and pinned_stats["drain_active"] is False
+            and pinned_stats["dual_endpoints"] is True
             and pinned_stats["candidate_channels"] == 2
             and pinned_stats["kept_channels"] == 1
             and pinned_stats["pinned_nodes_count"] == 1
@@ -570,6 +697,7 @@ in
             and pinned_stats["evicted_nodes_7d"] >= 1
         ), pinned_stats
         pinned_prom = prom_samples(server.succeed("tender-stack status --prometheus"))
+        assert pinned_prom['tender_stack_rgs_dual_endpoints{network="regtest"}'] == 1, pinned_prom
         assert pinned_prom['tender_stack_rgs_pinned_nodes{network="regtest"}'] == 1, pinned_prom
         assert pinned_prom['tender_stack_rgs_pinned_channels{network="regtest"}'] == 1, pinned_prom
         assert pinned_prom['tender_stack_rgs_channels_entered_7d{network="regtest"}'] >= 1, pinned_prom
@@ -577,33 +705,50 @@ in
         assert pinned_prom['tender_stack_rgs_nodes_entered_7d{network="regtest"}'] >= 1, pinned_prom
         assert pinned_prom['tender_stack_rgs_nodes_evicted_7d{network="regtest"}'] >= 1, pinned_prom
 
-        drain_log = switch_rgs("pruningDrain")
+        disabled_log = switch_rgs("pruningDisabled")
         env_text = server.succeed("systemctl show -P Environment rgs-regtest")
         assert "RAPID_GOSSIP_SYNC_SERVER_PRUNE_" not in env_text, env_text
         assert any(
             "Persisting 18446744073709551615-second snapshot:" in line and "2 announcements, 4 updates" in line
-            for line in drain_log.splitlines()
-        ), drain_log
+            for line in disabled_log.splitlines()
+        ), disabled_log
         assert server.succeed(f"{psql} --command='SELECT count(*) FROM rgs_pruning_meta'").strip() == "0"
         assert server.succeed(f"{psql} --command='SELECT count(*) FROM rgs_pruned_channels'").strip() == "0"
-        drain_stats = json.loads(server.succeed("cat /var/lib/rgs-regtest/symlinks/snapshot_stats.json"))
+        server.succeed("test ! -e /var/lib/rgs-regtest/symlinks/v2/pruned")
+        server.succeed(f"curl -sSf {http}/0 | cmp - {full}")
+        code = server.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {http}/pruned/0")
+        assert code == "404", code
+        server.succeed("systemctl start rgs-regtest-freshness-check.service")
+        disabled_stats = json.loads(server.succeed("cat /var/lib/rgs-regtest/symlinks/snapshot_stats.json"))
         assert (
-            drain_stats["pruning_enabled"] is False
-            and drain_stats["drain_active"] is False
-            and drain_stats["dual_endpoints"] is False
-            and drain_stats["candidate_channels"] == 2
-            and drain_stats["kept_channels"] == 2
-            and drain_stats["max_channels"] is None
-            and drain_stats["candidate_nodes"] == 3
-            and drain_stats["kept_nodes"] == 3
-            and drain_stats["max_nodes"] is None
-            and drain_stats["entered_channels"] == 0
-            and drain_stats["evicted_channels"] == 0
-        ), drain_stats
-        drain_status = json.loads(server.succeed("tender-stack status --json --check"))
-        assert drain_status["healthy"] is True, drain_status
-        assert drain_status["services"]["rgs"]["regtest"]["snapshot_stats"]["drain_active"] is False, drain_status
-        assert drain_status["services"]["rgs"]["regtest"]["snapshot_stats"]["kept_channels"] == 2, drain_status
+            disabled_stats["pruning_enabled"] is False
+            and disabled_stats["drain_active"] is False
+            and disabled_stats["dual_endpoints"] is False
+            and disabled_stats["candidate_channels"] == 2
+            and disabled_stats["kept_channels"] == 2
+            and disabled_stats["max_channels"] is None
+            and disabled_stats["candidate_nodes"] == 3
+            and disabled_stats["kept_nodes"] == 3
+            and disabled_stats["max_nodes"] is None
+            and disabled_stats["entered_channels"] == 0
+            and disabled_stats["evicted_channels"] == 0
+        ), disabled_stats
+        disabled_status = json.loads(server.succeed("tender-stack status --json --check"))
+        assert disabled_status["healthy"] is True, disabled_status
+        assert disabled_status["services"]["rgs"]["regtest"]["snapshot_stats"]["drain_active"] is False, disabled_status
+        assert disabled_status["services"]["rgs"]["regtest"]["snapshot_stats"]["dual_endpoints"] is False, disabled_status
+        assert disabled_status["services"]["rgs"]["regtest"]["snapshot_stats"]["kept_channels"] == 2, disabled_status
+        disabled_pairing_text = server.succeed("tender-stack status --pairing --check")
+        assert (
+            f"RGS_URL={http}" in disabled_pairing_text
+            and "RGS_PRUNED_URL=" not in disabled_pairing_text
+            and "# Note: RGS_PRUNED_URL" not in disabled_pairing_text
+        ), disabled_pairing_text
+        disabled_pairing_json = json.loads(server.succeed("tender-stack status --pairing --json --check"))
+        assert disabled_pairing_json["pairing"][0]["rgs"] == http, disabled_pairing_json
+        assert disabled_pairing_json["pairing"][0]["rgs_pruned"] is None, disabled_pairing_json
+        disabled_prom = prom_samples(server.succeed("tender-stack status --prometheus"))
+        assert disabled_prom['tender_stack_rgs_dual_endpoints{network="regtest"}'] == 0, disabled_prom
 
         unpriv_status = json.loads(server.succeed("runuser -u nobody -- tender-stack status --json"))
         assert "permission denied" in unpriv_status["services"]["rgs"]["regtest"]["snapshot_stats"]["error"], unpriv_status

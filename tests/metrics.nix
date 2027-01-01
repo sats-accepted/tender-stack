@@ -351,6 +351,7 @@ in
               "tender_stack_bitcoind_blocks",
               "tender_stack_esplora_tip_height",
               "tender_stack_rgs_update_timestamp_seconds",
+              "tender_stack_rgs_dual_endpoints",
               "tender_stack_rgs_channels_kept",
               "tender_stack_rgs_channels_candidate",
               "tender_stack_rgs_nodes_kept",
