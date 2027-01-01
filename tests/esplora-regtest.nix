@@ -284,71 +284,122 @@
           txstore_db = "/var/lib/esplora-regtest/light/regtest/newindex/txstore"
           cache_db = "/var/lib/esplora-regtest/light/regtest/newindex/cache"
 
-          # Host-side polling misses the compaction window before the HTTP port opens.
+          # Intercept stdout/stderr over a FIFO under SCHED_FIFO because journalctl -f lags past history compaction.
+          # Pin both processes to CPU 0 so SCHED_FIFO preempts electrs on multi-vCPU VMs.
           kill_during_compaction = textwrap.dedent("""\
-              import os, select, signal, subprocess, time
+              import errno, os, select, signal, subprocess, sys, time
 
-              proc = subprocess.Popen(
-                  ["journalctl", "-f", "-n", "0", "-u", "esplora-regtest", "-o", "cat"],
-                  stdout=subprocess.PIPE,
-                  bufsize=0,
-              )
+              fifo_path = "/run/esplora-kill.fifo"
+              dropin_dir = "/run/systemd/system/esplora-regtest.service.d"
+              dropin_path = os.path.join(dropin_dir, "kill-hook.conf")
+
+              for path in (fifo_path, dropin_path):
+                  if os.path.exists(path):
+                      os.unlink(path)
+              os.makedirs(dropin_dir, exist_ok=True)
+              os.mkfifo(fifo_path, 0o600)
+              with open(dropin_path, "w") as f:
+                  f.write(
+                      "[Service]\\n"
+                      "CPUAffinity=0\\n"
+                      f"StandardOutput=file:{fifo_path}\\n"
+                      f"StandardError=file:{fifo_path}\\n"
+                  )
+              subprocess.check_call(["systemctl", "daemon-reload"])
+
+              fd = os.open(fifo_path, os.O_RDWR | os.O_NONBLOCK)
+              captured = bytearray()
               try:
-                  time.sleep(0.2)
                   subprocess.check_call(["systemctl", "start", "esplora-regtest.service"])
+                  os.sched_setaffinity(0, {0})
+                  os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(50))
                   pid = 0
                   buf = b""
                   deadline = time.monotonic() + 60.0
+                  killed = False
                   while time.monotonic() < deadline:
+                      ready, _, _ = select.select([fd], [], [], 0.05)
+                      if not ready:
+                          if pid == 0:
+                              pid = int(subprocess.check_output(["systemctl", "show", "-P", "MainPID", "esplora-regtest"]).decode().strip())
+                          continue
+                      try:
+                          chunk = os.read(fd, 4096)
+                      except BlockingIOError:
+                          continue
+                      if not chunk:
+                          continue
+                      captured.extend(chunk)
+                      buf += chunk
                       if pid == 0:
                           pid = int(subprocess.check_output(["systemctl", "show", "-P", "MainPID", "esplora-regtest"]).decode().strip())
-                      ready, _, _ = select.select([proc.stdout], [], [], 0.05)
-                      if not ready:
-                          continue
-                      chunk = os.read(proc.stdout.fileno(), 4096)
-                      if not chunk:
-                          raise AssertionError("journalctl ended before txstore sentinel")
-                      buf += chunk
                       while b"\\n" in buf:
                           raw_line, buf = buf.split(b"\\n", 1)
                           line = raw_line.decode("utf-8", errors="replace")
                           if "full-compaction sentinel 'F' set" in line and "/newindex/txstore" in line:
-                              if pid == 0:
-                                  pid = int(subprocess.check_output(["systemctl", "show", "-P", "MainPID", "esplora-regtest"]).decode().strip())
                               assert pid > 0, "MainPID was 0 at kill time"
                               os.kill(pid, signal.SIGKILL)
-                              print(f"killed pid={pid} on line: {line}")
+                              killed = True
                               break
-                      else:
-                          continue
-                      break
+                      if killed:
+                          break
                   else:
                       raise AssertionError("timed out waiting for txstore sentinel")
+
+                  os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+                  drain_deadline = time.monotonic() + 2.0
+                  while time.monotonic() < drain_deadline:
+                      while True:
+                          try:
+                              chunk = os.read(fd, 4096)
+                          except BlockingIOError:
+                              break
+                          if not chunk:
+                              break
+                          captured.extend(chunk)
+                      try:
+                          os.kill(pid, 0)
+                      except OSError as exc:
+                          if exc.errno == errno.ESRCH:
+                              break
+                      time.sleep(0.01)
+                  while True:
+                      try:
+                          chunk = os.read(fd, 4096)
+                      except BlockingIOError:
+                          break
+                      if not chunk:
+                          break
+                      captured.extend(chunk)
               finally:
-                  proc.terminate()
-                  proc.wait()
+                  os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+                  os.close(fd)
+                  for path in (fifo_path, dropin_path):
+                      if os.path.exists(path):
+                          os.unlink(path)
+                  if os.path.isdir(dropin_dir):
+                      os.rmdir(dropin_dir)
+                  subprocess.check_call(["systemctl", "daemon-reload"])
+              sys.stdout.write(captured.decode("utf-8", errors="replace"))
           """)
 
           for attempt in range(3):
               server.succeed("systemctl stop esplora-regtest.service")
               server.succeed("rm -rf /var/lib/private/esplora-regtest/light/regtest")
-              since = server.succeed("date +%s").strip()
-              server.succeed(f"python3 -c {shlex.quote(kill_during_compaction)}")
+              kill_log = server.succeed(f"python3 -c {shlex.quote(kill_during_compaction)}")
 
               retry(lambda _: server.succeed("systemctl show -P SubState esplora-regtest").strip() == "auto-restart")
               assert server.succeed("systemctl show -P Result esplora-regtest").strip() == "signal"
               assert server.succeed("systemctl show -P ExecMainStatus esplora-regtest").strip() == "9"
-              server.sleep(1)
               restart_since = server.succeed("date +%s").strip()
-              kill_journal = server.succeed(f"journalctl -u esplora-regtest --since @{since} -o cat")
-              assert f'full-compaction sentinel \'F\' set in DB {{ db: RocksDB {{ path: "{txstore_db}" }} }}' in kill_journal, kill_journal
+              assert f'full-compaction sentinel \'F\' set in DB {{ db: RocksDB {{ path: "{txstore_db}" }} }}' in kill_log, kill_log
               if (
-                  f'full-compaction sentinel \'F\' set in DB {{ db: RocksDB {{ path: "{history_db}" }} }}' not in kill_journal
-                  and "REST server running" not in kill_journal
+                  f'full-compaction sentinel \'F\' set in DB {{ db: RocksDB {{ path: "{history_db}" }} }}' not in kill_log
+                  and "REST server running" not in kill_log
               ):
                   break
           else:
-              raise AssertionError(f"SIGKILL landed after history sentinel on all attempts:\n{kill_journal}")
+              raise AssertionError(f"SIGKILL landed after history sentinel on all attempts:\n{kill_log}")
 
           retry(
               lambda _: int(server.succeed("systemctl show -P NRestarts esplora-regtest").strip()) >= 1
