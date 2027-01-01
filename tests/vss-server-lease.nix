@@ -101,7 +101,17 @@ let
                 local_port,
                 conn.sock.getsockname()[1],
             )
-            print(f"reused_port={local_port} keepalive_s={remaining_s:.2f}")
+
+            idle_start = time.monotonic()
+            conn.sock.settimeout(45.0)
+            eof = conn.sock.recv(1)
+            idle_elapsed = time.monotonic() - idle_start
+            assert eof == b"", (eof, idle_elapsed)
+            assert 25.0 <= idle_elapsed <= 40.0, idle_elapsed
+            print(
+                f"reused_port={local_port} keepalive_s={remaining_s:.2f} "
+                f"idle_close_s={idle_elapsed:.2f}"
+            )
         finally:
             conn.close()
       '';
@@ -546,13 +556,27 @@ in
             decode_error(raw),
         )
 
-    with subtest("HTTP/1.1 connection reuse and TCP keep-alive socket timer"):
+    with subtest("HTTP/1.1 connection reuse, TCP keep-alive timer, and idle close"):
+        cursor = server.succeed(
+            "journalctl -u vss-server-regtest.service -n 0 --show-cursor | sed -n 's/^-- cursor: //p'"
+        ).strip()
+        assert cursor, "empty journal cursor"
         b1 = encode_get_lease("freshStore").hex()
         b2 = encode_get_lease("legacyStore").hex()
         out = server.succeed(f"vss-keepalive-probe 18080 {alice} {b1} {b2}")
-        assert "reused_port=" in out, out
+        print(f"keepalive_probe: {out.strip()}")
+        assert "reused_port=" in out and "idle_close_s=" in out, out
         server.succeed("journalctl --sync")
         journal = server.succeed("journalctl -u vss-server-regtest.service --no-pager")
         assert "Failed to configure TCP keepalive" not in journal, journal
+        idle_journal = server.succeed(
+            f"journalctl -u vss-server-regtest.service --after-cursor='{cursor}' --no-pager"
+        )
+        assert (
+            "Failed to serve connection: read header from client timeout"
+            in idle_journal
+        ), idle_journal
+        status, raw = call("getLease", encode_get_lease("freshStore"))
+        assert status == 200, (status, raw)
   '';
 }
