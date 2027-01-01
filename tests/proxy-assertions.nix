@@ -969,12 +969,15 @@ let
         esplora =
           recommendedProxyCfg.services.nginx.virtualHosts."esplora.example.test".locations."/".recommendedProxySettings;
         rgs =
-          recommendedProxyCfg.services.nginx.virtualHosts."rgs.example.test".locations."~ ^/snapshot/v2/(?<ts>[0-9]+)$".recommendedProxySettings;
+          recommendedProxyCfg.services.nginx.virtualHosts."rgs.example.test".locations."~ ^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]+)$".recommendedProxySettings;
+        rgsDirectTryFiles =
+          customDirectRgsCfg.services.nginx.virtualHosts."rgs.example.test".locations."~ ^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]+)$".tryFiles;
       };
       expected = {
         vss = false;
         esplora = false;
         rgs = false;
+        rgsDirectTryFiles = "/v2/$variant$ts.bin =404";
       };
     };
     testFirewallInvariants = {

@@ -440,73 +440,140 @@ For VSS, never start `vss-server-<net>` until affected clients are held offline.
 5. For VSS, start `vss-server-<net>` only after every instance of any store written or
    leased past the restore point stays stopped permanently (including previously
    fenced instances, because restore rolls back `lease_epoch` and writes check
-   `lease_epoch` without `owner_id`). For RGS with snapshot pruning disabled
-   (never pruned or fully drained), also delete `/var/lib/rgs-<net>/network_graph.bin`
+   `lease_epoch` without `owner_id`). For RGS (whether snapshot pruning is
+   enabled or disabled), always delete `/var/lib/rgs-<net>/network_graph.bin`
    before starting `rgs-<net>` so `node_announcements` are re-ingested into
    PostgreSQL (RGS's cached-graph backfill populates `channel_announcements` and
-   `channel_updates` only).
+   `channel_updates` only, which is insufficient for incremental `/snapshot/v2`
+   node-detail deltas after a database restore).
 
-### RGS snapshot pruning and rollback
+### RGS dual-endpoint snapshot pruning and rollback
 
-RGS keeps its in-memory `NetworkGraph` and core PostgreSQL tables
-(`channel_announcements`, `channel_updates`, `node_announcements`) unpruned
-(beyond LDK's 14-day stale-channel removal) and prunes only the published
-snapshots as a pure two-stage selection filter run once per 3-hour cycle under
-one `network_graph.read_only()` lock intersected with PostgreSQL:
+RGS keeps its in-memory `NetworkGraph`, core PostgreSQL tables
+(`channel_announcements`, `channel_updates`, `node_announcements`), and the
+unpruned `/snapshot/v2/<timestamp>` endpoint (`symlinks/v2/`) unpruned beyond
+LDK's 14-day stale-channel removal. Whenever pruning is enabled, RGS publishes
+both endpoints from one `network_graph.read_only()` lock and one set of
+PostgreSQL queries per scope: `/snapshot/v2/<timestamp>` serves the full
+unpruned v2 graph for full-RAM `ldk-node` clients, and
+`/snapshot/v2/pruned/<timestamp>` (`symlinks/v2/pruned/`) serves the bounded v2
+graph selected by a pure two-stage filter for memory-bounded LDK/RGS clients.
 
 - **Defaults and client-cap derivation.** `services.tender-stack.rgs.<net>.pruning.enable`
   defaults to `true` on `mainnet` and `mutinynet` (so staging exercises the
-  pruning persistence, publish-consistency guard, and observability paths before
-  mainnet), with `maxChannels = 26,000`, `maxNodes = 6,500`, `hysteresisBps = 2000`
-  (+20%), and `disableGraceSecs = 86400` (24 h), and defaults to `false` on
-  `regtest` and `signet`. Under `hashbrown` 0.13.2 (`lightning/Cargo.toml`,
+  dual-endpoint pipeline, persistence, publish-consistency guard, and
+  observability paths before mainnet), with `maxChannels = 26,000`,
+  `maxNodes = 6,500`, `hysteresisBps = 2000` (+20%), and
+  `disableGraceSecs = 86400` (24 h), and defaults to `false` on `regtest` and
+  `signet`. Under `hashbrown` 0.13.2 (`lightning/Cargo.toml`,
   `specs/upstream-evidence.md`), a memory-bounded LDK/RGS client that
   pre-reserves 65,536 channel buckets and 16,384 node buckets is guaranteed to
-  rehash in place without reallocating while live counts stay at or below `65,536 * 7 / 8 / 2 - 1 = 28,671`
-  channels and `16,384 * 7 / 8 / 2 - 1 = 7,167` nodes; the `26,000` / `6,500`
-  defaults hold ~90.7% of both ceilings, leaving `2,671` channels and `667`
-  nodes of delta-churn headroom. Evicted channels are omitted rather than sent
-  with synthetic `disable` updates (which would refresh client timestamps and
-  delay LDK's `<= 7`-day stale expiry).
-- **Two-stage selection and pinning.** Stage 1 bounds distinct endpoints to
-  `maxNodes` (ranking `pinnedNodes` first, then their 1-hop counterparties by
-  pinned link capacity, then active capacity with incumbent hysteresis and
-  24-hour disable grace); Stage 2 bounds the induced subgraph to `maxChannels`,
-  guaranteeing `|E| <= maxChannels`, `|V| <= maxNodes`, and zero isolated nodes.
+  rehash in place without reallocating while live counts stay at or below
+  `65,536 * 7 / 8 / 2 - 1 = 28,671` channels and
+  `16,384 * 7 / 8 / 2 - 1 = 7,167` nodes; the `26,000` / `6,500` defaults hold
+  ~90.7% of both ceilings, leaving `2,671` channels and `667` nodes of
+  delta-churn headroom. Evicted channels are omitted from `/snapshot/v2/pruned`
+  rather than sent with synthetic `disable` updates (which would refresh client
+  timestamps and delay LDK's `<= 7`-day stale expiry).
+- **Two-stage selection, pinning, and capability checks.** Stage 1 bounds
+  distinct endpoints in `/snapshot/v2/pruned` to `maxNodes` (ranking
+  `pinnedNodes` first, then their 1-hop counterparties by pinned link capacity,
+  then active capacity with incumbent hysteresis and 24-hour disable grace);
+  Stage 2 bounds the induced subgraph to `maxChannels`, guaranteeing
+  `|E| <= maxChannels`, `|V| <= maxNodes`, and zero isolated nodes.
   `pinnedNodes` defaults to `[ ]` in the public module; LSP operators add their
   bootstrapped node public key once known. `services.tender-stack.rgs.<net>.package`
-  must declare `passthru.tender-stack.snapshotPruning = true` while
-  `pruning.enable` is on (blocking downgrade before pruning is disabled; after
-  setting `pruning.enable = false`, operators must still keep the
-  pruning-capable package until `symlinks/snapshot_stats.json` from a snapshot
-  published after the toggle reports both `pruning_enabled: false` and
-  `drain_active: false`, or follow the emergency rollback procedure below).
-- **Delta continuity, lazy tables, and toggle-off drain.** Pruning state lives
-  in four lazily created tables (`rgs_pruning_meta`, `rgs_pruned_channels`,
-  `rgs_pruned_nodes`, `rgs_pruning_events`), leaving upstream `SCHEMA_VERSION = 17`
-  untouched and creating zero extra tables when pruning has never run. Each
-  managed cycle records monotonic entry stamps (`stamp_ts = max(reference_timestamp, max_published_reference)`),
-  commits state before swapping `snapshots/` and `symlinks/`, writes
-  `symlinks/snapshot_stats.json` (non-sensitive aggregate counts only, not served
-  by `rgs-<net>-http`), forces full announcements and both directional updates
-  for re-entering channels across coarsened symlink buckets, and forces full v2
-  node details at `T = 0` and on detail entry. Disabling pruning is a single-line
-  toggle (`pruning.enable = false`, even while `pinnedNodes` remains set): the
-  binary keeps tracking re-entries in drain mode for `max(2 * MAX_SNAPSHOT_SCOPE, max_finite_scope)`
-  (42 days at default 3-hour intervals; missing a snapshot slot restarts the
-  42-day drain timer) before truncating the pruning tables and returning to the
-  unpruned path.
-- **Rollback to unpatched `7958856`.**
-  - *Clean rollback:* set `pruning.enable = false`, wait until
-    `symlinks/snapshot_stats.json` from a snapshot published after the toggle
-    reports both `pruning_enabled: false` and `drain_active: false` (42 days at
-    default intervals; unbounded snapshots start immediately on the first off
-    cycle, so memory-bounded clients will reject snapshots once the live graph
-    exceeds their cap), then switch `package` back to `7958856`.
-  - *Emergency immediate rollback (before drain completes):* set
+  must declare both `passthru.tender-stack.snapshotPruning = true` and
+  `passthru.tender-stack.dualEndpoints = true` while `pruning.enable` is on
+  (blocking accidental deployment of single-endpoint `f9fa15d` or upstream
+  `7958856` when dual endpoints are expected).
+- **Client stream-switch rule and `/snapshot/v2` semantics.** `/snapshot/v2` and
+  `/snapshot/v2/pruned` are independent snapshot streams. Because `ldk-node`
+  with a persisted `NetworkGraph` resumes delta sync from its stored
+  `last_rapid_gossip_sync_timestamp` when only the RGS URL changes, moving any
+  persistent-graph client between `/snapshot/v2/pruned` and `/snapshot/v2`
+  (especially pruned to unpruned) requires resetting its persisted graph and RGS
+  sync timestamp to `0` so previously evicted channels are not permanently
+  omitted from deltas; clients that do not persist their graph always sync from
+  `0` on startup. `/snapshot/v2/pruned` retains full delta re-entry tracking
+  (including channels silent for more than 14 days that return) and
+  publish-consistency restamps on clock back-steps, missed slots, and metadata
+  mismatches, whereas `/snapshot/v2` follows upstream RGS semantics without a
+  second full-graph membership table (a full `T = 0` sync always delivers the
+  complete current graph).
+- **Delta continuity, lazy tables, cutover from `f9fa15d`, and toggle-off.**
+  Pruning state lives in four lazily created tables (`rgs_pruning_meta` at
+  `state_version = 2` with nullable `legacy_v2_drain_at`, `rgs_pruned_channels`,
+  `rgs_pruned_nodes`, `rgs_pruning_events`), leaving upstream
+  `SCHEMA_VERSION = 17` untouched and creating zero extra tables when pruning
+  has never run. Each managed cycle records monotonic entry stamps
+  (`stamp_ts = max(reference_timestamp, max_published_reference)`), commits
+  state before swapping `snapshots/` and `symlinks/` via rename-aside with
+  startup crash recovery, writes `symlinks/snapshot_stats.json` (non-sensitive
+  aggregate counts plus `dual_endpoints` and `legacy_v2_drain_at`, not served by
+  `rgs-<net>-http`), forces full announcements and both directional updates for
+  re-entering channels in `/snapshot/v2/pruned` across coarsened symlink
+  buckets, and forces full v2 node details at `T = 0` and on detail entry.
+  - *Upgrading from single-endpoint `f9fa15d` (`state_version = 1`):* Switching
+    `/snapshot/v2` from pruned to unpruned is a breaking endpoint change for
+    memory-bounded clients still pointed at `/snapshot/v2`. Because an
+    `f9fa15d` host with pruning enabled has no unpruned `/snapshot/v2/0` yet,
+    check `candidate_channels` and `candidate_nodes` in
+    `symlinks/snapshot_stats.json` (or Prometheus
+    `tender_stack_rgs_channels_candidate` and `tender_stack_rgs_nodes_candidate`)
+    before upgrading against client limits (`<= 28,671` channels and
+    `<= 7,167` nodes; note that `candidate_nodes` is a lower bound because the
+    v2 header `node_id_count` also includes announced nodes outside candidate
+    channels, `specs/upstream-evidence.md`). If those counts already exceed a
+    client's limits, hold affected memory-bounded clients offline (or accept
+    rejected snapshots) until the upgrade completes and those clients are
+    repointed to `/snapshot/v2/pruned`. After upgrading the server (which
+    automatically arms a 42-day `legacy_v2_drain_at` anchor on `/snapshot/v2`
+    deltas so full-RAM clients previously synced against pruned `/snapshot/v2`
+    recover excluded channels without resetting), wait until
+    `symlinks/snapshot_stats.json` reports `dual_endpoints: true` (or
+    `tender_stack_rgs_dual_endpoints` is `1`), then inspect the live unpruned
+    `/snapshot/v2/0` header counts and byte size against the client's own
+    snapshot size limit and reconfigure memory-bounded clients to
+    `/snapshot/v2/pruned`.
+  - *Disabling pruning (`pruning.enable = false`):* Disabling pruning is a
+    single-line toggle even while `pinnedNodes` remains set. On a pure
+    dual-endpoint host (`legacy_v2_drain_at == null`), the next snapshot cycle
+    omits `v2/pruned/` (so `/snapshot/v2/pruned/<timestamp>` returns HTTP `404`
+    rather than serving an unbounded graph on a `/pruned` URL), truncates the
+    pruning tables in one transaction before swapping, and writes
+    `pruning_enabled: false`, `drain_active: false`, `dual_endpoints: false`.
+    Re-enabling `pruning.enable = true` bootstraps with zero recorded churn and
+    restamps all pruned channels at `max(R, max_published_reference)` so clients
+    that stayed on `/snapshot/v2/pruned` recover seamlessly. On a host upgraded
+    from `f9fa15d` within 42 days (`legacy_v2_drain_at` still set), disabling
+    pruning still retires `/snapshot/v2/pruned` on the next snapshot cycle with
+    HTTP `404` and clears `rgs_pruned_*`, while keeping `rgs_pruning_meta`
+    (`drain_active: true`) alive until the 42-day legacy `/snapshot/v2` drain
+    expires.
+- **Rollback to `f9fa15d` or upstream `7958856`.**
+  - *Impact on `/snapshot/v2/pruned` clients:* Downgrading to either `f9fa15d`
+    or `7958856` causes HTTP `404` on `/snapshot/v2/pruned/<timestamp>` until
+    upgraded back to a dual-endpoint build or clients move to `/snapshot/v2`
+    with a graph reset to `0`.
+  - *Rollback to single-endpoint `f9fa15d`:* Switch `package` to `f9fa15d`
+    (with the single-endpoint NixOS module, since the dual-endpoint module
+    asserts `passthru.tender-stack.dualEndpoints = true` while `pruning.enable`
+    is on). `f9fa15d` reads its seven named columns from `rgs_pruning_meta`,
+    sees `state_version = 2`, forces a restamp, and resumes publishing pruned
+    snapshots at `/snapshot/v2` (meaning full-RAM clients on `/snapshot/v2`
+    receive pruned snapshots again and `/snapshot/v2/pruned` returns `404`).
+  - *Clean rollback to `7958856` (pure dual-endpoint host):* Set
+    `pruning.enable = false`, wait one snapshot cycle until
+    `symlinks/snapshot_stats.json` reports `pruning_enabled: false`,
+    `drain_active: false`, and `dual_endpoints: false`, then switch `package`
+    to `7958856` (zero 42-day wait because `/snapshot/v2` was never pruned).
+  - *Rollback to `7958856` during a 42-day `f9fa15d` legacy drain:* Either wait
+    until `drain_active: false`, or follow the emergency rollback procedure: set
     `pruning.enable = false`, stop `rgs-<net>.service`, drop database
-    `rgs-<net>` as `rgs-<net>-postgresql`, delete `/var/lib/rgs-<net>/network_graph.bin`,
-    restart `rgs-<net>-postgresql.service` (recreating the database owned by
+    `rgs-<net>` as `rgs-<net>-postgresql`, delete
+    `/var/lib/rgs-<net>/network_graph.bin`, restart
+    `rgs-<net>-postgresql.service` (recreating the database owned by
     `rgs-<net>`), deploy `7958856`, and start `rgs-<net>.service`. Deleting both
     the database and `network_graph.bin` forces a full 2-week P2P gossip
     re-ingest with `seen = NOW()` across channels and `node_announcements`.
@@ -655,20 +722,31 @@ network before starting any `vss-server-<net>`.
   HTTP opens, and systemd retries on `RestartSec=30s` until the port clears).
 - **RGS.** Core gossip tables (`channel_announcements`, `channel_updates`,
   `node_announcements`) grow without bound because RGS runs no `DELETE` on them
-  (the four `rgs_prun*` state tables are bounded and truncated after a 42-day
-  toggle-off drain).
-  Snapshots run every 10,800 s (3 hours) with a brief 404 swap window
-  (`rgs-<net>-freshness-check` retries 5 times, 3 s apart, with initial-sync
-  grace from `/run/rgs-<net>` mtime). Log filtering avoids journald's 10,000
-  per 30 s rate limit dropping warnings (leaving per-cycle `Snapshot summary`
-  and pruning `WARN` lines visible), but breaks if upstream rewords those
-  lines. Symlink targets exceed ext4's 60-byte fast-symlink limit and take one
-  4 KiB block each (about 23 MiB per year per network).
+  (the four `rgs_prun*` state tables are bounded and truncated on the first
+  pruning-off cycle on pure dual-endpoint hosts, or after a 42-day legacy
+  `/snapshot/v2` drain on hosts upgraded from single-endpoint `f9fa15d`).
+  Snapshots run every 10,800 s (3 hours) and swap live directories via
+  rename-aside with startup crash recovery (`rgs-<net>-freshness-check` retries
+  5 times, 3 s apart, requires `v2/pruned/0.bin` when `pruning.enable = true`,
+  and grants initial-sync grace from `/run/rgs-<net>` mtime when first syncing
+  or transitioning to dual endpoints while `v2/0.bin` and `update_time.txt` are
+  fresh and `snapshot_stats.json` does not yet report `"dual_endpoints": true`).
+  Log filtering avoids journald's 10,000 per 30 s rate limit dropping warnings
+  (leaving per-cycle `Snapshot summary` and pruning `WARN` lines visible), but
+  breaks if upstream rewords those lines. Symlink targets exceed ext4's 60-byte
+  fast-symlink limit and take one 4 KiB block each (about 23 MiB per year per
+  network unpruned, or about 34 MiB per year with pruning enabled for the third
+  symlink tree under `symlinks/v2/pruned/`). Rename-aside swap holds live and
+  pending trees simultaneously before deleting `*_old/`, requiring headroom for
+  ~2x steady-state symlink inodes during swap (~88,000 peak inodes in 2027,
+  growing ~17,500 peak inodes per year).
   `bitcoind.remote.address` rejects IPv6 because `lightning-block-sync` sends
   unbracketed `Host` headers. When `http.enable = false`, an external reverse
   proxy serving `/var/lib/rgs-<net>/symlinks` directly should map only
-  `/snapshot/v2/<timestamp>` to `v2/<timestamp>.bin`; `snapshot_stats.json`
-  holds non-sensitive aggregate counts only (zero secrets, pubkeys, or IPs).
+  `/snapshot/v2/<timestamp>` to `v2/<timestamp>.bin` and
+  `/snapshot/v2/pruned/<timestamp>` to `v2/pruned/<timestamp>.bin`;
+  `snapshot_stats.json` holds non-sensitive aggregate counts only (zero secrets,
+  pubkeys, or IPs).
 - **Proxy (`nix/proxy/module.nix`).** `proxy_request_buffering off` keeps large
   VSS bodies off disk, so large unauthenticated POSTs race between HTTP `401`
   and nginx `502` (`EPIPE`). Bodies over `maxRequestBodySize` return HTTP `413`.
@@ -765,7 +843,7 @@ network before starting any `vss-server-<net>`.
 | `bitcoind` | Stock Core or Inquisition on mutinynet, default inbound P2P, custom unit, `-disablewallet` on mainnet, flavour options | Mutinynet 30 s blocks change consensus. Inquisition trails Core. Outbound-only needs no port. nixpkgs' unit keeps data dirs. No-wallet builds omit wallet code. `passthru` travels with the build. |
 | Fulcrum | Fulcrum 1.12.0.1 and older, Electrum peering, local RPC users | Zero-fee commitments need Electrum 1.6 (`broadcast_package`). Peering dials testnet3 on signet. Local cookie avoids secrets. |
 | Esplora | `mempool/electrs`, nixpkgs `blockstream-electrs`, `blk*.dat` import, `--cookie USER:PASS` | `mempool/electrs` skips confirmed history when 50 mempool txs fill page 1 (inferred from reading, not run). nixpkgs mismatches RocksDB 10.10.1 against 10.4.2. `blk*.dat` hardcodes signet magic. CLI flags leak secrets. |
-| RGS | v1-only snapshots, `static-web-server`, host web server inside RGS, `testnet4`, channel-only pruning without a node cap, synthetic `disable` updates for evicted channels, bumping upstream `SCHEMA_VERSION` to 18 | v1 lacks BOLT 12 node details. nginx `try_files` rewrites `/<timestamp>` cleanly. Using the host web server inside RGS would mutate another service's config and make every host repeat the rewrite (solved opt-in by `nixosModules.proxy`). Pinned RGS panics on `testnet4`. Top-capacity channels alone can exceed a client's 7,167-node cap on large graphs. Synthetic `disable` updates refresh client timestamps and delay stale eviction. Lazy pruning tables avoid upstream schema-version collisions while `snapshotPruning` blocks downgrades while pruning is enabled. |
+| RGS | v1-only snapshots, `static-web-server`, host web server inside RGS, `testnet4`, channel-only pruning without a node cap, synthetic `disable` updates for evicted channels, bumping upstream `SCHEMA_VERSION` to 18 | v1 lacks BOLT 12 node details. nginx `try_files` rewrites `/<timestamp>` cleanly. Using the host web server inside RGS would mutate another service's config and make every host repeat the rewrite (solved opt-in by `nixosModules.proxy`). Pinned RGS panics on `testnet4`. Top-capacity channels alone can exceed a client's 7,167-node cap on large graphs. Synthetic `disable` updates refresh client timestamps and delay stale eviction. Lazy pruning tables avoid upstream schema-version collisions while `snapshotPruning` and `dualEndpoints` block downgrades while pruning is enabled. |
 | Regtest | Named `ldk-server` instances for payer, mining to payer | Named instances complicate all `ldk-server` options for one test node. Clients fund via `bitcoind` wallet RPCs. |
 | Proxy | Embedding nginx and ACME in service modules, shared port 80 and 443 blocks, disabling TLS or store TLS keys | Couples services, risks plaintext serving or Esplora URL logging, and exposes private keys. |
 | VPS ingress | VPS TLS termination, Cloudflare Tunnel, L3 `nftables` DNAT for Lightning P2P, `networking.wireguard` with `generatePrivateKeyFile` | VPS or CDN TLS termination exposes Esplora queries and 24-hour-replayable VSS auth headers, and Cloudflare Tunnel cannot carry raw TCP Lightning P2P. L3 DNAT weakens `forward policy drop` and needs origin policy routing while LDK applies no per-IP peer limit. NixOS `networking.wireguard` forbids `generatePrivateKeyFile` under `networking.useNetworkd = true` and creates `0755` parent directories non-atomically. |

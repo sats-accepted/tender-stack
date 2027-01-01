@@ -67,11 +67,15 @@ over_provisioning_ppm = 1000000
 # Set profile = "wallet-backend" and remove [lsps2].
 #
 # Optional RGS snapshot pruning overrides (enabled by default on mainnet and
-# mutinynet at 26,000 channels / 6,500 nodes; set max_channels = 0 or
-# max_nodes = 0 to unbind a cap. Setting enable = false serves unbounded
-# snapshots immediately, which memory-bounded clients may reject, and requires
-# keeping the pruning-capable binary until a snapshot published after the
-# toggle reports both pruning_enabled: false and drain_active: false, 42 days):
+# mutinynet at 26,000 channels / 6,500 nodes). When enabled, /snapshot/v2 stays
+# unpruned for full-RAM clients and /snapshot/v2/pruned serves the bounded
+# stream for memory-bounded clients; switching a persistent-graph client
+# between streams requires resetting its persisted graph and RGS sync timestamp
+# to 0. Set max_channels = 0 or max_nodes = 0 to unbind a cap. Setting
+# enable = false retires /snapshot/v2/pruned with HTTP 404 on the next snapshot
+# cycle and clears pruning tables on pure dual-endpoint hosts (hosts upgraded
+# from single-endpoint pruning keep a 42-day legacy /snapshot/v2 drain until
+# drain_active is false):
 # [wallet_backend.rgs.pruning]
 # enable = true
 # max_channels = 26000

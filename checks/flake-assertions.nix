@@ -1306,10 +1306,14 @@ let
       expr = {
         package = self.packages.${system}.rapid-gossip-sync-server.tender-stack.snapshotPruning or false;
         overlay = overlaid.tender-stack.rapid-gossip-sync-server.tender-stack.snapshotPruning or false;
+        packageDual = self.packages.${system}.rapid-gossip-sync-server.tender-stack.dualEndpoints or false;
+        overlayDual = overlaid.tender-stack.rapid-gossip-sync-server.tender-stack.dualEndpoints or false;
       };
       expected = {
         package = true;
         overlay = true;
+        packageDual = true;
+        overlayDual = true;
       };
     };
   };

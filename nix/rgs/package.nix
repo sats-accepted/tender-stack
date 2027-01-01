@@ -1,4 +1,4 @@
-# Spec: specs/architecture.md: RGS, lightningdevkit/rapid-gossip-sync-server with the v2 reference-timestamp, cached-graph restart, and snapshot pruning fixes.
+# Spec: specs/architecture.md: RGS, lightningdevkit/rapid-gossip-sync-server with the v2 reference-timestamp, cached-graph restart, rename-aside swap, and dual-endpoint snapshot pruning fixes.
 {
   lib,
   rustPlatform,
@@ -11,15 +11,20 @@ rustPlatform.buildRustPackage {
 
   cargoHash = "sha256-HiHbxGOXbx43Ek3l8Umwb874Iof0GcjZUnNO6pHsKos=";
 
-  # PG-dependent tests in src/tests/mod.rs stay excluded; tracking:: and pruning:: tests are pure.
+  # PG-dependent tests in src/tests/mod.rs stay excluded; these four unit modules are pure.
   doCheck = true;
   cargoTestFlags = [ "--lib" ];
   checkFlags = [
     "tracking::"
     "pruning::"
+    "pruning_store::"
+    "snapshot::"
   ];
 
-  passthru.tender-stack.snapshotPruning = true;
+  passthru.tender-stack = {
+    snapshotPruning = true;
+    dualEndpoints = true;
+  };
 
   meta = {
     description = "Rapid Gossip Sync server, compact Lightning network graph snapshots for LDK clients";

@@ -39,6 +39,9 @@ let
   stand-in =
     pkgs.runCommand "rgs-stand-in" { }
       "mkdir -p $out/bin && touch $out/bin/rapid-gossip-sync-server";
+  stand-in-single-endpoint = stand-in.overrideAttrs (_: {
+    passthru.tender-stack.snapshotPruning = true;
+  });
 
   wrong = lib.runTests {
     testExecStart = {
@@ -657,6 +660,9 @@ let
         in
         {
           missingCapability = msgs { services.tender-stack.rgs.mutinynet.package = stand-in; };
+          missingDualEndpoints = msgs {
+            services.tender-stack.rgs.mutinynet.package = stand-in-single-endpoint;
+          };
           missingCapabilityPruningOff = msgs {
             services.tender-stack.rgs.mutinynet = {
               package = stand-in;
@@ -709,7 +715,10 @@ let
         };
       expected = {
         missingCapability = [
-          "services.tender-stack.rgs.mutinynet.package does not support snapshot pruning (missing passthru.tender-stack.snapshotPruning): use this flake's rapid-gossip-sync-server package; setting services.tender-stack.rgs.mutinynet.pruning.enable = false is safe only if this host has never published pruned snapshots (otherwise follow the rollback procedure in specs/architecture.md)."
+          "services.tender-stack.rgs.mutinynet.package does not support dual-endpoint snapshot pruning (requires passthru.tender-stack.snapshotPruning and passthru.tender-stack.dualEndpoints): use this flake's rapid-gossip-sync-server package, or set services.tender-stack.rgs.mutinynet.pruning.enable = false (which retires /snapshot/v2/pruned with HTTP 404; hosts upgraded from single-endpoint pruning within 42 days must keep a pruning-capable package until drain_active is false, or follow the rollback procedure in specs/architecture.md)."
+        ];
+        missingDualEndpoints = [
+          "services.tender-stack.rgs.mutinynet.package does not support dual-endpoint snapshot pruning (requires passthru.tender-stack.snapshotPruning and passthru.tender-stack.dualEndpoints): use this flake's rapid-gossip-sync-server package, or set services.tender-stack.rgs.mutinynet.pruning.enable = false (which retires /snapshot/v2/pruned with HTTP 404; hosts upgraded from single-endpoint pruning within 42 days must keep a pruning-capable package until drain_active is false, or follow the rollback procedure in specs/architecture.md)."
         ];
         missingCapabilityPruningOff = [ ];
         noLimit = [
@@ -763,30 +772,41 @@ let
       ];
     };
   };
+  mutinynetEval = evaluate {
+    services.tender-stack.rgs.mutinynet = {
+      enable = true;
+      bindAddress = "::1";
+    };
+  };
   ipv6Conf = lib.last (
-    lib.splitString " "
-      (evaluate {
-        services.tender-stack.rgs.mutinynet = {
-          enable = true;
-          bindAddress = "::1";
-        };
-      }).systemd.services.rgs-mutinynet-http.serviceConfig.ExecStart
+    lib.splitString " " mutinynetEval.systemd.services.rgs-mutinynet-http.serviceConfig.ExecStart
   );
+  mutinynetFreshness =
+    mutinynetEval.systemd.services.rgs-mutinynet-freshness-check.serviceConfig.ExecStart;
+  signetEval = evaluate {
+    services.tender-stack.rgs.signet = {
+      enable = true;
+      peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
+    };
+  };
   signetConf = lib.last (
-    lib.splitString " "
-      (evaluate {
-        services.tender-stack.rgs.signet = {
-          enable = true;
-          peers = [ "02${lib.fixedWidthString 64 "0" ""}@127.0.0.1:9735" ];
-        };
-      }).systemd.services.rgs-signet-http.serviceConfig.ExecStart
+    lib.splitString " " signetEval.systemd.services.rgs-signet-http.serviceConfig.ExecStart
   );
+  signetFreshness = signetEval.systemd.services.rgs-signet-freshness-check.serviceConfig.ExecStart;
 in
 pkgs.runCommand "rgs-assertions" { } (
   if wrong == [ ] then
     ''
       grep -qF 'listen [::1]:38011;' ${ipv6Conf}
+      grep -qF 'location ~ ^/snapshot/v2/(pruned/|)([0-9]+)$ {' ${ipv6Conf}
+      grep -qF 'try_files /v2/$1$2.bin =404;' ${ipv6Conf}
       grep -qF 'listen 127.0.0.1:58011;' ${signetConf}
+      grep -qF 'v2_pruned_full="/var/lib/rgs-mutinynet/symlinks/v2/pruned/0.bin"' ${mutinynetFreshness}
+      grep -qF 'within dual-endpoint initial-sync grace' ${mutinynetFreshness}
+      if grep -qF 'v2_pruned_full' ${signetFreshness}; then
+        echo "unpruned signet freshness check unexpectedly required v2/pruned/0.bin" >&2
+        exit 1
+      fi
       touch $out
     ''
   else

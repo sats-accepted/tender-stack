@@ -392,8 +392,8 @@ let
       }
     else if !backend.http.enable then
       {
-        "~ ^/snapshot/v2/(?<ts>[0-9]+)$" = {
-          tryFiles = "/v2/$ts.bin =404";
+        "~ ^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]+)$" = {
+          tryFiles = "/v2/$variant$ts.bin =404";
           extraConfig = ''
             default_type application/octet-stream;
             ${limitReq}
@@ -405,7 +405,7 @@ let
       }
     else
       {
-        "~ ^/snapshot/v2/(?<ts>[0-9]+)$" = {
+        "~ ^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]+)$" = {
           proxyPass = "http://${address.localTarget backend}";
           recommendedProxySettings = false;
           extraConfig = ''

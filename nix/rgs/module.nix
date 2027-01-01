@@ -24,6 +24,7 @@ let
     mkOption
     nameValuePair
     optionalAttrs
+    optionalString
     optionals
     types
     unique
@@ -33,7 +34,7 @@ let
   hardening = import ../hardening.nix;
   restartSec = 30;
 
-  # testnet4 is omitted: pinned rgs (f9fa15d src/config.rs:55-64) panics on "testnet4".
+  # testnet4 is omitted: pinned rgs (997269e src/config.rs:55-64) panics on "testnet4".
   networks = {
     mainnet = {
       rgsNetwork = "bitcoin";
@@ -122,9 +123,9 @@ let
         default_type application/octet-stream;
         server {
           listen ${listener.hostPort cfg.${name}};
-          location ~ ^/snapshot/v2/([0-9]+)$ {
+          location ~ ^/snapshot/v2/(pruned/|)([0-9]+)$ {
             root /var/lib/rgs-${name}/symlinks;
-            try_files /v2/$1.bin =404;
+            try_files /v2/$1$2.bin =404;
           }
           location / {
             return 404;
@@ -138,18 +139,23 @@ let
     let
       user = "rgs-${name}";
       maxAge = toString cfg.${name}.freshnessCheck.maxAge;
+      pruningEnabled = cfg.${name}.pruning.enable;
     in
     pkgs.writeShellScript "${user}-freshness-check" ''
       set -euo pipefail
       v2_full="/var/lib/${user}/symlinks/v2/0.bin"
+      ${optionalString pruningEnabled ''
+        v2_pruned_full="/var/lib/${user}/symlinks/v2/pruned/0.bin"
+        stats_file="/var/lib/${user}/symlinks/snapshot_stats.json"
+      ''}
       update_time="/var/lib/${user}/symlinks/update_time.txt"
       runtime_dir="/run/${user}"
       max_age=${maxAge}
 
       ts=""
-      # RGS deletes snapshots/ and symlinks/ before renaming pending dirs (src/snapshot.rs:217-224).
+      # RGS moves snapshots/ and symlinks/ aside before renaming pending dirs into place (src/snapshot.rs:1203-1233).
       for attempt in 1 2 3 4 5; do
-        if [ -s "$v2_full" ] && raw=$(cat "$update_time" 2>/dev/null) && [ -n "$raw" ]; then
+        if [ -s "$v2_full" ] ${optionalString pruningEnabled ''&& [ -s "$v2_pruned_full" ] ''}&& raw=$(cat "$update_time" 2>/dev/null) && [ -n "$raw" ]; then
           ts=$raw
           break
         fi
@@ -171,7 +177,39 @@ let
           echo "${user}: no snapshot after ''${uptime}s (maxAge ''${max_age}s): $update_time missing" >&2
           exit 1
         fi
-        echo "${user}: snapshot missing or unreadable ($v2_full / $update_time)" >&2
+        ${optionalString pruningEnabled ''
+          if [ -s "$v2_full" ] && [ ! -e "$v2_pruned_full" ] && [ ! -L "$v2_pruned_full" ] \
+            && raw=$(cat "$update_time" 2>/dev/null) && [[ $raw =~ ^[0-9]+$ ]]; then
+            age=$((now - 10#$raw))
+            if [ "$age" -gt "$max_age" ]; then
+              echo "${user}: snapshot stale (update_time=$raw, age=''${age}s > maxAge=''${max_age}s) and $v2_pruned_full missing; inspect journalctl -u ${user}.service" >&2
+              exit 1
+            fi
+            if [ -d "$runtime_dir" ] \
+              && ! grep -Eq '"dual_endpoints"[[:space:]]*:[[:space:]]*true' "$stats_file" 2>/dev/null; then
+              started=$(stat -c %Y "$runtime_dir")
+              uptime=$((now - started))
+              if [ "$uptime" -le "$max_age" ]; then
+                echo "${user}: no pruned snapshot yet; within dual-endpoint initial-sync grace (''${uptime}s <= ''${max_age}s)"
+                exit 0
+              fi
+              echo "${user}: no pruned snapshot after ''${uptime}s (maxAge ''${max_age}s): $v2_pruned_full missing; inspect journalctl -u ${user}.service" >&2
+              exit 1
+            fi
+          fi
+          missing=""
+          [ -s "$v2_full" ] || missing="$v2_full"
+          [ -s "$v2_pruned_full" ] || missing="''${missing:+$missing, }$v2_pruned_full"
+          { [ -r "$update_time" ] && [ -s "$update_time" ]; } || missing="''${missing:+$missing, }$update_time"
+          echo "${user}: snapshot missing or unreadable (''${missing:-$v2_full, $v2_pruned_full, $update_time}); inspect journalctl -u ${user}.service" >&2
+        ''}${
+          optionalString (!pruningEnabled) ''
+            missing=""
+            [ -s "$v2_full" ] || missing="$v2_full"
+            { [ -r "$update_time" ] && [ -s "$update_time" ]; } || missing="''${missing:+$missing, }$update_time"
+            echo "${user}: snapshot missing or unreadable (''${missing:-$v2_full, $update_time}); inspect journalctl -u ${user}.service" >&2
+          ''
+        }
         exit 1
       fi
 
@@ -205,7 +243,7 @@ in
             # nginx runs unprivileged, so it cannot bind below 1024.
             type = types.ints.between 1024 65535;
             default = network.httpPort;
-            description = "Port the snapshots are served on, over plain HTTP at `/snapshot/v2/<timestamp>`.";
+            description = "Port the snapshots are served on, over plain HTTP at `/snapshot/v2/<timestamp>` (unpruned) and, when `pruning.enable` is true, `/snapshot/v2/pruned/<timestamp>` (bounded).";
           };
           interfaces = "Interfaces whose firewall admits `port`. Plain HTTP carries the graph unsigned, so name links whose path is trusted.";
         }
@@ -225,7 +263,7 @@ in
         type = types.package;
         default = config.services.tender-stack.internal.packages.rapid-gossip-sync-server;
         defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`, or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false";
-        description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), the cached-graph restart catch-up fix (7958856), and stable-criteria snapshot pruning with delta re-entry and toggle-off drain (f9fa15d).";
+        description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), the cached-graph restart catch-up fix (7958856), stable-criteria snapshot pruning (f9fa15d), and dual unpruned/pruned v2 endpoints with rename-aside swap recovery (997269e).";
       };
 
       peers =
@@ -240,19 +278,19 @@ in
         enable = mkOption {
           type = types.bool;
           default = prunedByDefault;
-          description = "Prune published RGS snapshots for ${name} to stay within the configured channel and node limits while keeping the in-memory graph and PostgreSQL unpruned. Defaults to `true` on `mainnet` and `mutinynet` (26,000 channels / 6,500 nodes, leaving delta-churn headroom below hashbrown 0.13.2's 28,671-channel / 7,167-node in-place rehash ceiling for memory-bounded LDK/RGS clients) and `false` on `regtest` and `signet`. Setting `false` omits all `RAPID_GOSSIP_SYNC_SERVER_PRUNE_*` variables even when other pruning options remain set; unbounded snapshots start on the first off cycle (which memory-bounded clients may reject once the live graph exceeds their cap), and the pruning-capable package must stay deployed until `symlinks/snapshot_stats.json` from a snapshot published after the toggle reports both `pruning_enabled: false` and `drain_active: false` (42 days at default 3-hour intervals; otherwise follow the rollback runbook in `specs/architecture.md`).";
+          description = "Publish a bounded pruned v2 snapshot stream for ${name} at `/snapshot/v2/pruned/<timestamp>` while keeping `/snapshot/v2/<timestamp>`, the in-memory graph, and PostgreSQL unpruned. Defaults to `true` on `mainnet` and `mutinynet` (26,000 channels / 6,500 nodes, leaving delta-churn headroom below hashbrown 0.13.2's 28,671-channel / 7,167-node in-place rehash ceiling for memory-bounded LDK/RGS clients) and `false` on `regtest` and `signet`. `/snapshot/v2` and `/snapshot/v2/pruned` are independent streams: moving a client with a persisted `NetworkGraph` between them requires resetting its persisted graph and RGS sync timestamp to `0`. Setting `false` omits all `RAPID_GOSSIP_SYNC_SERVER_PRUNE_*` variables even when other pruning options remain set, retires `/snapshot/v2/pruned` with HTTP `404` on the next snapshot cycle, and clears pruning tables on pure dual-endpoint hosts (hosts upgraded from single-endpoint pruning `f9fa15d` keep a 42-day legacy `/snapshot/v2` drain until `symlinks/snapshot_stats.json` reports `drain_active: false`, and must keep a pruning-capable package until then or follow the rollback runbook in `specs/architecture.md`). Downgrading `package` to `f9fa15d` or upstream `7958856` causes HTTP `404` on `/snapshot/v2/pruned` until upgraded back or clients move to `/snapshot/v2` with a graph reset.";
         };
 
         maxChannels = mkOption {
           type = types.nullOr types.ints.positive;
           default = if prunedByDefault then 26000 else null;
-          description = "Maximum channels kept in each published snapshot when pruning is enabled, or `null` for unbounded. Defaults to `26000` on `mainnet` and `mutinynet`, and `null` on `regtest` and `signet`.";
+          description = "Maximum channels kept in each published pruned snapshot (`/snapshot/v2/pruned`) when pruning is enabled, or `null` for unbounded. Defaults to `26000` on `mainnet` and `mutinynet`, and `null` on `regtest` and `signet`.";
         };
 
         maxNodes = mkOption {
           type = types.nullOr (types.ints.between 2 2147483647);
           default = if prunedByDefault then 6500 else null;
-          description = "Maximum distinct nodes kept in each published snapshot when pruning is enabled (at least 2), or `null` for unbounded. Defaults to `6500` on `mainnet` and `mutinynet`, and `null` on `regtest` and `signet`.";
+          description = "Maximum distinct nodes kept in each published pruned snapshot (`/snapshot/v2/pruned`) when pruning is enabled (at least 2), or `null` for unbounded. Defaults to `6500` on `mainnet` and `mutinynet`, and `null` on `regtest` and `signet`.";
         };
 
         minCapacitySats = mkOption {
@@ -290,7 +328,7 @@ in
       http.enable = mkOption {
         type = types.bool;
         default = true;
-        description = "Run `rgs-${name}-http.service` (nginx) to serve `/var/lib/rgs-${name}/symlinks` over plain HTTP. Disable when an external reverse proxy serves that directory directly via group `rgs-${name}` and maps `/snapshot/v2/<timestamp>` to `symlinks/v2/<timestamp>.bin`.";
+        description = "Run `rgs-${name}-http.service` (nginx) to serve `/var/lib/rgs-${name}/symlinks` over plain HTTP. Disable when an external reverse proxy serves that directory directly via group `rgs-${name}` and maps `/snapshot/v2/<timestamp>` to `symlinks/v2/<timestamp>.bin` and `/snapshot/v2/pruned/<timestamp>` to `symlinks/v2/pruned/<timestamp>.bin`.";
       };
 
       bitcoind.remote = remoteBitcoind.option {
@@ -426,7 +464,7 @@ in
           # Never starts RGS when stopped; fails immediately instead.
           requisite = [ "${user}.service" ];
           after = [ "${user}.service" ];
-          path = [ pkgs.coreutils ];
+          path = [ pkgs.coreutils ] ++ optionals cfg.${name}.pruning.enable [ pkgs.gnugrep ];
           serviceConfig = hardening // {
             Type = "oneshot";
             ExecStart = freshnessCheck name;
@@ -509,8 +547,13 @@ in
             }) must exceed RGS's 10,800 s snapshot interval; set it above 10800.";
           }
           {
-            assertion = !p.enable || (cfg.${name}.package.tender-stack.snapshotPruning or false == true);
-            message = "services.tender-stack.rgs.${name}.package does not support snapshot pruning (missing passthru.tender-stack.snapshotPruning): use this flake's rapid-gossip-sync-server package; setting services.tender-stack.rgs.${name}.pruning.enable = false is safe only if this host has never published pruned snapshots (otherwise follow the rollback procedure in specs/architecture.md).";
+            assertion =
+              !p.enable
+              || (
+                (cfg.${name}.package.tender-stack.snapshotPruning or false == true)
+                && (cfg.${name}.package.tender-stack.dualEndpoints or false == true)
+              );
+            message = "services.tender-stack.rgs.${name}.package does not support dual-endpoint snapshot pruning (requires passthru.tender-stack.snapshotPruning and passthru.tender-stack.dualEndpoints): use this flake's rapid-gossip-sync-server package, or set services.tender-stack.rgs.${name}.pruning.enable = false (which retires /snapshot/v2/pruned with HTTP 404; hosts upgraded from single-endpoint pruning within 42 days must keep a pruning-capable package until drain_active is false, or follow the rollback procedure in specs/architecture.md).";
           }
           {
             assertion = !p.enable || p.maxChannels != null || p.maxNodes != null || p.minCapacitySats > 0;

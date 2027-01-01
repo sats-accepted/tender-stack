@@ -73,7 +73,11 @@ in
           pinnedNodes = [ nodes.bob.id ];
         };
       };
-      virtualisation.memorySize = 2048;
+      virtualisation = {
+        memorySize = 2048;
+        # Dual-endpoint swap holds live and pending symlink trees (~88k inodes), exceeding a 1 GiB ext4 image's 65,536 inodes.
+        diskSize = 4096;
+      };
       systemd.services = {
         # A tenth of journald's default: one unfiltered generation would be suppressed.
         rgs-regtest.serviceConfig = {
@@ -497,9 +501,15 @@ in
         cap_log = switch_rgs("prunedCap")
         assert "Pruning evicted 1 of 2 candidate channels with zero pinned nodes configured" in cap_log, cap_log
         assert "Snapshot summary at " in cap_log, cap_log
-        assert (
-            "Persisting 18446744073709551615-second snapshot: " in cap_log
-            and "(3 messages, 1 announcements, 2 updates" in cap_log
+        assert any(
+            "Persisting 18446744073709551615-second pruned snapshot: " in line
+            and "(3 messages, 1 announcements, 2 updates" in line
+            for line in cap_log.splitlines()
+        ), cap_log
+        assert any(
+            "Persisting 18446744073709551615-second snapshot: " in line
+            and "(6 messages, 2 announcements, 4 updates" in line
+            for line in cap_log.splitlines()
         ), cap_log
         kept_scids = server.succeed(f"{psql} --command='SELECT short_channel_id FROM rgs_pruned_channels'").split()
         assert kept_scids == [charlie_scid], (kept_scids, charlie_scid)
@@ -536,9 +546,8 @@ in
 
         pinned_log = switch_rgs("prunedPinned")
         assert "Snapshot summary at " in pinned_log, pinned_log
-        assert "Persisting 10800-second snapshot:" in pinned_log, pinned_log
         assert any(
-            "Persisting 10800-second snapshot:" in line and "(3 messages, 1 announcements, 2 updates" in line
+            "Persisting 10800-second pruned snapshot:" in line and "(3 messages, 1 announcements, 2 updates" in line
             for line in pinned_log.splitlines()
         ), pinned_log
         kept_scids = server.succeed(f"{psql} --command='SELECT short_channel_id FROM rgs_pruned_channels'").split()
@@ -572,33 +581,28 @@ in
         env_text = server.succeed("systemctl show -P Environment rgs-regtest")
         assert "RAPID_GOSSIP_SYNC_SERVER_PRUNE_" not in env_text, env_text
         assert any(
-            "Persisting 10800-second snapshot:" in line and "2 announcements, 4 updates" in line
+            "Persisting 18446744073709551615-second snapshot:" in line and "2 announcements, 4 updates" in line
             for line in drain_log.splitlines()
         ), drain_log
-        drain_meta = server.succeed(
-            f"{psql} --command='SELECT pruning_active, disabled_at IS NOT NULL FROM rgs_pruning_meta'"
-        ).strip()
-        assert drain_meta == "f|t", drain_meta
-        kept_scids = sorted(
-            server.succeed(f"{psql} --command='SELECT short_channel_id FROM rgs_pruned_channels'").split()
-        )
-        assert kept_scids == sorted([bob_scid, charlie_scid]), (kept_scids, bob_scid, charlie_scid)
+        assert server.succeed(f"{psql} --command='SELECT count(*) FROM rgs_pruning_meta'").strip() == "0"
+        assert server.succeed(f"{psql} --command='SELECT count(*) FROM rgs_pruned_channels'").strip() == "0"
         drain_stats = json.loads(server.succeed("cat /var/lib/rgs-regtest/symlinks/snapshot_stats.json"))
         assert (
             drain_stats["pruning_enabled"] is False
-            and drain_stats["drain_active"] is True
+            and drain_stats["drain_active"] is False
+            and drain_stats["dual_endpoints"] is False
             and drain_stats["candidate_channels"] == 2
             and drain_stats["kept_channels"] == 2
             and drain_stats["max_channels"] is None
             and drain_stats["candidate_nodes"] == 3
             and drain_stats["kept_nodes"] == 3
             and drain_stats["max_nodes"] is None
-            and drain_stats["entered_channels"] == 1
+            and drain_stats["entered_channels"] == 0
             and drain_stats["evicted_channels"] == 0
         ), drain_stats
         drain_status = json.loads(server.succeed("tender-stack status --json --check"))
         assert drain_status["healthy"] is True, drain_status
-        assert drain_status["services"]["rgs"]["regtest"]["snapshot_stats"]["drain_active"] is True, drain_status
+        assert drain_status["services"]["rgs"]["regtest"]["snapshot_stats"]["drain_active"] is False, drain_status
         assert drain_status["services"]["rgs"]["regtest"]["snapshot_stats"]["kept_channels"] == 2, drain_status
 
         unpriv_status = json.loads(server.succeed("runuser -u nobody -- tender-stack status --json"))

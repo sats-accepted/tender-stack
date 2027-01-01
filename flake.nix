@@ -25,7 +25,7 @@
       flake = false;
     };
     rgs = {
-      url = "github:amackillop/rapid-gossip-sync-server/f9fa15dcba8910f3792aa341683d7cc054946452";
+      url = "github:amackillop/rapid-gossip-sync-server/997269e1a858f8f7ab7776ff977ed2e0ab812086";
       flake = false;
     };
     # Fork branch wallet-lease, adding store leases, write fencing, and HTTP/TCP keep-alive.
