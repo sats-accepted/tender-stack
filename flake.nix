@@ -716,7 +716,12 @@
             import ./tests/fulcrum-regtest.nix { module = self.nixosModules.fulcrum; }
           );
 
-          rgs = runVMTest (import ./tests/rgs.nix { module = self.nixosModules.rgs; });
+          rgs = runVMTest (
+            import ./tests/rgs.nix {
+              module = self.nixosModules.rgs;
+              statusModule = self.nixosModules.status;
+            }
+          );
 
           regtest = runVMTest (import ./tests/regtest.nix { module = self.nixosModules.regtest; });
 

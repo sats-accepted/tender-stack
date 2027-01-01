@@ -17,7 +17,7 @@ use crate::verdict::{
     CheckStatus, Details, HttpFailure, Networks, ProbeError, Report, Shown, TIMEOUT_SECS,
     UnitStatus, bitcoind_chain, check_verdict, daemon_reason, error_value, excerpt, last_backup,
     ldk_balances, ldk_channels, ldk_funding_coins, ldk_node, ldk_utxo_pool_status, object,
-    parse_show, parse_trigger, string, unit_path,
+    parse_show, parse_trigger, rgs_snapshot_stats, string, unit_path,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(TIMEOUT_SECS);
@@ -352,8 +352,39 @@ fn update_time(path: &Path) -> Result<i64, ProbeError> {
         .map_err(|_| error(format!("not a timestamp: {text:?}")))
 }
 
-fn rgs_details(path: &Path, now: i64) -> Details {
-    match update_time(path) {
+fn snapshot_stats_details(path: &Path) -> Option<JsonValue> {
+    let mut text = String::new();
+    match File::open(path).and_then(|file| file.take(MAX_STATUS_FILE).read_to_string(&mut text)) {
+        Ok(_) => Some(match JsonValue::parse(&text) {
+            Ok(doc) => rgs_snapshot_stats(&doc).unwrap_or_else(|field| {
+                object([(
+                    "error",
+                    string(excerpt(&format!(
+                        "{}: missing or invalid field {field:?}",
+                        path.display()
+                    ))),
+                )])
+            }),
+            Err(e) => object([(
+                "error",
+                string(excerpt(&format!("{}: {e}", path.display()))),
+            )]),
+        }),
+        // Omit only on NotFound (older RGS binaries or before the first snapshot).
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Some(object([(
+            "error",
+            string("permission denied (run as root)"),
+        )])),
+        Err(e) => Some(object([(
+            "error",
+            string(excerpt(&format!("{}: {e}", path.display()))),
+        )])),
+    }
+}
+
+fn rgs_details(path: &Path, snapshot_stats: Option<&Path>, now: i64) -> Details {
+    let mut facts = match update_time(path) {
         Ok(updated) => vec![
             ("update_time".to_owned(), JsonValue::Int(updated.into())),
             (
@@ -362,7 +393,11 @@ fn rgs_details(path: &Path, now: i64) -> Details {
             ),
         ],
         Err(e) => error_details(&e),
+    };
+    if let Some(stats) = snapshot_stats.and_then(snapshot_stats_details) {
+        facts.push(("snapshot_stats".to_owned(), stats));
     }
+    facts
 }
 
 fn vss_details(pgbackrest: Option<&Path>) -> Details {
@@ -452,7 +487,11 @@ fn details(kind: &Kind) -> Details {
     match kind {
         Kind::Bitcoind { cli } => bitcoind_details(cli),
         Kind::Esplora { url } => esplora_details(url),
-        Kind::Rgs { update_time, .. } => rgs_details(update_time, unix_now()),
+        Kind::Rgs {
+            update_time,
+            snapshot_stats,
+            ..
+        } => rgs_details(update_time, snapshot_stats.as_deref(), unix_now()),
         Kind::VssServer { pgbackrest } => vss_details(pgbackrest.as_deref()),
         Kind::LdkServer {
             cli, funding_coins, ..

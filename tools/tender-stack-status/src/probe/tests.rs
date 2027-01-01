@@ -167,8 +167,8 @@ fn rgs_reports_the_update_time_and_its_age() {
             ("age_seconds".to_owned(), JsonValue::Int(age)),
         ]
     };
-    assert_eq!(rgs_details(&path, 160), expected(60));
-    assert_eq!(rgs_details(&path, 90), expected(-10));
+    assert_eq!(rgs_details(&path, None, 160), expected(60));
+    assert_eq!(rgs_details(&path, None, 90), expected(-10));
     std::fs::write(&path, "later").unwrap();
     assert_eq!(
         update_time(&path),
@@ -182,6 +182,88 @@ fn rgs_reports_the_update_time_and_its_age() {
         update_time(&path),
         Err(ProbeError::UpdateTime { .. })
     ));
+}
+
+#[test]
+fn rgs_snapshot_stats_omits_not_found_and_reports_parse_and_io_errors() {
+    let missing = std::env::temp_dir().join(format!(
+        "tender-stack-status-{}-missing.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&missing);
+    assert_eq!(snapshot_stats_details(&missing), None);
+
+    let malformed = temp_file("bad-stats.json", "{not-json");
+    let err = snapshot_stats_details(&malformed).unwrap();
+    assert!(
+        err.get("error")
+            .and_then(JsonValue::as_str)
+            .is_some_and(|m| m.contains("bad-stats.json")),
+        "{err:?}"
+    );
+    std::fs::remove_file(&malformed).unwrap();
+
+    let incomplete = temp_file("incomplete-stats.json", "{}");
+    let err = snapshot_stats_details(&incomplete).unwrap();
+    assert!(
+        err.get("error")
+            .and_then(JsonValue::as_str)
+            .is_some_and(
+                |m| m.contains("incomplete-stats.json") && m.contains("reference_timestamp")
+            ),
+        "{err:?}"
+    );
+    std::fs::remove_file(&incomplete).unwrap();
+
+    let dir_path = std::env::temp_dir().join(format!(
+        "tender-stack-status-{}-stats-dir",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir(&dir_path);
+    let err = snapshot_stats_details(&dir_path).unwrap();
+    assert!(
+        err.get("error")
+            .and_then(JsonValue::as_str)
+            .is_some_and(|m| m.contains("stats-dir")),
+        "{err:?}"
+    );
+    let _ = std::fs::remove_dir(&dir_path);
+
+    let valid = temp_file(
+        "good-stats.json",
+        r#"{
+          "reference_timestamp": 100,
+          "max_published_reference": 100,
+          "update_time": 105,
+          "publish_nonce": 42,
+          "pruning_enabled": true,
+          "drain_active": false,
+          "candidate_channels": 10,
+          "kept_channels": 8,
+          "max_channels": 8,
+          "candidate_nodes": 6,
+          "kept_nodes": 5,
+          "max_nodes": 5,
+          "pinned_nodes_count": 1,
+          "pinned_channels": 2,
+          "entered_channels": 1,
+          "evicted_channels": 0,
+          "entered_nodes": 1,
+          "evicted_nodes": 0,
+          "entered_channels_7d": 3,
+          "evicted_channels_7d": 2,
+          "entered_nodes_7d": 2,
+          "evicted_nodes_7d": 1
+        }"#,
+    );
+    let update = temp_file("stats-update-time", "105\n");
+    let facts = rgs_details(&update, Some(&valid), 120);
+    assert_eq!(facts.len(), 3);
+    assert_eq!(facts[2].0, "snapshot_stats");
+    assert_eq!(facts[2].1.get("kept_channels"), Some(&JsonValue::Int(8)));
+    assert_eq!(facts[2].1.get("pinned_channels"), Some(&JsonValue::Int(2)));
+    std::fs::remove_file(&valid).unwrap();
+    std::fs::remove_file(&update).unwrap();
 }
 
 /// Stands in for systemctl, busctl and every service CLI, logging what it is asked.
@@ -233,6 +315,7 @@ fn collect_reads_the_timer_first_and_asks_only_healthy_services() {
                 Kind::Rgs {
                     update_time: "/nonexistent".into(),
                     max_age_secs: None,
+                    snapshot_stats: Some("/nonexistent-stats".into()),
                 },
             ),
         ],

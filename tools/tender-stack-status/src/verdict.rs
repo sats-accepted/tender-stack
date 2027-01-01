@@ -1007,6 +1007,80 @@ pub fn ldk_utxo_pool_status(
     Ok(JsonValue::Object(members))
 }
 
+/// Projects `symlinks/snapshot_stats.json` written by RGS; returns the first missing or mistyped field name.
+pub fn rgs_snapshot_stats(info: &JsonValue) -> Result<JsonValue, &'static str> {
+    let bool_field = |key: &'static str| {
+        info.get(key)
+            .and_then(JsonValue::as_bool)
+            .map(JsonValue::Bool)
+            .ok_or(key)
+    };
+    let u64_field = |key: &'static str| {
+        info.get(key)
+            .and_then(JsonValue::as_u64)
+            .map(|n| JsonValue::Int(n.into()))
+            .ok_or(key)
+    };
+    let opt_u64_field = |key: &'static str| match info.get(key) {
+        Some(JsonValue::Null) => Ok(JsonValue::Null),
+        Some(v) => v.as_u64().map(|n| JsonValue::Int(n.into())).ok_or(key),
+        None => Err(key),
+    };
+    Ok(JsonValue::Object(vec![
+        (
+            "reference_timestamp".to_owned(),
+            u64_field("reference_timestamp")?,
+        ),
+        (
+            "max_published_reference".to_owned(),
+            u64_field("max_published_reference")?,
+        ),
+        ("update_time".to_owned(), u64_field("update_time")?),
+        ("pruning_enabled".to_owned(), bool_field("pruning_enabled")?),
+        ("drain_active".to_owned(), bool_field("drain_active")?),
+        (
+            "candidate_channels".to_owned(),
+            u64_field("candidate_channels")?,
+        ),
+        ("kept_channels".to_owned(), u64_field("kept_channels")?),
+        ("max_channels".to_owned(), opt_u64_field("max_channels")?),
+        ("candidate_nodes".to_owned(), u64_field("candidate_nodes")?),
+        ("kept_nodes".to_owned(), u64_field("kept_nodes")?),
+        ("max_nodes".to_owned(), opt_u64_field("max_nodes")?),
+        (
+            "pinned_nodes_count".to_owned(),
+            u64_field("pinned_nodes_count")?,
+        ),
+        ("pinned_channels".to_owned(), u64_field("pinned_channels")?),
+        (
+            "entered_channels".to_owned(),
+            u64_field("entered_channels")?,
+        ),
+        (
+            "evicted_channels".to_owned(),
+            u64_field("evicted_channels")?,
+        ),
+        ("entered_nodes".to_owned(), u64_field("entered_nodes")?),
+        ("evicted_nodes".to_owned(), u64_field("evicted_nodes")?),
+        (
+            "entered_channels_7d".to_owned(),
+            u64_field("entered_channels_7d")?,
+        ),
+        (
+            "evicted_channels_7d".to_owned(),
+            u64_field("evicted_channels_7d")?,
+        ),
+        (
+            "entered_nodes_7d".to_owned(),
+            u64_field("entered_nodes_7d")?,
+        ),
+        (
+            "evicted_nodes_7d".to_owned(),
+            u64_field("evicted_nodes_7d")?,
+        ),
+    ]))
+}
+
 fn optional(text: Option<&String>) -> JsonValue {
     text.map_or(JsonValue::Null, string)
 }

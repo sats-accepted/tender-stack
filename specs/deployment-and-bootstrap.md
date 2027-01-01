@@ -139,8 +139,9 @@ Cross-key rules enforced at evaluation:
 
 - `/etc/tender-stack/status.json` is written when `services.tender-stack.status.enable` is on
   (default off, on by default under all four profiles), which also installs
-  `tender-stack`. It lists enabled daemons (including `utxo_pool_status_file`
-  and `utxo_pool_interval_secs` on `ldk-server` when `utxoPool.enable` is on),
+  `tender-stack`. It lists enabled daemons (including `snapshot_stats` on `rgs`,
+  and `utxo_pool_status_file` and `utxo_pool_interval_secs` on `ldk-server`
+  when `utxoPool.enable` is on),
   oneshot checks with their timers (including `tender-stack-utxo-pool-<net>`
   when `utxoPool.enable` is on), wrappers under `/run/current-system/sw/bin`,
   and per-network client-facing `pairing` endpoints (Esplora, VSS, RGS, LDK
@@ -316,7 +317,9 @@ accepting only status 200 and failing on a body cut short of
 
 For healthy daemons, `services.<kind>.<net>` reports `bitcoind` (chain,
 blocks, headers, IBD), `esplora` (tip height), `rgs` (`update_time.txt` time,
-age, freshness `Result`), `vss-server` (pgBackRest status and last backup when
+age, freshness `Result`, and `snapshot_stats` from `symlinks/snapshot_stats.json`,
+omitted only on `NotFound` and reported as `{"error": ...}` on permission,
+I/O, JSON parse, or missing or mistyped field errors), `vss-server` (pgBackRest status and last backup when
 backups are on), and `ldk-server` (node ID, best block height, channel count, balances,
 `funding_coins` when the package declares
 `passthru.tender-stack.lsps2FundingCoins`, and `utxo_pool` from
@@ -366,7 +369,12 @@ during IBD): `tender_stack_healthy`, `tender_stack_status_scrape_timestamp_secon
 `network=""`), `tender_stack_check_healthy{unit,timer}`, and `{network}` detail gauges
 `tender_stack_bitcoind_blocks`, `tender_stack_bitcoind_headers`, `tender_stack_bitcoind_ibd`,
 `tender_stack_esplora_tip_height`, `tender_stack_rgs_update_timestamp_seconds`,
-`tender_stack_rgs_age_seconds`, `tender_stack_vss_backup_status_code`,
+`tender_stack_rgs_age_seconds`, `tender_stack_rgs_channels_kept`,
+`tender_stack_rgs_channels_candidate`, `tender_stack_rgs_nodes_kept`,
+`tender_stack_rgs_nodes_candidate`, `tender_stack_rgs_pinned_nodes`,
+`tender_stack_rgs_pinned_channels`, `tender_stack_rgs_channels_entered_7d`,
+`tender_stack_rgs_channels_evicted_7d`, `tender_stack_rgs_nodes_entered_7d`,
+`tender_stack_rgs_nodes_evicted_7d`, `tender_stack_vss_backup_status_code`,
 `tender_stack_vss_last_backup_timestamp_seconds` (once a backup exists),
 `tender_stack_ldk_best_block_height`, `tender_stack_ldk_channels`,
 `tender_stack_ldk_onchain_balance_sats`, `tender_stack_ldk_spendable_onchain_balance_sats`,

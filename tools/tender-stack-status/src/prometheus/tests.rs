@@ -76,7 +76,12 @@ fn full() -> Report {
                 "rgs",
                 &[(
                     "a",
-                    r#"{"update_time": 4, "age_seconds": -5, "freshness_result": "success"}"#,
+                    r#"{"update_time": 4, "age_seconds": -5, "freshness_result": "success",
+                        "snapshot_stats": {"kept_channels": 20, "candidate_channels": 21,
+                            "kept_nodes": 22, "candidate_nodes": 23,
+                            "pinned_nodes_count": 24, "pinned_channels": 25,
+                            "entered_channels_7d": 26, "evicted_channels_7d": 27,
+                            "entered_nodes_7d": 28, "evicted_nodes_7d": 29}}"#,
                 )],
             ),
             service(
@@ -131,6 +136,16 @@ fn every_metric_is_written_and_nothing_else_from_the_report() {
             r#"tender_stack_esplora_tip_height{network="a"} 3"#,
             r#"tender_stack_rgs_update_timestamp_seconds{network="a"} 4"#,
             r#"tender_stack_rgs_age_seconds{network="a"} -5"#,
+            r#"tender_stack_rgs_channels_kept{network="a"} 20"#,
+            r#"tender_stack_rgs_channels_candidate{network="a"} 21"#,
+            r#"tender_stack_rgs_nodes_kept{network="a"} 22"#,
+            r#"tender_stack_rgs_nodes_candidate{network="a"} 23"#,
+            r#"tender_stack_rgs_pinned_nodes{network="a"} 24"#,
+            r#"tender_stack_rgs_pinned_channels{network="a"} 25"#,
+            r#"tender_stack_rgs_channels_entered_7d{network="a"} 26"#,
+            r#"tender_stack_rgs_channels_evicted_7d{network="a"} 27"#,
+            r#"tender_stack_rgs_nodes_entered_7d{network="a"} 28"#,
+            r#"tender_stack_rgs_nodes_evicted_7d{network="a"} 29"#,
             r#"tender_stack_vss_backup_status_code{network="a"} 0"#,
             r#"tender_stack_vss_last_backup_timestamp_seconds{network="a"} 6"#,
             r#"tender_stack_ldk_best_block_height{network="a"} 7"#,
@@ -161,7 +176,13 @@ fn a_fact_not_read_has_no_series() {
         services: vec![
             service("bitcoind", &[("a", r#"{"error": "secret-error-text"}"#)]),
             service("esplora", &[("a", "{}")]),
-            service("rgs", &[("a", r#"{"freshness_result": null}"#)]),
+            service(
+                "rgs",
+                &[
+                    ("a", r#"{"freshness_result": null}"#),
+                    ("b", r#"{"snapshot_stats": {"error": "secret-error-text"}}"#),
+                ],
+            ),
             service(
                 "vss-server",
                 &[

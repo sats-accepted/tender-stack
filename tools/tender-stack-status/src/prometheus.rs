@@ -36,7 +36,7 @@ const fn number(
     }
 }
 
-const FACTS: [Fact; 22] = [
+const FACTS: [Fact; 32] = [
     number(
         "tender_stack_bitcoind_blocks",
         "Blocks bitcoind has validated.",
@@ -73,6 +73,66 @@ const FACTS: [Fact; 22] = [
         "Seconds since the last RGS update.",
         "rgs",
         &["age_seconds"],
+    ),
+    number(
+        "tender_stack_rgs_channels_kept",
+        "Channels kept in the latest RGS full snapshot.",
+        "rgs",
+        &["snapshot_stats", "kept_channels"],
+    ),
+    number(
+        "tender_stack_rgs_channels_candidate",
+        "Bidirectional candidate channels considered for the latest RGS snapshot.",
+        "rgs",
+        &["snapshot_stats", "candidate_channels"],
+    ),
+    number(
+        "tender_stack_rgs_nodes_kept",
+        "Distinct nodes kept in the latest RGS full snapshot.",
+        "rgs",
+        &["snapshot_stats", "kept_nodes"],
+    ),
+    number(
+        "tender_stack_rgs_nodes_candidate",
+        "Distinct candidate nodes considered for the latest RGS snapshot.",
+        "rgs",
+        &["snapshot_stats", "candidate_nodes"],
+    ),
+    number(
+        "tender_stack_rgs_pinned_nodes",
+        "Configured RGS pinned node count.",
+        "rgs",
+        &["snapshot_stats", "pinned_nodes_count"],
+    ),
+    number(
+        "tender_stack_rgs_pinned_channels",
+        "Pinned channels kept in the latest RGS full snapshot.",
+        "rgs",
+        &["snapshot_stats", "pinned_channels"],
+    ),
+    number(
+        "tender_stack_rgs_channels_entered_7d",
+        "Channels entering the RGS pruned set over the trailing 7 days.",
+        "rgs",
+        &["snapshot_stats", "entered_channels_7d"],
+    ),
+    number(
+        "tender_stack_rgs_channels_evicted_7d",
+        "Channels evicted from the RGS pruned set over the trailing 7 days.",
+        "rgs",
+        &["snapshot_stats", "evicted_channels_7d"],
+    ),
+    number(
+        "tender_stack_rgs_nodes_entered_7d",
+        "Nodes entering the RGS pruned set over the trailing 7 days.",
+        "rgs",
+        &["snapshot_stats", "entered_nodes_7d"],
+    ),
+    number(
+        "tender_stack_rgs_nodes_evicted_7d",
+        "Nodes evicted from the RGS pruned set over the trailing 7 days.",
+        "rgs",
+        &["snapshot_stats", "evicted_nodes_7d"],
     ),
     number(
         "tender_stack_vss_backup_status_code",

@@ -193,6 +193,7 @@ let
               "pgbackrest"
               "update_time"
               "max_age_secs"
+              "snapshot_stats"
               "funding_coins"
             ] (lib.attrNames d)
           )
@@ -206,6 +207,7 @@ let
         "vss-server.pgbackrest" = "/run/current-system/sw/bin/pgbackrest-vss-mutinynet-postgresql";
         "rgs.update_time" = "/var/lib/rgs-mutinynet/symlinks/update_time.txt";
         "rgs.max_age_secs" = 14400;
+        "rgs.snapshot_stats" = "/var/lib/rgs-mutinynet/symlinks/snapshot_stats.json";
         "ldk-server.cli" = "/run/current-system/sw/bin/ldk-server-cli-mutinynet";
         "ldk-server.funding_coins" = false;
       };

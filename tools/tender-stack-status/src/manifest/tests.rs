@@ -9,7 +9,7 @@ const FULL: &str = r#"{
     {"unit": "esplora-regtest.service", "kind": "esplora", "network": "regtest", "url": "http://127.0.0.1:1"},
     {"unit": "fulcrum-regtest.service", "kind": "fulcrum", "network": "regtest"},
     {"unit": "vss-server-regtest.service", "kind": "vss-server", "network": "regtest", "pgbackrest": null},
-    {"unit": "rgs-regtest.service", "kind": "rgs", "network": "regtest", "update_time": "/r/t", "max_age_secs": 14400},
+    {"unit": "rgs-regtest.service", "kind": "rgs", "network": "regtest", "update_time": "/r/t", "max_age_secs": 14400, "snapshot_stats": "/r/s"},
     {"unit": "ldk-server-regtest.service", "kind": "ldk-server", "network": "regtest", "cli": "/l/cli", "funding_coins": true, "utxo_pool_status_file": "/var/lib/tender-stack-utxo-pool-regtest/last-run.json", "utxo_pool_interval_secs": 300},
     {"unit": "nginx.service"}
   ],
@@ -57,6 +57,7 @@ fn every_kind_of_entry_is_read() {
                 Kind::Rgs {
                     update_time: "/r/t".into(),
                     max_age_secs: Some(14400),
+                    snapshot_stats: Some("/r/s".into()),
                 },
             ),
             daemon_of(
@@ -144,6 +145,10 @@ fn a_missing_or_mistyped_member_is_named() {
         (
             r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[{"unit":"u","kind":"vss-server","network":"n"}],"checks":[]}"#,
             "daemons[0].pgbackrest",
+        ),
+        (
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[{"unit":"u","kind":"rgs","network":"n","update_time":"/r/t","snapshot_stats":123}],"checks":[],"pairing":[]}"#,
+            "daemons[0].snapshot_stats",
         ),
         (
             r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[{"unit":"u","kind":"ldk-server","network":"n","cli":"/l/cli","funding_coins":"yes"}],"checks":[],"pairing":[]}"#,

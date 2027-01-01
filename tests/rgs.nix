@@ -1,5 +1,5 @@
-# Spec: specs/architecture.md: RGS on regtest, taking a public channel's gossip from a CLN node and writing a v2 snapshot of it.
-{ module }:
+# Spec: specs/architecture.md: RGS on regtest, taking public channel gossip from CLN nodes, writing v2 snapshots, and exercising snapshot pruning, delta re-entry, toggle-off drain, and status/Prometheus metrics.
+{ module, statusModule }:
 let
   # Test-only node secrets; ids from `lightning-hsmtool getnodeid`.
   nodes = {
@@ -12,6 +12,11 @@ let
       byte = "02";
       id = "02d2386ed5a48892775c839c5f311a12f4b35e557aada2ac726a675b1cef0c19ee";
       port = 19847;
+    };
+    charlie = {
+      byte = "03";
+      id = "03f52c5bef5885ffdf5f5b8ba7d2d612d79bff0ce6bbfc909288f8cf1afa600be5";
+      port = 19848;
     };
   };
 in
@@ -33,16 +38,41 @@ in
       '';
     in
     {
-      imports = [ module ];
-      services.tender-stack.rgs.regtest = {
-        enable = true;
-        peers = [ "${nodes.alice.id}@127.0.0.1:${toString nodes.alice.port}" ];
-        backup = {
+      imports = [
+        module
+        statusModule
+      ];
+      services.tender-stack = {
+        status.enable = true;
+        rgs.regtest = {
           enable = true;
-          directory = "/var/backups/rgs-regtest-postgresql";
+          peers = [ "${nodes.alice.id}@127.0.0.1:${toString nodes.alice.port}" ];
+          backup = {
+            enable = true;
+            directory = "/var/backups/rgs-regtest-postgresql";
+          };
         };
       };
-      specialisation.noHttp.configuration.services.tender-stack.rgs.regtest.http.enable = false;
+      specialisation = {
+        noHttp.configuration.services.tender-stack.rgs.regtest.http.enable = false;
+        prunedCap.configuration.services.tender-stack.rgs.regtest.pruning = {
+          enable = true;
+          maxChannels = 1;
+          maxNodes = 2;
+        };
+        prunedPinned.configuration.services.tender-stack.rgs.regtest.pruning = {
+          enable = true;
+          maxChannels = 1;
+          maxNodes = 2;
+          pinnedNodes = [ nodes.bob.id ];
+        };
+        pruningDrain.configuration.services.tender-stack.rgs.regtest.pruning = {
+          enable = false;
+          maxChannels = 1;
+          maxNodes = 2;
+          pinnedNodes = [ nodes.bob.id ];
+        };
+      };
       virtualisation.memorySize = 2048;
       systemd.services = {
         # A tenth of journald's default: one unfiltered generation would be suppressed.
@@ -104,9 +134,13 @@ in
 
     server.wait_for_unit("cln-alice.service")
     server.wait_for_unit("cln-bob.service")
+    server.wait_for_unit("cln-charlie.service")
     server.wait_until_succeeds("lightning-cli --network=regtest --lightning-dir=/var/lib/cln-alice getinfo")
     server.wait_until_succeeds("lightning-cli --network=regtest --lightning-dir=/var/lib/cln-bob getinfo")
+    server.wait_until_succeeds("lightning-cli --network=regtest --lightning-dir=/var/lib/cln-charlie getinfo")
     assert cli("alice", "getinfo")["id"] == "${nodes.alice.id}"
+    assert cli("charlie", "getinfo")["id"] == "${nodes.charlie.id}"
+    base_system = server.succeed("readlink -f /run/current-system").strip()
 
     alice_address = cli("alice", "newaddr bech32")["bech32"]
     mine(101, alice_address)
@@ -133,6 +167,20 @@ in
 
     psql = "runuser -u rgs-regtest-postgresql -- psql --host=/run/rgs-regtest-postgresql --dbname=rgs-regtest --tuples-only --no-align"
     assert server.succeed(f"{psql} --command='SELECT count(*) FROM channel_announcements'").strip() == "1"
+    assert server.succeed(f"{psql} --command=\"SELECT to_regclass('rgs_pruning_meta')\"").strip() == ""
+    unpruned_stats = json.loads(server.succeed("cat /var/lib/rgs-regtest/symlinks/snapshot_stats.json"))
+    assert (
+        unpruned_stats["pruning_enabled"] is False
+        and unpruned_stats["drain_active"] is False
+        and unpruned_stats["candidate_channels"] == 1
+        and unpruned_stats["kept_channels"] == 1
+        and unpruned_stats["max_channels"] is None
+        and unpruned_stats["candidate_nodes"] == 2
+        and unpruned_stats["kept_nodes"] == 2
+        and unpruned_stats["max_nodes"] is None
+    ), unpruned_stats
+    code = server.succeed("curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18011/snapshot_stats.json")
+    assert code == "404", code
 
     query = "--tuples-only --no-align --command='SELECT current_user, current_database()'"
     assert (
@@ -400,7 +448,163 @@ in
     server.succeed("systemd-analyze security --no-pager --threshold=11 rgs-regtest-http.service")
     server.succeed("systemd-analyze security --no-pager --threshold=2 rgs-regtest-freshness-check.service")
 
-    server.succeed("/run/current-system/specialisation/noHttp/bin/switch-to-configuration switch")
+    def prom_samples(text):
+        out = {}
+        for line in text.splitlines():
+            if not line or line.startswith("#"):
+                continue
+            metric, value = line.rsplit(" ", 1)
+            out[metric] = int(value)
+        return out
+
+    def switch_rgs(spec_name):
+        server.succeed("journalctl --sync")
+        pid_before = server.succeed("systemctl show -P MainPID rgs-regtest").strip()
+        cur = server.succeed("journalctl -u rgs-regtest -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        server.succeed(f"{base_system}/specialisation/{spec_name}/bin/switch-to-configuration switch")
+        server.wait_until_succeeds(
+            f"new=$(systemctl show -P MainPID rgs-regtest); [ \"$new\" != 0 ] && [ \"$new\" != {pid_before} ]",
+            timeout=60,
+        )
+        new_pid = server.succeed("systemctl show -P MainPID rgs-regtest").strip()
+        server.wait_until_succeeds(
+            f"journalctl -u rgs-regtest _PID={new_pid} --after-cursor='{cur}' | grep -q 'Sleeping until next snapshot capture'",
+            timeout=600,
+        )
+        server.succeed("journalctl --sync")
+        return server.succeed(f"journalctl -u rgs-regtest _PID={new_pid} --after-cursor='{cur}' -o cat")
+
+    with subtest("pruning enforces channel/node caps, pinnedNodes, delta re-entry, drain, and status/Prometheus"):
+        cli("alice", "connect ${nodes.charlie.id}@127.0.0.1:${toString nodes.charlie.port}")
+        cli("alice", "-k fundchannel id=${nodes.charlie.id} amount=2000000 announce=true")
+        mine(6, alice_address)
+        server.wait_until_succeeds(
+            f"{psql} --command='SELECT count(*) FROM channel_announcements' | grep -qx 2",
+            timeout=180,
+        )
+        server.wait_until_succeeds(
+            f"{psql} --command='SELECT count(*) FROM (SELECT short_channel_id FROM channel_updates GROUP BY short_channel_id HAVING count(DISTINCT direction) = 2) t' | grep -qx 2",
+            timeout=180,
+        )
+        bob_scid = server.succeed(
+            f"{psql} --command='SELECT short_channel_id FROM channel_announcements WHERE funding_amount_sats = 1000000'"
+        ).strip()
+        charlie_scid = server.succeed(
+            f"{psql} --command='SELECT short_channel_id FROM channel_announcements WHERE funding_amount_sats = 2000000'"
+        ).strip()
+        assert bob_scid and charlie_scid and bob_scid != charlie_scid, (bob_scid, charlie_scid)
+
+        cap_log = switch_rgs("prunedCap")
+        assert "Pruning evicted 1 of 2 candidate channels with zero pinned nodes configured" in cap_log, cap_log
+        assert "Snapshot summary at " in cap_log, cap_log
+        assert (
+            "Persisting 18446744073709551615-second snapshot: " in cap_log
+            and "(3 messages, 1 announcements, 2 updates" in cap_log
+        ), cap_log
+        kept_scids = server.succeed(f"{psql} --command='SELECT short_channel_id FROM rgs_pruned_channels'").split()
+        assert kept_scids == [charlie_scid], (kept_scids, charlie_scid)
+        cap_stats = json.loads(server.succeed("cat /var/lib/rgs-regtest/symlinks/snapshot_stats.json"))
+        assert (
+            cap_stats["pruning_enabled"] is True
+            and cap_stats["drain_active"] is False
+            and cap_stats["candidate_channels"] == 2
+            and cap_stats["kept_channels"] == 1
+            and cap_stats["max_channels"] == 1
+            and cap_stats["candidate_nodes"] == 3
+            and cap_stats["kept_nodes"] == 2
+            and cap_stats["max_nodes"] == 2
+            and cap_stats["pinned_nodes_count"] == 0
+            and cap_stats["pinned_channels"] == 0
+        ), cap_stats
+
+        cap_status = json.loads(server.succeed("tender-stack status --json --check"))
+        assert cap_status["healthy"] is True, cap_status
+        assert cap_status["services"]["rgs"]["regtest"]["snapshot_stats"]["kept_channels"] == 1, cap_status
+        cap_prom = prom_samples(server.succeed("tender-stack status --prometheus"))
+        assert cap_prom['tender_stack_rgs_channels_kept{network="regtest"}'] == 1, cap_prom
+        assert cap_prom['tender_stack_rgs_channels_candidate{network="regtest"}'] == 2, cap_prom
+        assert cap_prom['tender_stack_rgs_nodes_kept{network="regtest"}'] == 2, cap_prom
+        assert cap_prom['tender_stack_rgs_nodes_candidate{network="regtest"}'] == 3, cap_prom
+        assert cap_prom['tender_stack_rgs_pinned_nodes{network="regtest"}'] == 0, cap_prom
+        assert cap_prom['tender_stack_rgs_pinned_channels{network="regtest"}'] == 0, cap_prom
+
+        # Backdate DB seen past the 3-hour scope so 10800s delta inclusion requires forced re-entry.
+        server.succeed(
+            f"{psql} --command=\"UPDATE channel_announcements SET seen = seen - INTERVAL '12 hours'; "
+            "UPDATE channel_updates SET seen = seen - INTERVAL '12 hours';\""
+        )
+
+        pinned_log = switch_rgs("prunedPinned")
+        assert "Snapshot summary at " in pinned_log, pinned_log
+        assert "Persisting 10800-second snapshot:" in pinned_log, pinned_log
+        assert any(
+            "Persisting 10800-second snapshot:" in line and "(3 messages, 1 announcements, 2 updates" in line
+            for line in pinned_log.splitlines()
+        ), pinned_log
+        kept_scids = server.succeed(f"{psql} --command='SELECT short_channel_id FROM rgs_pruned_channels'").split()
+        assert kept_scids == [bob_scid], (kept_scids, bob_scid)
+        pinned_stats = json.loads(server.succeed("cat /var/lib/rgs-regtest/symlinks/snapshot_stats.json"))
+        assert (
+            pinned_stats["pruning_enabled"] is True
+            and pinned_stats["drain_active"] is False
+            and pinned_stats["candidate_channels"] == 2
+            and pinned_stats["kept_channels"] == 1
+            and pinned_stats["pinned_nodes_count"] == 1
+            and pinned_stats["pinned_channels"] == 1
+            and pinned_stats["entered_channels"] == 1
+            and pinned_stats["evicted_channels"] == 1
+            and pinned_stats["entered_nodes"] == 1
+            and pinned_stats["evicted_nodes"] == 1
+            and pinned_stats["entered_channels_7d"] >= 1
+            and pinned_stats["evicted_channels_7d"] >= 1
+            and pinned_stats["entered_nodes_7d"] >= 1
+            and pinned_stats["evicted_nodes_7d"] >= 1
+        ), pinned_stats
+        pinned_prom = prom_samples(server.succeed("tender-stack status --prometheus"))
+        assert pinned_prom['tender_stack_rgs_pinned_nodes{network="regtest"}'] == 1, pinned_prom
+        assert pinned_prom['tender_stack_rgs_pinned_channels{network="regtest"}'] == 1, pinned_prom
+        assert pinned_prom['tender_stack_rgs_channels_entered_7d{network="regtest"}'] >= 1, pinned_prom
+        assert pinned_prom['tender_stack_rgs_channels_evicted_7d{network="regtest"}'] >= 1, pinned_prom
+        assert pinned_prom['tender_stack_rgs_nodes_entered_7d{network="regtest"}'] >= 1, pinned_prom
+        assert pinned_prom['tender_stack_rgs_nodes_evicted_7d{network="regtest"}'] >= 1, pinned_prom
+
+        drain_log = switch_rgs("pruningDrain")
+        env_text = server.succeed("systemctl show -P Environment rgs-regtest")
+        assert "RAPID_GOSSIP_SYNC_SERVER_PRUNE_" not in env_text, env_text
+        assert any(
+            "Persisting 10800-second snapshot:" in line and "2 announcements, 4 updates" in line
+            for line in drain_log.splitlines()
+        ), drain_log
+        drain_meta = server.succeed(
+            f"{psql} --command='SELECT pruning_active, disabled_at IS NOT NULL FROM rgs_pruning_meta'"
+        ).strip()
+        assert drain_meta == "f|t", drain_meta
+        kept_scids = sorted(
+            server.succeed(f"{psql} --command='SELECT short_channel_id FROM rgs_pruned_channels'").split()
+        )
+        assert kept_scids == sorted([bob_scid, charlie_scid]), (kept_scids, bob_scid, charlie_scid)
+        drain_stats = json.loads(server.succeed("cat /var/lib/rgs-regtest/symlinks/snapshot_stats.json"))
+        assert (
+            drain_stats["pruning_enabled"] is False
+            and drain_stats["drain_active"] is True
+            and drain_stats["candidate_channels"] == 2
+            and drain_stats["kept_channels"] == 2
+            and drain_stats["max_channels"] is None
+            and drain_stats["candidate_nodes"] == 3
+            and drain_stats["kept_nodes"] == 3
+            and drain_stats["max_nodes"] is None
+            and drain_stats["entered_channels"] == 1
+            and drain_stats["evicted_channels"] == 0
+        ), drain_stats
+        drain_status = json.loads(server.succeed("tender-stack status --json --check"))
+        assert drain_status["healthy"] is True, drain_status
+        assert drain_status["services"]["rgs"]["regtest"]["snapshot_stats"]["drain_active"] is True, drain_status
+        assert drain_status["services"]["rgs"]["regtest"]["snapshot_stats"]["kept_channels"] == 2, drain_status
+
+        unpriv_status = json.loads(server.succeed("runuser -u nobody -- tender-stack status --json"))
+        assert "permission denied" in unpriv_status["services"]["rgs"]["regtest"]["snapshot_stats"]["error"], unpriv_status
+
+    server.succeed(f"{base_system}/specialisation/noHttp/bin/switch-to-configuration switch")
     assert server.succeed("systemctl show -P LoadState rgs-regtest-http.service").strip() == "not-found"
     assert server.succeed("ss -Hltn sport = 18011").strip() == ""
     t_before = int(server.succeed("cat /var/lib/rgs-regtest/symlinks/update_time.txt").strip())
