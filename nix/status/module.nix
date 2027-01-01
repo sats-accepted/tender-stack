@@ -75,6 +75,7 @@ let
       [
         (daemon "rgs" net "rgs-${net}" {
           update_time = "/var/lib/rgs-${net}/symlinks/update_time.txt";
+          max_age_secs = c.freshnessCheck.maxAge;
         })
         (helper "rgs-${net}-postgresql")
       ]

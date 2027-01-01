@@ -187,7 +187,14 @@ let
         lib.concatMap (
           d:
           map (key: lib.nameValuePair "${d.kind}.${key}" d.${key}) (
-            lib.intersectLists [ "cli" "url" "pgbackrest" "update_time" "funding_coins" ] (lib.attrNames d)
+            lib.intersectLists [
+              "cli"
+              "url"
+              "pgbackrest"
+              "update_time"
+              "max_age_secs"
+              "funding_coins"
+            ] (lib.attrNames d)
           )
         ) (lib.filter (d: d ? kind) everything.daemons)
       );
@@ -198,6 +205,7 @@ let
         }";
         "vss-server.pgbackrest" = "/run/current-system/sw/bin/pgbackrest-vss-mutinynet-postgresql";
         "rgs.update_time" = "/var/lib/rgs-mutinynet/symlinks/update_time.txt";
+        "rgs.max_age_secs" = 14400;
         "ldk-server.cli" = "/run/current-system/sw/bin/ldk-server-cli-mutinynet";
         "ldk-server.funding_coins" = false;
       };

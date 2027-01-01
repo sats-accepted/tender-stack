@@ -412,6 +412,19 @@ fn the_table_aligns_units_and_omits_services_without_facts() {
 fn the_json_report_has_every_member_in_order() {
     let expected = r#"{
   "healthy": false,
+  "ready": false,
+  "not_ready": [
+    {
+      "subject": "a.service",
+      "code": "check_unhealthy",
+      "detail": "check is systemctl_error"
+    },
+    {
+      "subject": "rgs regtest",
+      "code": "missing_fact",
+      "detail": "missing expected fact update_time"
+    }
+  ],
   "units": [
     {
       "unit": "rgs-regtest.service",
@@ -470,6 +483,342 @@ fn an_empty_report_is_healthy() {
     };
     assert_eq!(
         render_json(&empty),
-        "{\n  \"healthy\": true,\n  \"units\": [],\n  \"checks\": [],\n  \"services\": {}\n}"
+        "{\n  \"healthy\": true,\n  \"ready\": true,\n  \"not_ready\": [],\n  \"units\": [],\n  \"checks\": [],\n  \"services\": {}\n}"
+    );
+    assert_eq!(table_ready(&empty), "UNIT  STATE  HEALTH\nreadiness: ready");
+}
+
+fn active_unit(unit: &str, service: Option<Service>) -> UnitStatus {
+    UnitStatus {
+        unit: unit.into(),
+        service,
+        reason: None,
+        shown: Ok(props(&[
+            ("LoadState", "loaded"),
+            ("ActiveState", "active"),
+            ("SubState", "running"),
+        ])),
+    }
+}
+
+fn svc(network: &str, kind: Kind) -> Option<Service> {
+    Some(Service {
+        network: network.into(),
+        kind,
+    })
+}
+
+fn synced_full_stack_report() -> Report {
+    Report {
+        units: vec![
+            active_unit(
+                "bitcoind-mutinynet.service",
+                svc(
+                    "mutinynet",
+                    Kind::Bitcoind {
+                        cli: "/bin/b".into(),
+                    },
+                ),
+            ),
+            active_unit(
+                "esplora-mutinynet.service",
+                svc(
+                    "mutinynet",
+                    Kind::Esplora {
+                        url: "http://127.0.0.1:3003".into(),
+                    },
+                ),
+            ),
+            active_unit(
+                "rgs-mutinynet.service",
+                svc(
+                    "mutinynet",
+                    Kind::Rgs {
+                        update_time: "/var/lib/rgs-mutinynet/symlinks/update_time.txt".into(),
+                        max_age_secs: Some(14_400),
+                    },
+                ),
+            ),
+            active_unit(
+                "vss-server-mutinynet.service",
+                svc("mutinynet", Kind::VssServer { pgbackrest: None }),
+            ),
+            active_unit(
+                "ldk-server-mutinynet.service",
+                svc(
+                    "mutinynet",
+                    Kind::LdkServer {
+                        cli: "/bin/l".into(),
+                        funding_coins: false,
+                        utxo_pool_status_file: None,
+                        utxo_pool_interval_secs: None,
+                    },
+                ),
+            ),
+            active_unit(
+                "fulcrum-mutinynet.service",
+                svc("mutinynet", Kind::Other("fulcrum".into())),
+            ),
+        ],
+        checks: vec![CheckStatus {
+            unit: "tender-stack-utxo-pool-mutinynet.service".into(),
+            timer: "tender-stack-utxo-pool-mutinynet.timer".into(),
+            verdict: CheckVerdict::Skipped,
+            last_trigger_monotonic: Some(10),
+            shown: service(&[]),
+        }],
+        services: vec![
+            Networks {
+                kind: "bitcoind".into(),
+                networks: vec![(
+                    "mutinynet".into(),
+                    vec![
+                        ("chain".into(), string("signet")),
+                        ("blocks".into(), JsonValue::Int(1000)),
+                        ("headers".into(), JsonValue::Int(1000)),
+                        ("initial_block_download".into(), JsonValue::Bool(false)),
+                    ],
+                )],
+            },
+            Networks {
+                kind: "esplora".into(),
+                networks: vec![(
+                    "mutinynet".into(),
+                    vec![("tip_height".into(), JsonValue::Int(999))],
+                )],
+            },
+            Networks {
+                kind: "rgs".into(),
+                networks: vec![(
+                    "mutinynet".into(),
+                    vec![
+                        ("update_time".into(), JsonValue::Int(1_700_000_000)),
+                        ("age_seconds".into(), JsonValue::Int(3_600)),
+                        ("freshness_result".into(), string("success")),
+                    ],
+                )],
+            },
+            Networks {
+                kind: "vss-server".into(),
+                networks: vec![("mutinynet".into(), vec![("backup".into(), JsonValue::Null)])],
+            },
+            Networks {
+                kind: "ldk-server".into(),
+                networks: vec![(
+                    "mutinynet".into(),
+                    vec![
+                        (
+                            "node".into(),
+                            object([
+                                ("node_id", string("02aa")),
+                                ("best_block_height", JsonValue::Int(1001)),
+                            ]),
+                        ),
+                        ("channels".into(), object([("count", JsonValue::Int(1))])),
+                        (
+                            "balances".into(),
+                            object([("total_lightning_balance_sats", JsonValue::Int(0))]),
+                        ),
+                        (
+                            "utxo_pool".into(),
+                            object([
+                                ("skipped", JsonValue::Bool(true)),
+                                ("reason", string("unit condition not met")),
+                            ]),
+                        ),
+                    ],
+                )],
+            },
+            Networks {
+                kind: "fulcrum".into(),
+                networks: vec![("mutinynet".into(), Vec::new())],
+            },
+        ],
+    }
+}
+
+#[test]
+fn readiness_accepts_synced_stack_within_one_block_lag_and_skipped_checks() {
+    let rep = synced_full_stack_report();
+    assert!(rep.healthy());
+    assert_eq!(rep.readiness(), Readiness { issues: Vec::new() });
+    assert!(rep.ready());
+    assert!(table_ready(&rep).ends_with("\nreadiness: ready"));
+}
+
+#[test]
+fn readiness_reports_bitcoind_ibd_and_syncing() {
+    let mut ibd = synced_full_stack_report();
+    ibd.services[0].networks[0].1 = vec![
+        ("chain".into(), string("signet")),
+        ("blocks".into(), JsonValue::Int(1000)),
+        ("headers".into(), JsonValue::Int(1200)),
+        ("initial_block_download".into(), JsonValue::Bool(true)),
+    ];
+    assert_eq!(
+        ibd.readiness().issues,
+        vec![ReadinessIssue::BitcoindIbd {
+            network: "mutinynet".into(),
+            blocks: 1000,
+            headers: 1200,
+        }]
+    );
+    let rendered = table_ready(&ibd);
+    assert!(rendered.contains("readiness: not ready\n"), "{rendered}");
+    assert!(
+        rendered.contains(
+            "  - bitcoind mutinynet: initial block download in progress (blocks 1000/1200)"
+        ),
+        "{rendered}"
+    );
+
+    let mut syncing = synced_full_stack_report();
+    syncing.services[0].networks[0].1 = vec![
+        ("chain".into(), string("signet")),
+        ("blocks".into(), JsonValue::Int(1000)),
+        ("headers".into(), JsonValue::Int(1005)),
+        ("initial_block_download".into(), JsonValue::Bool(false)),
+    ];
+    assert_eq!(
+        syncing.readiness().issues,
+        vec![ReadinessIssue::BitcoindSyncing {
+            network: "mutinynet".into(),
+            blocks: 1000,
+            headers: 1005,
+        }]
+    );
+}
+
+#[test]
+fn readiness_reports_esplora_and_ldk_tip_lag_and_accepts_remote_bitcoind() {
+    let mut lagging = synced_full_stack_report();
+    lagging.services[1].networks[0].1 = vec![("tip_height".into(), JsonValue::Int(998))];
+    lagging.services[4].networks[0].1[0] = (
+        "node".into(),
+        object([
+            ("node_id", string("02aa")),
+            ("best_block_height", JsonValue::Int(1002)),
+        ]),
+    );
+    assert_eq!(
+        lagging.readiness().issues,
+        vec![
+            ReadinessIssue::EsploraSyncing {
+                network: "mutinynet".into(),
+                tip_height: 998,
+                bitcoind_height: 1000,
+            },
+            ReadinessIssue::LdkServerSyncing {
+                network: "mutinynet".into(),
+                best_block_height: 1002,
+                bitcoind_height: 1000,
+            },
+        ]
+    );
+    assert_eq!(
+        lagging.readiness().issues[0].detail(),
+        "tip height 998 lags bitcoind 1000 (max lag 1)"
+    );
+    assert_eq!(
+        lagging.readiness().issues[1].detail(),
+        "best block height 1002 is ahead of bitcoind 1000 (max lag 1)"
+    );
+
+    // Without local bitcoind (remote bitcoind host), reachable Esplora and LDK Server are ready.
+    let mut remote = lagging;
+    remote.units.remove(0);
+    remote.services.remove(0);
+    assert!(remote.ready(), "{:?}", remote.readiness());
+}
+
+#[test]
+fn readiness_checks_rgs_missing_and_stale_with_custom_max_age() {
+    let mut missing = synced_full_stack_report();
+    missing.services[2].networks[0].1 = vec![
+        (
+            "error".into(),
+            string(
+                "/var/lib/rgs-mutinynet/symlinks/update_time.txt: no snapshot yet (initial sync in progress)",
+            ),
+        ),
+        ("freshness_result".into(), string("success")),
+    ];
+    assert_eq!(
+        missing.readiness().issues,
+        vec![ReadinessIssue::ProbeError {
+            service: "rgs".into(),
+            network: "mutinynet".into(),
+            probe: None,
+            error: "/var/lib/rgs-mutinynet/symlinks/update_time.txt: no snapshot yet (initial sync in progress)".into(),
+        }]
+    );
+
+    let mut stale = synced_full_stack_report();
+    stale.units[2].service = svc(
+        "mutinynet",
+        Kind::Rgs {
+            update_time: "/var/lib/rgs-mutinynet/symlinks/update_time.txt".into(),
+            max_age_secs: Some(1_800),
+        },
+    );
+    stale.services[2].networks[0].1 = vec![
+        ("update_time".into(), JsonValue::Int(1_700_000_000)),
+        ("age_seconds".into(), JsonValue::Int(1_801)),
+        ("freshness_result".into(), string("success")),
+    ];
+    assert_eq!(
+        stale.readiness().issues,
+        vec![ReadinessIssue::RgsSnapshotStale {
+            network: "mutinynet".into(),
+            age_seconds: 1_801,
+            max_age_seconds: 1_800,
+        }]
+    );
+    assert_eq!(
+        stale.readiness().issues[0].detail(),
+        "snapshot age 1801s exceeds max_age 1800s (check rgs-mutinynet.service logs)"
+    );
+}
+
+#[test]
+fn readiness_reports_probe_errors_and_skips_unhealthy_daemon_empty_facts() {
+    let mut rep = synced_full_stack_report();
+    rep.units[0].reason = Some(Reason::NotActive);
+    rep.services[0].networks[0].1.clear();
+    rep.services[3].networks[0].1 = vec![(
+        "backup".into(),
+        object([("error", string("pgbackrest: exit 1: permission denied"))]),
+    )];
+    rep.services[4].networks[0].1[1] = (
+        "channels".into(),
+        object([("error", string("ldk-server-cli: exit 1: refused"))]),
+    );
+    assert_eq!(
+        rep.readiness().issues,
+        vec![
+            ReadinessIssue::UnitUnhealthy {
+                unit: "bitcoind-mutinynet.service".into(),
+                reason: Reason::NotActive,
+            },
+            ReadinessIssue::ProbeError {
+                service: "vss-server".into(),
+                network: "mutinynet".into(),
+                probe: Some("backup".into()),
+                error: "pgbackrest: exit 1: permission denied".into(),
+            },
+            ReadinessIssue::ProbeError {
+                service: "ldk-server".into(),
+                network: "mutinynet".into(),
+                probe: Some("channels".into()),
+                error: "ldk-server-cli: exit 1: refused".into(),
+            },
+        ]
+    );
+    let rendered = table_ready(&rep);
+    assert!(
+        rendered.contains(
+            "hint: if a probe failed on permissions, re-run as root (sudo tender-stack status --ready)"
+        ),
+        "{rendered}"
     );
 }

@@ -640,7 +640,8 @@ network before starting any `vss-server-<net>`.
   `tender-stack-metrics-collect.service` and its timer from `/etc/tender-stack/status.json` to
   avoid self-referential failures. Stopped collection appears through an ageing
   `tender_stack_status_scrape_timestamp_seconds`. `tender-stack status --check` judges units and
-  monotonic timer triggers, not sync readiness. `dependency_failed_trigger`
+  monotonic timer triggers, not sync readiness; `tender-stack status --ready` adds operational sync
+  and probe readiness checks (`specs/deployment-and-bootstrap.md`). `dependency_failed_trigger`
   stays until any run of the service completes (scheduled, or manual via
   `systemctl start <service>` after fixing the cause).
 - **Regtest state traps.** Pre-per-network kept `regtest-vm` disks contain
@@ -684,6 +685,3 @@ network before starting any `vss-server-<net>`.
 - **Off-LAN TLS and test gaps.** Whether off-LAN Fulcrum, Esplora, or
   `node_exporter` deployments need built-in TLS and auth. Untested VM paths
   include live ACME HTTP-01/DNS-01 issuance.
-- **Health checks on service facts.** Whether `tender-stack status --check` should fail
-  on service facts (such as an Esplora tip lagging `bitcoind`) once a monitor
-  exists that can act on them.

@@ -237,10 +237,40 @@ unit, or listener, and queries services through wrappers that drop root. A
 manifest that cannot be read, parsed, or used exits 1 and names the path and
 bad member.
 
-### Health checks, details, and timeouts
+### Health checks, readiness, details, and timeouts
 
 `--check` judges systemd unit and timer health, not sync readiness (an
-indexing Esplora passes). A daemon is healthy when loaded and active. A check
+indexing Esplora passes). `--ready` is a strict superset of `--check` that
+exits 1 whenever any unit or check is unhealthy, any service probe reports an
+`error`, or any enabled service is not yet synced or ready. `--ready` conflicts
+with `--check`, `--prometheus`, and `--pairing` (exit 2). Text output under
+`--ready` appends `readiness: ready` or `readiness: not ready` followed by one
+bullet per blocking reason; `--json` always includes `"ready"` (`true`/`false`)
+and `"not_ready"` (an array of `{subject, code, detail}` objects) alongside
+`"healthy"`, `"units"`, `"checks"`, and `"services"`.
+
+Readiness rules for healthy daemons:
+
+- **`bitcoind`**: RPC reachable, `initial_block_download` is `false`, and
+  `blocks == headers`.
+- **`esplora`**: HTTP `/blocks/tip/height` reachable, and when local `bitcoind`
+  for the same network is also in the manifest, `tip_height` within 1 block of
+  `bitcoind`'s `blocks` (the same 1-block tolerance `tender-stack bootstrap`
+  applies to `ldk-server`).
+- **`rgs`**: `update_time.txt` present and parseable (a missing file during
+  initial sync fails `--ready` even while `rgs-<net>-freshness-check` is in
+  initial-sync grace) and `age_seconds <= max_age_secs` (manifest
+  `max_age_secs`, defaulting to `14400`).
+- **`ldk-server`**: all gRPC and status probes free of `error` (a `"skipped"`
+  `utxo_pool` is ready), `node.best_block_height` present, and when local
+  `bitcoind` for the same network is in the manifest, `best_block_height`
+  within 1 block of `bitcoind`'s `blocks` (matching `tender-stack bootstrap`).
+- **`vss-server`, `fulcrum`, `proxy`, `relay`, `relay-client`, `metrics`**:
+  healthy daemon and timer checks with zero probe errors (for `vss-server`, a
+  `null` `backup` when backups are disabled is ready; a `backup.error` fails
+  `--ready`).
+
+A daemon is healthy when loaded and active. A check
 is healthy when its timer is loaded and active with `LastTriggerUSecMonotonic`
 read via `busctl` before the service (avoiding concurrent-trigger races), its
 service is loaded, and either:
@@ -283,9 +313,10 @@ backups are on), and `ldk-server` (node ID, best block height, channel count, ba
 while `tender-stack-utxo-pool-<net>.service` is `"skipped"`
 and `{"error": "permission denied (run as root)"}` for unprivileged callers).
 Any fact that cannot be read becomes an `error` string and does
-not change `healthy`. As non-root, all units are still judged and facts behind
-a group or service user become `error` strings. The report holds no secret,
-cookie, or mnemonic.
+not change `healthy`, though it does fail `ready` (`--ready`). As non-root, all
+units are still judged and facts behind a group or service user become `error`
+strings (so `--ready` requires root on hosts with privileged probes). The
+report holds no secret, cookie, or mnemonic.
 
 ### Client pairing (`tender-stack status --pairing`)
 
@@ -484,8 +515,14 @@ first pass. Deadlines are 30 s for queries and 90 s for opens.
 ## Failure modes and untested gaps
 
 - **Up-but-useless services.** `tender-stack status --check` passes for an active
-  daemon with no peers, a lagging index, or an unchecked stale backup.
-  Pre-boot missed triggers are unseen, and queued jobs mask prior failures.
+  daemon with no peers, a lagging index, or an unchecked stale backup; use
+  `tender-stack status --ready` (as root) to require probe success and sync or
+  snapshot readiness. `--ready` still has limits: on hosts using a remote
+  `bitcoind` there is no local tip to compare Esplora or LDK Server against,
+  VSS backup readiness checks probe and timer health rather than requiring a
+  completed backup before the first schedule, and `--ready` does not check
+  Lightning channels or liquidity. Pre-boot missed triggers are unseen, and
+  queued jobs mask prior failures.
 - **Unsafe fork downgrade.** Moving `full-lsp` to `private-node` or
   `routing-node` on the same network runs upstream `ldk-server` over our
   fork's state directory. That move is untested and unsafe. Nix refuses
@@ -507,6 +544,6 @@ first pass. Deadlines are 30 s for queries and 90 s for opens.
 
 ## Open questions
 
-- Whether `tender-stack status --check` should fail on service-level facts such as
-  Esplora lagging behind `bitcoind`, pending a monitor that defines what it
-  can act on.
+- Whether `tender-stack status --ready` should compare Esplora or LDK Server
+  tip heights against a remote `bitcoind` when no local `bitcoind` runs on the
+  host.

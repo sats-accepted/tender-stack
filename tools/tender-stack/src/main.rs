@@ -12,8 +12,8 @@ use tender_stack_bootstrap::cli::{
 };
 use tender_stack_bootstrap::engine::Startup;
 use tender_stack_init::app::Frontend;
-use tender_stack_status::OutputFormat;
 use tender_stack_status::manifest::{ManifestError, ManifestErrorKind};
+use tender_stack_status::{ExitMode, OutputFormat};
 use tender_stack_utxo_pool::{
     DirectTarget as UtxoPoolDirectTarget, Mode as UtxoPoolMode, Options as UtxoPoolOptions,
     Target as UtxoPoolTarget,
@@ -56,6 +56,11 @@ enum Command {
     )]
     Bootstrap(Bootstrap),
     /// Report the health and state of the enabled services
+    #[command(
+        after_help = "Exit status: 0 ok (or healthy with --check, healthy and synced with --ready), \
+            1 manifest error, unhealthy (--check), or not ready (--ready), 2 usage error.\n\
+            Run as root for --ready so service probes (bitcoind, ldk-server, rgs, vss backups) can be read."
+    )]
     Status(Status),
     /// Split LSPS2 funding coins (broadcasts and spends fees unless --inspect or --dry-run)
     #[command(
@@ -118,9 +123,12 @@ struct Status {
     /// Print copy-pasteable client pairing endpoints
     #[arg(long)]
     pairing: bool,
-    /// Exit 1 when anything is unhealthy
+    /// Exit 1 when any unit or timer check is unhealthy (ignores sync readiness)
     #[arg(long)]
     check: bool,
+    /// Exit 1 when any unit is unhealthy, a probe fails, or a service is not synced/ready
+    #[arg(long, conflicts_with_all = ["prometheus", "pairing", "check"])]
+    ready: bool,
     /// Default: $TENDER_STACK_STATUS_MANIFEST, else /etc/tender-stack/status.json
     #[arg(long, value_name = "PATH")]
     manifest: Option<PathBuf>,
@@ -259,7 +267,13 @@ fn status(flags: Status) -> ExitCode {
         (false, true, false) => OutputFormat::Json,
         (false, false, false) => OutputFormat::Table,
     };
-    match tender_stack_status::run_from_manifest(path.as_deref(), format, flags.check) {
+    let mode = match (flags.check, flags.ready) {
+        (true, false) => ExitMode::Check,
+        (false, true) => ExitMode::Ready,
+        (false, false) => ExitMode::Report,
+        (true, true) => unreachable!("--ready conflicts with --check"),
+    };
+    match tender_stack_status::run_from_manifest(path.as_deref(), format, mode) {
         Ok(run) => match emit(&format!("{}\n", run.stdout)) {
             ExitCode::SUCCESS => ExitCode::from(run.exit_code),
             failed => failed,

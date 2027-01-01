@@ -137,11 +137,20 @@ The matching `tender-stack init` flag, which you can repeat, is
 
    ```sh
    tender-stack status --json --check
+   sudo tender-stack status --ready
    tender-stack status --pairing
    ```
 
    `--check` exits 1 if a unit or timer is unhealthy (a passing check does not
-   mean that a service has finished syncing). `--pairing` prints copy-pasteable
+   mean that a service has finished syncing). `--ready` (run as root so service
+   probes can be read) exits 1 if any unit or timer is unhealthy, a probe fails,
+   or `bitcoind`, Esplora, RGS, or LDK Server is still syncing or missing a
+   fresh snapshot (add `--json` for structured `ready` and `not_ready` fields).
+   Exit 1 is expected during initial sync while `bitcoind` completes IBD,
+   Esplora indexes, or RGS builds its first snapshot; wait and re-run until it
+   prints `readiness: ready`. `--ready` verifies unit health, probes, and sync
+   against a local `bitcoind`, not channels, liquidity, or tip lag against a
+   remote `bitcoind`. `--pairing` prints copy-pasteable
    client endpoints (Esplora, VSS, RGS, and LSP peer) for an `ldk-node` wallet
    client; if `lsps2.require_token_file` is configured, it also notes that
    clients must supply the LSPS2 token out of band (never printing the secret).

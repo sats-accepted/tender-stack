@@ -137,9 +137,10 @@ on the host ([specs/deployment-and-bootstrap.md](specs/deployment-and-bootstrap.
 
 ```sh
 tender-stack status              # a table of units, checks and a few facts from each service
-tender-stack status --json       # the same as JSON
+tender-stack status --json       # the same as JSON (includes healthy, ready, and not_ready)
 tender-stack status --pairing    # copy-pasteable client endpoints (add --json for JSON)
-tender-stack status --check      # exit 1 if a unit or timer is unhealthy
+tender-stack status --check      # exit 1 if a unit or timer is unhealthy (ignores sync readiness)
+sudo tender-stack status --ready # exit 1 if any unit is unhealthy, a probe fails, or a service is still syncing
 tender-stack status --prometheus # the same as Prometheus metrics
 tender-stack utxo-pool --inspect # inspect confirmed LSPS2 funding coins without splitting
 tender-stack utxo-pool --dry-run # preview an internal UTXO self-split without broadcasting
@@ -152,7 +153,9 @@ and spends on-chain fees for an internal self-split within the server's
 to the scheduled timer only.
 
 `--check` tests whether units and timers are healthy, not whether a service
-has synced. An Esplora that is still indexing passes.
+has synced; an Esplora that is still indexing passes. Use `--ready` (run as
+root so service probes can be read) to require unit health plus sync and
+snapshot readiness across enabled services.
 
 A check is marked `dependency_failed_trigger` if its timer fired while a
 dependency was unavailable, such as a missing backup disk. The mark stays

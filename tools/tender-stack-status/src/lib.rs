@@ -27,16 +27,29 @@ pub enum OutputFormat {
     PairingJson,
 }
 
-/// Reads the manifest, asks the host, and renders. `check` makes an unhealthy report exit 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitMode {
+    /// Always exit 0 after printing the report.
+    Report,
+    /// Exit 1 when any unit or timer check is unhealthy.
+    Check,
+    /// Exit 1 when any unit or check is unhealthy, any probe fails, or any service is not ready.
+    Ready,
+}
+
+/// Reads the manifest, asks the host, and renders according to `format` and `mode`.
 pub fn run_from_manifest(
     path: Option<&Path>,
     format: OutputFormat,
-    check: bool,
+    mode: ExitMode,
 ) -> Result<Run, ManifestError> {
     let manifest = Manifest::load(path.unwrap_or(Path::new(DEFAULT_MANIFEST)))?;
     let report = probe::collect(&manifest);
     let stdout = match format {
-        OutputFormat::Table => verdict::table(&report),
+        OutputFormat::Table => match mode {
+            ExitMode::Ready => verdict::table_ready(&report),
+            ExitMode::Report | ExitMode::Check => verdict::table(&report),
+        },
         OutputFormat::Json => verdict::render_json(&report),
         OutputFormat::Prometheus => prometheus::render(&report, probe::unix_now()),
         OutputFormat::Pairing => {
@@ -47,8 +60,10 @@ pub fn run_from_manifest(
             report.healthy(),
         ),
     };
-    Ok(Run {
-        stdout,
-        exit_code: u8::from(check && !report.healthy()),
-    })
+    let exit_code = match mode {
+        ExitMode::Report => 0,
+        ExitMode::Check => u8::from(!report.healthy()),
+        ExitMode::Ready => u8::from(!report.ready()),
+    };
+    Ok(Run { stdout, exit_code })
 }

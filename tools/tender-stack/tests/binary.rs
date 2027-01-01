@@ -110,6 +110,11 @@ fn help_points_agents_at_the_skill() {
         stdout.contains("broadcasts and spends fees unless --inspect or --dry-run"),
         "{stdout}"
     );
+    let (code, stdout, _) = dir.run(&["status", "--help"]);
+    assert_eq!(code, Some(0));
+    assert!(stdout.contains("--check"), "{stdout}");
+    assert!(stdout.contains("--ready"), "{stdout}");
+    assert!(stdout.contains("Run as root for --ready"), "{stdout}");
     let (code, stdout, _) = dir.run(&["utxo-pool", "--help"]);
     assert_eq!(code, Some(0));
     assert!(stdout.contains("--inspect"), "{stdout}");
@@ -218,6 +223,80 @@ fn status_reports_and_checks() {
         dir.run(&["status", "--check", "--manifest", &manifest]).0,
         Some(0)
     );
+}
+
+#[test]
+fn status_ready_distinguishes_unit_health_from_sync_readiness() {
+    let dir = Scratch::new("status-ready");
+    let systemctl = dir.tool("systemctl");
+    let busctl = dir.tool("busctl");
+    let bitcoin_cli = dir.tool("bitcoin-cli");
+    dir.put("systemctl.out", "LoadState=loaded\nActiveState=active\n");
+    dir.put(
+        "bitcoin-cli.out",
+        r#"{"chain":"regtest","blocks":0,"headers":0,"initialblockdownload":true}"#,
+    );
+    let manifest = dir.0.join("status.json");
+    dir.put(
+        "status.json",
+        &format!(
+            r#"{{
+              "tools": {{"systemctl": "{systemctl}", "busctl": "{busctl}"}},
+              "daemons": [
+                {{"unit": "bitcoind-regtest.service", "kind": "bitcoind", "network": "regtest", "cli": "{bitcoin_cli}"}}
+              ],
+              "checks": [],
+              "pairing": []
+            }}"#
+        ),
+    );
+    let path = manifest.display().to_string();
+
+    let (code, stdout, stderr) = dir.run(&["status", "--check", "--manifest", &path]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(!stdout.contains("readiness:"), "{stdout}");
+
+    let (code, stdout, stderr) = dir.run(&["status", "--ready", "--manifest", &path]);
+    assert_eq!((code, stderr.as_str()), (Some(1), ""), "{stdout}");
+    assert!(stdout.contains("readiness: not ready\n"), "{stdout}");
+    assert!(
+        stdout.contains("  - bitcoind regtest: initial block download in progress (blocks 0/0)"),
+        "{stdout}"
+    );
+
+    let (code, stdout, stderr) = dir.run(&["status", "--ready", "--json", "--manifest", &path]);
+    assert_eq!((code, stderr.as_str()), (Some(1), ""), "{stdout}");
+    let report = parsed(&stdout);
+    assert_eq!(report.get("healthy"), Some(&JsonValue::Bool(true)));
+    assert_eq!(report.get("ready"), Some(&JsonValue::Bool(false)));
+    let reasons = report
+        .get("not_ready")
+        .and_then(JsonValue::as_array)
+        .expect("not_ready array");
+    assert_eq!(reasons.len(), 1);
+    assert_eq!(str_at(&reasons[0], &["subject"]), "bitcoind regtest");
+    assert_eq!(str_at(&reasons[0], &["code"]), "bitcoind_ibd");
+
+    dir.put(
+        "bitcoin-cli.out",
+        r#"{"chain":"regtest","blocks":1,"headers":1,"initialblockdownload":false}"#,
+    );
+    let (code, stdout, stderr) = dir.run(&["status", "--ready", "--manifest", &path]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    assert!(stdout.ends_with("\nreadiness: ready\n"), "{stdout}");
+
+    let (code, stdout, stderr) = dir.run(&["status", "--ready", "--json", "--manifest", &path]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stdout}");
+    let report = parsed(&stdout);
+    assert_eq!(report.get("healthy"), Some(&JsonValue::Bool(true)));
+    assert_eq!(report.get("ready"), Some(&JsonValue::Bool(true)));
+    assert_eq!(report.get("not_ready"), Some(&JsonValue::Array(vec![])));
+
+    for other in ["--check", "--prometheus", "--pairing"] {
+        let (code, stdout, stderr) = dir.run(&["status", "--ready", other]);
+        assert_eq!((code, stdout.as_str()), (Some(2), ""), "{other} {stderr}");
+        assert!(stderr.contains("conflicts with"), "{other}: {stderr}");
+    }
 }
 
 /// The metrics without the sample that changes from run to run.
@@ -695,7 +774,7 @@ fn utxo_pool_inspects_dry_runs_splits_and_writes_status_file() {
 fn no_refusal_repeats_a_value() {
     let dir = Scratch::new("secret");
     // No `--json` here: each line runs without it and with it appended.
-    let lines: [&[&str]; 31] = [
+    let lines: [&[&str]; 32] = [
         &["init", "--bogus=hunter2"],
         &["init", "--non-interactive", "repo", "hunter2"],
         &["init", "--", "--hunter2"],
@@ -712,6 +791,7 @@ fn no_refusal_repeats_a_value() {
         &["status", "--bogus=hunter2"],
         &["status", "--json=hunter2"],
         &["status", "--prometheus=hunter2"],
+        &["status", "--ready=hunter2"],
         &["status", "hunter2"],
         &["status", "--", "--hunter2"],
         &["utxo-pool", "--bogus=hunter2"],

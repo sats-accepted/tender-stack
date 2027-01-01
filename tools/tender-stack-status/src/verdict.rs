@@ -1,6 +1,6 @@
 //! Spec: specs/deployment-and-bootstrap.md: the pure core: what the host's answers mean and how the report is written.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::io;
 use std::path::PathBuf;
@@ -8,10 +8,14 @@ use std::path::PathBuf;
 use tender_stack_core::json::{Json, JsonValue, ParseError};
 use tender_stack_core::keyword_enum;
 
-use crate::manifest::Service;
+use crate::manifest::{Kind, Service};
 
 /// Seconds a command or a request may take.
 pub const TIMEOUT_SECS: u64 = 5;
+/// Maximum allowed block height difference between a service and local bitcoind.
+pub const MAX_TIP_LAG: u64 = 1;
+/// Default RGS snapshot freshness threshold when a manifest omits `max_age_secs`.
+pub const DEFAULT_RGS_MAX_AGE_SECS: u64 = 14_400;
 /// Characters of another program's words kept in a message.
 const EXCERPT: usize = 200;
 
@@ -303,10 +307,508 @@ pub struct Report {
     pub services: Vec<Networks>,
 }
 
+/// Why a host is not yet operationally ready.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadinessIssue {
+    UnitUnhealthy {
+        unit: String,
+        reason: Reason,
+    },
+    CheckUnhealthy {
+        unit: String,
+        reason: Reason,
+    },
+    ProbeError {
+        service: String,
+        network: String,
+        probe: Option<String>,
+        error: String,
+    },
+    BitcoindIbd {
+        network: String,
+        blocks: u64,
+        headers: u64,
+    },
+    BitcoindSyncing {
+        network: String,
+        blocks: u64,
+        headers: u64,
+    },
+    EsploraSyncing {
+        network: String,
+        tip_height: u64,
+        bitcoind_height: u64,
+    },
+    RgsSnapshotStale {
+        network: String,
+        age_seconds: i128,
+        max_age_seconds: u64,
+    },
+    LdkServerSyncing {
+        network: String,
+        best_block_height: u64,
+        bitcoind_height: u64,
+    },
+    MissingFact {
+        service: String,
+        network: String,
+        fact: &'static str,
+    },
+}
+
+fn tip_relation(service_height: u64, bitcoind_height: u64) -> &'static str {
+    if service_height < bitcoind_height {
+        "lags"
+    } else {
+        "is ahead of"
+    }
+}
+
+impl ReadinessIssue {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::UnitUnhealthy { .. } => "unit_unhealthy",
+            Self::CheckUnhealthy { .. } => "check_unhealthy",
+            Self::ProbeError { .. } => "probe_error",
+            Self::BitcoindIbd { .. } => "bitcoind_ibd",
+            Self::BitcoindSyncing { .. } => "bitcoind_syncing",
+            Self::EsploraSyncing { .. } => "esplora_syncing",
+            Self::RgsSnapshotStale { .. } => "rgs_snapshot_stale",
+            Self::LdkServerSyncing { .. } => "ldk_server_syncing",
+            Self::MissingFact { .. } => "missing_fact",
+        }
+    }
+
+    pub fn subject(&self) -> String {
+        match self {
+            Self::UnitUnhealthy { unit, .. } | Self::CheckUnhealthy { unit, .. } => unit.clone(),
+            Self::ProbeError {
+                service, network, ..
+            }
+            | Self::MissingFact {
+                service, network, ..
+            } => format!("{service} {network}"),
+            Self::BitcoindIbd { network, .. } | Self::BitcoindSyncing { network, .. } => {
+                format!("bitcoind {network}")
+            }
+            Self::EsploraSyncing { network, .. } => format!("esplora {network}"),
+            Self::RgsSnapshotStale { network, .. } => format!("rgs {network}"),
+            Self::LdkServerSyncing { network, .. } => format!("ldk-server {network}"),
+        }
+    }
+
+    pub fn detail(&self) -> String {
+        match self {
+            Self::UnitUnhealthy { reason, .. } => format!("unit is {}", reason.as_str()),
+            Self::CheckUnhealthy { reason, .. } => format!("check is {}", reason.as_str()),
+            Self::ProbeError {
+                probe: Some(probe),
+                error,
+                ..
+            } => format!("{probe}: {error}"),
+            Self::ProbeError {
+                probe: None, error, ..
+            } => error.clone(),
+            Self::BitcoindIbd {
+                blocks, headers, ..
+            } => format!("initial block download in progress (blocks {blocks}/{headers})"),
+            Self::BitcoindSyncing {
+                blocks, headers, ..
+            } => format!("syncing blocks ({blocks}/{headers})"),
+            Self::EsploraSyncing {
+                tip_height,
+                bitcoind_height,
+                ..
+            } => format!(
+                "tip height {tip_height} {} bitcoind {bitcoind_height} (max lag {MAX_TIP_LAG})",
+                tip_relation(*tip_height, *bitcoind_height)
+            ),
+            Self::RgsSnapshotStale {
+                network,
+                age_seconds,
+                max_age_seconds,
+            } => format!(
+                "snapshot age {age_seconds}s exceeds max_age {max_age_seconds}s (check rgs-{network}.service logs)"
+            ),
+            Self::LdkServerSyncing {
+                best_block_height,
+                bitcoind_height,
+                ..
+            } => format!(
+                "best block height {best_block_height} {} bitcoind {bitcoind_height} (max lag {MAX_TIP_LAG})",
+                tip_relation(*best_block_height, *bitcoind_height)
+            ),
+            Self::MissingFact { fact, .. } => format!("missing expected fact {fact}"),
+        }
+    }
+
+    fn to_json(&self) -> JsonValue {
+        object([
+            ("subject", string(self.subject())),
+            ("code", string(self.code())),
+            ("detail", string(self.detail())),
+        ])
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Readiness {
+    pub issues: Vec<ReadinessIssue>,
+}
+
+impl Readiness {
+    pub fn is_ready(&self) -> bool {
+        self.issues.is_empty()
+    }
+}
+
+fn detail<'a>(details: &'a Details, key: &str) -> Option<&'a JsonValue> {
+    details.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+fn detail_error(details: &Details) -> Option<&str> {
+    detail(details, "error").and_then(JsonValue::as_str)
+}
+
+fn nested_error(value: &JsonValue) -> Option<&str> {
+    value.get("error").and_then(JsonValue::as_str)
+}
+
+fn as_i128(value: &JsonValue) -> Option<i128> {
+    match value {
+        JsonValue::Int(n) => Some(*n),
+        _ => None,
+    }
+}
+
 impl Report {
     pub fn healthy(&self) -> bool {
         self.units.iter().all(|u| u.reason.is_none())
             && self.checks.iter().all(|c| c.verdict.is_healthy())
+    }
+
+    pub fn readiness(&self) -> Readiness {
+        let mut issues = Vec::new();
+        let mut unhealthy_services: BTreeSet<(&str, &str)> = BTreeSet::new();
+        let mut rgs_max_age: BTreeMap<&str, u64> = BTreeMap::new();
+
+        for u in &self.units {
+            if let Some(service) = &u.service {
+                if let Kind::Rgs {
+                    max_age_secs: Some(max),
+                    ..
+                } = service.kind
+                {
+                    rgs_max_age.insert(service.network.as_str(), max);
+                }
+                if u.reason.is_some() {
+                    unhealthy_services.insert((service.kind.name(), service.network.as_str()));
+                }
+            }
+            if let Some(reason) = u.reason {
+                issues.push(ReadinessIssue::UnitUnhealthy {
+                    unit: u.unit.clone(),
+                    reason,
+                });
+            }
+        }
+
+        for c in &self.checks {
+            if let Some(reason) = c.verdict.reason() {
+                issues.push(ReadinessIssue::CheckUnhealthy {
+                    unit: c.unit.clone(),
+                    reason,
+                });
+            }
+        }
+
+        let mut bitcoind_heights: BTreeMap<&str, u64> = BTreeMap::new();
+        for group in &self.services {
+            if group.kind != "bitcoind" {
+                continue;
+            }
+            for (network, details) in &group.networks {
+                if unhealthy_services.contains(&("bitcoind", network.as_str())) {
+                    continue;
+                }
+                if let Some(blocks) = detail(details, "blocks").and_then(JsonValue::as_u64) {
+                    bitcoind_heights.insert(network.as_str(), blocks);
+                }
+            }
+        }
+
+        for group in &self.services {
+            for (network, details) in &group.networks {
+                if unhealthy_services.contains(&(group.kind.as_str(), network.as_str())) {
+                    continue;
+                }
+                match group.kind.as_str() {
+                    "bitcoind" => check_bitcoind_ready(network, details, &mut issues),
+                    "esplora" => {
+                        check_esplora_ready(
+                            network,
+                            details,
+                            bitcoind_heights.get(network.as_str()).copied(),
+                            &mut issues,
+                        );
+                    }
+                    "rgs" => {
+                        let max_age = rgs_max_age
+                            .get(network.as_str())
+                            .copied()
+                            .unwrap_or(DEFAULT_RGS_MAX_AGE_SECS);
+                        check_rgs_ready(network, details, max_age, &mut issues);
+                    }
+                    "ldk-server" => {
+                        check_ldk_server_ready(
+                            network,
+                            details,
+                            bitcoind_heights.get(network.as_str()).copied(),
+                            &mut issues,
+                        );
+                    }
+                    "vss-server" => check_vss_ready(network, details, &mut issues),
+                    other => check_generic_probe_errors(other, network, details, &mut issues),
+                }
+            }
+        }
+
+        Readiness { issues }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.readiness().is_ready()
+    }
+}
+
+fn check_bitcoind_ready(network: &str, details: &Details, issues: &mut Vec<ReadinessIssue>) {
+    if let Some(error) = detail_error(details) {
+        issues.push(ReadinessIssue::ProbeError {
+            service: "bitcoind".to_owned(),
+            network: network.to_owned(),
+            probe: None,
+            error: error.to_owned(),
+        });
+        return;
+    }
+    let blocks = detail(details, "blocks").and_then(JsonValue::as_u64);
+    let headers = detail(details, "headers").and_then(JsonValue::as_u64);
+    let ibd = detail(details, "initial_block_download").and_then(JsonValue::as_bool);
+    match (blocks, headers, ibd) {
+        (Some(blocks), Some(headers), Some(true)) => {
+            issues.push(ReadinessIssue::BitcoindIbd {
+                network: network.to_owned(),
+                blocks,
+                headers,
+            });
+        }
+        (Some(blocks), Some(headers), Some(false)) if blocks != headers => {
+            issues.push(ReadinessIssue::BitcoindSyncing {
+                network: network.to_owned(),
+                blocks,
+                headers,
+            });
+        }
+        (Some(_), Some(_), Some(false)) => {}
+        _ => {
+            if blocks.is_none() {
+                issues.push(ReadinessIssue::MissingFact {
+                    service: "bitcoind".to_owned(),
+                    network: network.to_owned(),
+                    fact: "blocks",
+                });
+            }
+            if headers.is_none() {
+                issues.push(ReadinessIssue::MissingFact {
+                    service: "bitcoind".to_owned(),
+                    network: network.to_owned(),
+                    fact: "headers",
+                });
+            }
+            if ibd.is_none() {
+                issues.push(ReadinessIssue::MissingFact {
+                    service: "bitcoind".to_owned(),
+                    network: network.to_owned(),
+                    fact: "initial_block_download",
+                });
+            }
+        }
+    }
+}
+
+fn check_esplora_ready(
+    network: &str,
+    details: &Details,
+    bitcoind_height: Option<u64>,
+    issues: &mut Vec<ReadinessIssue>,
+) {
+    if let Some(error) = detail_error(details) {
+        issues.push(ReadinessIssue::ProbeError {
+            service: "esplora".to_owned(),
+            network: network.to_owned(),
+            probe: None,
+            error: error.to_owned(),
+        });
+        return;
+    }
+    let Some(tip_height) = detail(details, "tip_height").and_then(JsonValue::as_u64) else {
+        issues.push(ReadinessIssue::MissingFact {
+            service: "esplora".to_owned(),
+            network: network.to_owned(),
+            fact: "tip_height",
+        });
+        return;
+    };
+    if let Some(bitcoind_height) = bitcoind_height
+        && tip_height.abs_diff(bitcoind_height) > MAX_TIP_LAG
+    {
+        issues.push(ReadinessIssue::EsploraSyncing {
+            network: network.to_owned(),
+            tip_height,
+            bitcoind_height,
+        });
+    }
+}
+
+fn check_rgs_ready(
+    network: &str,
+    details: &Details,
+    max_age_seconds: u64,
+    issues: &mut Vec<ReadinessIssue>,
+) {
+    if let Some(error) = detail_error(details) {
+        issues.push(ReadinessIssue::ProbeError {
+            service: "rgs".to_owned(),
+            network: network.to_owned(),
+            probe: None,
+            error: error.to_owned(),
+        });
+        return;
+    }
+    let update_time = detail(details, "update_time").and_then(as_i128);
+    let age_seconds = detail(details, "age_seconds").and_then(as_i128);
+    if update_time.is_none() {
+        issues.push(ReadinessIssue::MissingFact {
+            service: "rgs".to_owned(),
+            network: network.to_owned(),
+            fact: "update_time",
+        });
+    }
+    match age_seconds {
+        None => issues.push(ReadinessIssue::MissingFact {
+            service: "rgs".to_owned(),
+            network: network.to_owned(),
+            fact: "age_seconds",
+        }),
+        Some(age) if age > i128::from(max_age_seconds) => {
+            issues.push(ReadinessIssue::RgsSnapshotStale {
+                network: network.to_owned(),
+                age_seconds: age,
+                max_age_seconds,
+            });
+        }
+        Some(_) => {}
+    }
+}
+
+fn check_ldk_server_ready(
+    network: &str,
+    details: &Details,
+    bitcoind_height: Option<u64>,
+    issues: &mut Vec<ReadinessIssue>,
+) {
+    if let Some(error) = detail_error(details) {
+        issues.push(ReadinessIssue::ProbeError {
+            service: "ldk-server".to_owned(),
+            network: network.to_owned(),
+            probe: None,
+            error: error.to_owned(),
+        });
+        return;
+    }
+    let mut node_failed = false;
+    for (key, value) in details {
+        if let Some(error) = nested_error(value) {
+            if key == "node" {
+                node_failed = true;
+            }
+            issues.push(ReadinessIssue::ProbeError {
+                service: "ldk-server".to_owned(),
+                network: network.to_owned(),
+                probe: Some(key.clone()),
+                error: error.to_owned(),
+            });
+        }
+    }
+    if node_failed {
+        return;
+    }
+    let best_block_height = detail(details, "node")
+        .and_then(|node| node.get("best_block_height"))
+        .and_then(JsonValue::as_u64);
+    let Some(best_block_height) = best_block_height else {
+        issues.push(ReadinessIssue::MissingFact {
+            service: "ldk-server".to_owned(),
+            network: network.to_owned(),
+            fact: "node.best_block_height",
+        });
+        return;
+    };
+    if let Some(bitcoind_height) = bitcoind_height
+        && best_block_height.abs_diff(bitcoind_height) > MAX_TIP_LAG
+    {
+        issues.push(ReadinessIssue::LdkServerSyncing {
+            network: network.to_owned(),
+            best_block_height,
+            bitcoind_height,
+        });
+    }
+}
+
+fn check_vss_ready(network: &str, details: &Details, issues: &mut Vec<ReadinessIssue>) {
+    if let Some(error) = detail_error(details) {
+        issues.push(ReadinessIssue::ProbeError {
+            service: "vss-server".to_owned(),
+            network: network.to_owned(),
+            probe: None,
+            error: error.to_owned(),
+        });
+        return;
+    }
+    if let Some(error) = detail(details, "backup").and_then(nested_error) {
+        issues.push(ReadinessIssue::ProbeError {
+            service: "vss-server".to_owned(),
+            network: network.to_owned(),
+            probe: Some("backup".to_owned()),
+            error: error.to_owned(),
+        });
+    }
+}
+
+fn check_generic_probe_errors(
+    service: &str,
+    network: &str,
+    details: &Details,
+    issues: &mut Vec<ReadinessIssue>,
+) {
+    if let Some(error) = detail_error(details) {
+        issues.push(ReadinessIssue::ProbeError {
+            service: service.to_owned(),
+            network: network.to_owned(),
+            probe: None,
+            error: error.to_owned(),
+        });
+        return;
+    }
+    for (key, value) in details {
+        if let Some(error) = nested_error(value) {
+            issues.push(ReadinessIssue::ProbeError {
+                service: service.to_owned(),
+                network: network.to_owned(),
+                probe: Some(key.clone()),
+                error: error.to_owned(),
+            });
+        }
     }
 }
 
@@ -576,8 +1078,12 @@ pub fn report_value(report: &Report) -> JsonValue {
             .map(|(network, details)| (network.clone(), JsonValue::Object(details.clone())));
         (s.kind.clone(), JsonValue::Object(networks.collect()))
     });
+    let readiness = report.readiness();
+    let not_ready = readiness.issues.iter().map(ReadinessIssue::to_json);
     object([
         ("healthy", JsonValue::Bool(report.healthy())),
+        ("ready", JsonValue::Bool(readiness.is_ready())),
+        ("not_ready", JsonValue::Array(not_ready.collect())),
         ("units", JsonValue::Array(units.collect())),
         ("checks", JsonValue::Array(checks.collect())),
         ("services", JsonValue::Object(services.collect())),
@@ -710,6 +1216,30 @@ pub fn table(report: &Report) -> String {
         }
     }
     lines.join("\n")
+}
+
+/// The `--ready` table report, appending readiness status and any blocking reasons.
+pub fn table_ready(report: &Report) -> String {
+    let mut out = table(report);
+    let readiness = report.readiness();
+    if readiness.is_ready() {
+        out.push_str("\nreadiness: ready");
+    } else {
+        out.push_str("\nreadiness: not ready");
+        for issue in &readiness.issues {
+            let _ = write!(out, "\n  - {}: {}", issue.subject(), issue.detail());
+        }
+        if readiness
+            .issues
+            .iter()
+            .any(|i| matches!(i, ReadinessIssue::ProbeError { .. }))
+        {
+            out.push_str(
+                "\nhint: if a probe failed on permissions, re-run as root (sudo tender-stack status --ready)",
+            );
+        }
+    }
+    out
 }
 
 #[cfg(test)]

@@ -339,7 +339,14 @@ fn update_time(path: &Path) -> Result<i64, ProbeError> {
     let mut text = String::new();
     File::open(path)
         .and_then(|file| file.take(NUMBER_BYTES as u64).read_to_string(&mut text))
-        .map_err(|e| error(e.to_string()))?;
+        .map_err(|e| {
+            let cause = if e.kind() == io::ErrorKind::NotFound {
+                "no snapshot yet (initial sync in progress)".to_owned()
+            } else {
+                e.to_string()
+            };
+            error(cause)
+        })?;
     text.trim()
         .parse()
         .map_err(|_| error(format!("not a timestamp: {text:?}")))
@@ -445,7 +452,7 @@ fn details(kind: &Kind) -> Details {
     match kind {
         Kind::Bitcoind { cli } => bitcoind_details(cli),
         Kind::Esplora { url } => esplora_details(url),
-        Kind::Rgs { update_time } => rgs_details(update_time, unix_now()),
+        Kind::Rgs { update_time, .. } => rgs_details(update_time, unix_now()),
         Kind::VssServer { pgbackrest } => vss_details(pgbackrest.as_deref()),
         Kind::LdkServer {
             cli, funding_coins, ..

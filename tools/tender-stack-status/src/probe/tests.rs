@@ -232,6 +232,7 @@ fn collect_reads_the_timer_first_and_asks_only_healthy_services() {
                 "rgs.service",
                 Kind::Rgs {
                     update_time: "/nonexistent".into(),
+                    max_age_secs: None,
                 },
             ),
         ],
