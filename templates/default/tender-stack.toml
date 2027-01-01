@@ -66,6 +66,13 @@ over_provisioning_ppm = 1000000
 # LSP.
 # Set profile = "wallet-backend" and remove [lsps2].
 #
+# Optional RGS snapshot interval (defaults to 10800 s / 3 hours).
+# Allowed: 3600, 7200, 10800, 14400, 21600, 28800, 43200, 86400.
+# 3600 triples full PostgreSQL gossip scans per day; on an existing host,
+# deploy the 0.bin fallback first.
+# [wallet_backend.rgs]
+# snapshot_interval = 3600
+#
 # Optional RGS snapshot pruning overrides (enabled by default on mainnet and
 # mutinynet at 26,000 channels / 6,500 nodes). When enabled, /snapshot/v2 stays
 # unpruned for full-RAM clients and /snapshot/v2/pruned serves the bounded

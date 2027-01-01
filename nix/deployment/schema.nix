@@ -115,6 +115,7 @@ in
       rgs = defaultedTable {
         enable = nullable types.bool;
         peers = nullable service.rgs.regtest.peers.type;
+        snapshot_interval = nullable service.rgs.regtest.snapshotInterval.type;
         pruning = optionalTable {
           enable = nullable types.bool;
           max_channels = nullable types.ints.unsigned;
@@ -206,6 +207,7 @@ in
 
       rgsEnable = d.wallet_backend.rgs.enable or null;
       rgsPeers = d.wallet_backend.rgs.peers or null;
+      rgsSnapshotInterval = d.wallet_backend.rgs.snapshot_interval or null;
       rgsPruning = d.wallet_backend.rgs.pruning or null;
       rgsOff = rgsEnable == false || (rgsEnable == null && (network == "regtest" || network == "signet"));
       rgsPruningOpts = if network != "testnet4" then service.rgs.${network}.pruning else null;
@@ -362,6 +364,12 @@ in
     ++
       rule (network != "testnet4" && rgsPeers != null && rgsOff)
         "wallet_backend.rgs.peers is set while RGS is off: set wallet_backend.rgs.enable = true, or remove peers."
+    ++
+      rule (!isNode && network == "testnet4" && rgsSnapshotInterval != null)
+        "wallet_backend.rgs.snapshot_interval is not allowed with network = \"testnet4\", which RGS does not serve: remove it."
+    ++
+      rule (!isNode && network != "testnet4" && rgsSnapshotInterval != null && rgsOff)
+        "wallet_backend.rgs.snapshot_interval is set while RGS is off: set wallet_backend.rgs.enable = true, or remove snapshot_interval."
     ++
       rule (!isNode && network == "testnet4" && rgsPruning != null)
         "[wallet_backend.rgs.pruning] is not allowed with network = \"testnet4\", which RGS does not serve: remove it."

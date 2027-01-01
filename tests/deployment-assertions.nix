@@ -303,6 +303,22 @@ let
       (full "signet" + "[wallet_backend.rgs]\n" + peers)
       [ peersRefusal ]
     ];
+    testnet4RgsSnapshotInterval = [
+      (wallet "testnet4" + "[wallet_backend.rgs]\nsnapshot_interval = 3600\n")
+      [ (testnet4Rgs "wallet_backend.rgs.snapshot_interval") ]
+    ];
+    snapshotIntervalDisabled = [
+      (wallet "mutinynet" + "[wallet_backend.rgs]\nenable = false\nsnapshot_interval = 3600\n")
+      [
+        "tender-stack.toml: wallet_backend.rgs.snapshot_interval is set while RGS is off: set wallet_backend.rgs.enable = true, or remove snapshot_interval."
+      ]
+    ];
+    snapshotIntervalRegtestDefault = [
+      (wallet "regtest" + "[wallet_backend.rgs]\nsnapshot_interval = 3600\n")
+      [
+        "tender-stack.toml: wallet_backend.rgs.snapshot_interval is set while RGS is off: set wallet_backend.rgs.enable = true, or remove snapshot_interval."
+      ]
+    ];
     testnet4RgsPruning = [
       (wallet "testnet4" + "[wallet_backend.rgs.pruning]\nenable = false\n")
       [ (testnet4Rgs "[wallet_backend.rgs.pruning]") ]
@@ -1537,6 +1553,57 @@ let
           };
           hostOverrideVal = 12000;
         };
+    };
+
+    testRgsSnapshotInterval = {
+      expr =
+        let
+          defaultCfg = evalToml (wallet "mainnet" + posix) { };
+          hourlyCfg = evalToml (wallet "mutinynet" + "[wallet_backend.rgs]\nsnapshot_interval = 3600\n") { };
+          overrideCfg = evalToml (wallet "mutinynet" + "[wallet_backend.rgs]\nsnapshot_interval = 3600\n") {
+            services.tender-stack.rgs.mutinynet.snapshotInterval = 10800;
+          };
+        in
+        {
+          defaultFailing = failing defaultCfg;
+          defaultInterval = defaultCfg.services.tender-stack.rgs.mainnet.snapshotInterval;
+          defaultMaxAge = defaultCfg.services.tender-stack.rgs.mainnet.freshnessCheck.maxAge;
+          hourlyFailing = failing hourlyCfg;
+          hourlyInterval = hourlyCfg.services.tender-stack.rgs.mutinynet.snapshotInterval;
+          hourlyMaxAge = hourlyCfg.services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge;
+          hourlyIntervalEnv =
+            hourlyCfg.systemd.services.rgs-mutinynet.environment.RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL;
+          hourlyGranularityEnv =
+            hourlyCfg.systemd.services.rgs-mutinynet.environment.RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL;
+          overrideInterval = overrideCfg.services.tender-stack.rgs.mutinynet.snapshotInterval;
+          overrideMaxAge = overrideCfg.services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge;
+          invalidValues =
+            map (v: accepts (wallet "mutinynet" + "[wallet_backend.rgs]\nsnapshot_interval = ${v}\n"))
+              [
+                "1800"
+                "5400"
+                "172800"
+                "\"3600\""
+              ];
+        };
+      expected = {
+        defaultFailing = [ ];
+        defaultInterval = 10800;
+        defaultMaxAge = 14400;
+        hourlyFailing = [ ];
+        hourlyInterval = 3600;
+        hourlyMaxAge = 7200;
+        hourlyIntervalEnv = "3600";
+        hourlyGranularityEnv = "3600";
+        overrideInterval = 10800;
+        overrideMaxAge = 14400;
+        invalidValues = [
+          false
+          false
+          false
+          false
+        ];
+      };
     };
   };
 in

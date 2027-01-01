@@ -68,9 +68,12 @@ Cross-key rules enforced at evaluation:
   `min_utxo_count`, and `max_daily_fee_sats` must be at least
   `max_total_fee_sats`.
 - On `testnet4`, `wallet_backend.rgs.enable = true`, `rgs.peers`,
-  `[wallet_backend.rgs.pruning]`, and `[proxy.rgs]` (with proxy on) are refused.
-  `rgs.peers` and `[wallet_backend.rgs.pruning]` are refused whenever RGS is off
-  (including omitted `enable` on `regtest` or `signet`). Under
+  `rgs.snapshot_interval`, `[wallet_backend.rgs.pruning]`, and `[proxy.rgs]`
+  (with proxy on) are refused. `rgs.peers`, `rgs.snapshot_interval`, and
+  `[wallet_backend.rgs.pruning]` are refused whenever RGS is off (including
+  omitted `enable` on `regtest` or `signet`). `rgs.snapshot_interval` accepts
+  hourly divisors of `86,400` and defaults to `10,800` s (3 hours), with
+  `3,600` s (1 hour) available as an opt-in. Under
   `[wallet_backend.rgs.pruning]`, `max_channels = 0` or `max_nodes = 0` maps to
   NixOS `null` (unbounded, overriding the network default because TOML has no
   `null` literal; omitting them keeps the network default, `26,000` / `6,500` on

@@ -306,6 +306,7 @@ in
             hasP = p != null;
           in
           {
+            snapshotInterval = set (d.wallet_backend.rgs.snapshot_interval or null);
             backup = mkIf config.services.tender-stack.rgs.${d.network}.enable (
               backup "rgs-${d.network}-postgresql"
             );
