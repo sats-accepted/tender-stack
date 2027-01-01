@@ -798,8 +798,8 @@ pkgs.runCommand "rgs-assertions" { } (
   if wrong == [ ] then
     ''
       grep -qF 'listen [::1]:38011;' ${ipv6Conf}
-      grep -qF 'location ~ ^/snapshot/v2/(pruned/|)([0-9]+)$ {' ${ipv6Conf}
-      grep -qF 'try_files /v2/$1$2.bin =404;' ${ipv6Conf}
+      grep -qF 'location ~ "^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]{1,10})$" {' ${ipv6Conf}
+      grep -qF 'try_files /v2/$variant$ts.bin /v2/''${variant}0.bin =404;' ${ipv6Conf}
       grep -qF 'listen 127.0.0.1:58011;' ${signetConf}
       grep -qF 'v2_pruned_full="/var/lib/rgs-mutinynet/symlinks/v2/pruned/0.bin"' ${mutinynetFreshness}
       grep -qF 'within dual-endpoint initial-sync grace' ${mutinynetFreshness}

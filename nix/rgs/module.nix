@@ -123,9 +123,9 @@ let
         default_type application/octet-stream;
         server {
           listen ${listener.hostPort cfg.${name}};
-          location ~ ^/snapshot/v2/(pruned/|)([0-9]+)$ {
+          location ~ "^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]{1,10})$" {
             root /var/lib/rgs-${name}/symlinks;
-            try_files /v2/$1$2.bin =404;
+            try_files /v2/$variant$ts.bin /v2/''${variant}0.bin =404;
           }
           location / {
             return 404;
@@ -328,7 +328,7 @@ in
       http.enable = mkOption {
         type = types.bool;
         default = true;
-        description = "Run `rgs-${name}-http.service` (nginx) to serve `/var/lib/rgs-${name}/symlinks` over plain HTTP. Disable when an external reverse proxy serves that directory directly via group `rgs-${name}` and maps `/snapshot/v2/<timestamp>` to `symlinks/v2/<timestamp>.bin` and `/snapshot/v2/pruned/<timestamp>` to `symlinks/v2/pruned/<timestamp>.bin`.";
+        description = "Run `rgs-${name}-http.service` (nginx) to serve `/var/lib/rgs-${name}/symlinks` over plain HTTP, falling back to `<variant>/0.bin` for missing 1-to-10-digit timestamps. Disable when an external reverse proxy serves that directory directly via group `rgs-${name}` and maps `/snapshot/v2/<timestamp>` (1 to 10 ASCII digits) to `symlinks/v2/<timestamp>.bin` with fallback to `symlinks/v2/0.bin`, and `/snapshot/v2/pruned/<timestamp>` to `symlinks/v2/pruned/<timestamp>.bin` with fallback to `symlinks/v2/pruned/0.bin` (returning HTTP `404` when pruned `0.bin` is absent). External proxies should configure that `0.bin` fallback before opting into a 3,600 s snapshot interval, enabling bounded symlinks, or rolling back to a 10,800 s binary.";
       };
 
       bitcoind.remote = remoteBitcoind.option {

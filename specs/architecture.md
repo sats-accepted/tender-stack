@@ -577,6 +577,24 @@ graph selected by a pure two-stage filter for memory-bounded LDK/RGS clients.
     `rgs-<net>`), deploy `7958856`, and start `rgs-<net>.service`. Deleting both
     the database and `network_graph.bin` forces a full 2-week P2P gossip
     re-ingest with `seen = NOW()` across channels and `node_announcements`.
+- **Nginx `0.bin` fallback rollback floor.** The default snapshot interval
+  remains `10,800` s (3 hours), with `3,600` s (1 hour) available as an opt-in
+  where supported by the RGS package. Because `ldk-node` keeps its stored
+  `last_rapid_gossip_sync_timestamp` on any non-200 HTTP response, rolling back
+  to a `10,800` s server that returns HTTP `404` for missing timestamps while a
+  persistent-graph client holds an `01:00` or `02:00` UTC timestamp strands that
+  client on HTTP `404` until its graph is reset. On hosts served by
+  `rgs-<net>-http` or `services.tender-stack.proxy`, deploying the nginx
+  `0.bin` fallback at the default `10,800` s interval establishes a rollback
+  floor before opting into a `3,600` s interval or enabling bounded symlinks: a
+  NixOS generation rollback to that floor needs no config edits and serves
+  `0.bin` to `01:00`/`02:00` clients so they self-heal onto the 3-hour grid on
+  their next poll. Moving the flake ref directly back to that floor requires
+  removing any newer Nix or TOML options before evaluating. Custom
+  external-proxy hosts (neither `rgs-<net>-http` nor
+  `services.tender-stack.proxy`) do not receive that nginx fallback and must
+  configure `0.bin` fallback in their own proxy before opting into a `3,600` s
+  interval, enabling bounded symlinks, or rolling back to a `10,800` s binary.
 - **Threat model and publish-consistency residuals.**
   - *UTXO spentness:* `rapid-gossip-sync-server` verifies channel funding against
     historical blocks only and does not check whether the funding UTXO remains
@@ -741,10 +759,20 @@ network before starting any `vss-server-<net>`.
   ~2x steady-state symlink inodes during swap (~88,000 peak inodes in 2027,
   growing ~17,500 peak inodes per year).
   `bitcoind.remote.address` rejects IPv6 because `lightning-block-sync` sends
-  unbracketed `Host` headers. When `http.enable = false`, an external reverse
-  proxy serving `/var/lib/rgs-<net>/symlinks` directly should map only
-  `/snapshot/v2/<timestamp>` to `v2/<timestamp>.bin` and
-  `/snapshot/v2/pruned/<timestamp>` to `v2/pruned/<timestamp>.bin`;
+  unbracketed `Host` headers. Both `rgs-<net>-http` and
+  `services.tender-stack.proxy` match
+  `location ~ "^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]{1,10})$"` and run
+  `try_files /v2/$variant$ts.bin /v2/${variant}0.bin =404;`. Applying a full
+  `0.bin` snapshot to an existing `NetworkGraph` is idempotent in
+  `lightning-rapid-gossip-sync` and advances the client's sync timestamp, while
+  rate limiting applies identically to `/0`. Paths with more than 10 digits and
+  `/snapshot/v2/pruned/<timestamp>` when `v2/pruned/0.bin` is absent return HTTP
+  `404` (never falling back to unpruned `v2/0.bin`). When `http.enable = false`,
+  an external reverse proxy serving `/var/lib/rgs-<net>/symlinks` directly
+  should map only 1-to-10-digit `/snapshot/v2/<timestamp>` to
+  `v2/<timestamp>.bin` with fallback to `v2/0.bin`, and
+  `/snapshot/v2/pruned/<timestamp>` to `v2/pruned/<timestamp>.bin` with fallback
+  to `v2/pruned/0.bin` (returning `404` when `v2/pruned/0.bin` is absent);
   `snapshot_stats.json` holds non-sensitive aggregate counts only (zero secrets,
   pubkeys, or IPs).
 - **Proxy (`nix/proxy/module.nix`).** `proxy_request_buffering off` keeps large

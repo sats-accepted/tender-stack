@@ -221,6 +221,7 @@ let
   };
 
   recommendedProxyExecStart = recommendedProxyCfg.systemd.services.nginx.serviceConfig.ExecStart;
+  directRgsExecStart = customDirectRgsCfg.systemd.services.nginx.serviceConfig.ExecStart;
 
   hasWaitPre =
     cfg:
@@ -969,15 +970,15 @@ let
         esplora =
           recommendedProxyCfg.services.nginx.virtualHosts."esplora.example.test".locations."/".recommendedProxySettings;
         rgs =
-          recommendedProxyCfg.services.nginx.virtualHosts."rgs.example.test".locations."~ ^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]+)$".recommendedProxySettings;
+          recommendedProxyCfg.services.nginx.virtualHosts."rgs.example.test".locations."~ \"^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]{1,10})$\"".recommendedProxySettings;
         rgsDirectTryFiles =
-          customDirectRgsCfg.services.nginx.virtualHosts."rgs.example.test".locations."~ ^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]+)$".tryFiles;
+          customDirectRgsCfg.services.nginx.virtualHosts."rgs.example.test".locations."~ \"^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]{1,10})$\"".tryFiles;
       };
       expected = {
         vss = false;
         esplora = false;
         rgs = false;
-        rgsDirectTryFiles = "/v2/$variant$ts.bin =404";
+        rgsDirectTryFiles = "/v2/$variant$ts.bin /v2/\${variant}0.bin =404";
       };
     };
     testFirewallInvariants = {
@@ -1185,6 +1186,7 @@ in
 pkgs.runCommand "proxy-assertions"
   {
     execStart = recommendedProxyExecStart;
+    inherit directRgsExecStart;
     proxyProtocolExecStart = proxyProtocolMixedExecStart;
   }
   (
@@ -1229,6 +1231,15 @@ pkgs.runCommand "proxy-assertions"
           echo "expected rendered VSS limit_req with default burst=80 in $conf" >&2
           exit 1
         fi
+        grep -qF 'location ~ "^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]{1,10})$" {' "$conf"
+
+        direct_conf=$(printf '%s' "$directRgsExecStart" | sed -n "s/.* -c '\([^']*\)'.*/\1/p")
+        if [ -z "$direct_conf" ] || [ ! -r "$direct_conf" ]; then
+          echo "failed to locate rendered direct RGS nginx.conf from ExecStart: $directRgsExecStart" >&2
+          exit 1
+        fi
+        grep -qF 'location ~ "^/snapshot/v2/(?<variant>pruned/|)(?<ts>[0-9]{1,10})$" {' "$direct_conf"
+        grep -qF 'try_files /v2/$variant$ts.bin /v2/''${variant}0.bin =404;' "$direct_conf"
 
         pp_conf=$(printf '%s' "$proxyProtocolExecStart" | sed -n "s/.* -c '\([^']*\)'.*/\1/p")
         if [ -z "$pp_conf" ] || [ ! -r "$pp_conf" ]; then

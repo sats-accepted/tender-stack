@@ -403,6 +403,8 @@ in
 
     blocked_rgs_paths = [
         "/other",
+        "/snapshot/v2/12345678901",
+        "/snapshot/v2/pruned/12345678901",
         "/snapshot/v2/0.bin",
         "/snapshot/v2/pruned/0.bin",
         "/snapshot/v2/pruned/",
@@ -410,19 +412,22 @@ in
         "/snapshot_stats.json",
     ]
     for target in ["127.0.0.1", "[::1]"]:
-        body = server.succeed(f"curl -skf --resolve rgs.example.test:443:{target} https://rgs.example.test/snapshot/v2/0")
-        assert body == "LDK-UNPRUNED", (target, body)
-        pruned_body = server.succeed(f"curl -skf --resolve rgs.example.test:443:{target} https://rgs.example.test/snapshot/v2/pruned/0")
-        assert pruned_body == "LDK-PRUNED", (target, pruned_body)
+        for ts in ["0", "1", "1700000000"]:
+            body = server.succeed(f"curl -skf --resolve rgs.example.test:443:{target} https://rgs.example.test/snapshot/v2/{ts}")
+            assert body == "LDK-UNPRUNED", (target, ts, body)
+        for ts in ["0", "1700000000"]:
+            pruned_body = server.succeed(f"curl -skf --resolve rgs.example.test:443:{target} https://rgs.example.test/snapshot/v2/pruned/{ts}")
+            assert pruned_body == "LDK-PRUNED", (target, ts, pruned_body)
         for path in blocked_rgs_paths:
             c404 = server.succeed(f"curl -sk -o /dev/null -w '%{{http_code}}' --resolve rgs.example.test:443:{target} https://rgs.example.test{path}").strip()
             assert c404 == "404", (target, path, c404)
 
-    # Removing v2/pruned/0.bin returns 404 on /pruned/0 while /v2/0 stays 200.
+    # Removing v2/pruned/0.bin returns 404 on /pruned/0 and /pruned/<ts> while /v2/0 and /v2/<ts> stay 200.
     server.succeed("mv /var/lib/rgs-regtest/symlinks/v2/pruned/0.bin /var/lib/rgs-regtest/symlinks/v2/pruned/0.bin.bak")
-    c404 = server.succeed("curl -sk -o /dev/null -w '%{http_code}' --resolve rgs.example.test:443:127.0.0.1 https://rgs.example.test/snapshot/v2/pruned/0").strip()
-    assert c404 == "404", c404
-    body = server.succeed("curl -skf --resolve rgs.example.test:443:127.0.0.1 https://rgs.example.test/snapshot/v2/0")
+    for ts in ["0", "1700000000"]:
+        c404 = server.succeed(f"curl -sk -o /dev/null -w '%{{http_code}}' --resolve rgs.example.test:443:127.0.0.1 https://rgs.example.test/snapshot/v2/pruned/{ts}").strip()
+        assert c404 == "404", (ts, c404)
+    body = server.succeed("curl -skf --resolve rgs.example.test:443:127.0.0.1 https://rgs.example.test/snapshot/v2/1700000000")
     assert body == "LDK-UNPRUNED", body
     server.succeed("mv /var/lib/rgs-regtest/symlinks/v2/pruned/0.bin.bak /var/lib/rgs-regtest/symlinks/v2/pruned/0.bin")
 
@@ -435,18 +440,21 @@ in
     server.wait_for_unit("nginx.service")
     assert "rgs-regtest" not in server.succeed("systemctl show -P SupplementaryGroups nginx.service")
     for target in ["127.0.0.1", "[::1]"]:
-        body = server.succeed(f"curl -skf --resolve rgs.example.test:443:{target} https://rgs.example.test/snapshot/v2/0")
-        assert body == "LDK-UNPRUNED", ("proxied", target, body)
-        pruned_body = server.succeed(f"curl -skf --resolve rgs.example.test:443:{target} https://rgs.example.test/snapshot/v2/pruned/0")
-        assert pruned_body == "LDK-PRUNED", ("proxied", target, pruned_body)
+        for ts in ["0", "1", "1700000000"]:
+            body = server.succeed(f"curl -skf --resolve rgs.example.test:443:{target} https://rgs.example.test/snapshot/v2/{ts}")
+            assert body == "LDK-UNPRUNED", ("proxied", target, ts, body)
+        for ts in ["0", "1700000000"]:
+            pruned_body = server.succeed(f"curl -skf --resolve rgs.example.test:443:{target} https://rgs.example.test/snapshot/v2/pruned/{ts}")
+            assert pruned_body == "LDK-PRUNED", ("proxied", target, ts, pruned_body)
         for path in blocked_rgs_paths:
             c404 = server.succeed(f"curl -sk -o /dev/null -w '%{{http_code}}' --resolve rgs.example.test:443:{target} https://rgs.example.test{path}").strip()
             assert c404 == "404", ("proxied", target, path, c404)
     server.wait_until_succeeds("journalctl -u rgs-regtest-http | grep -q '\"GET /snapshot/v2/pruned/0 HTTP/1.1\" 200'")
     server.succeed("mv /var/lib/rgs-regtest/symlinks/v2/pruned/0.bin /var/lib/rgs-regtest/symlinks/v2/pruned/0.bin.bak")
-    c404 = server.succeed("curl -sk -o /dev/null -w '%{http_code}' --resolve rgs.example.test:443:127.0.0.1 https://rgs.example.test/snapshot/v2/pruned/0").strip()
-    assert c404 == "404", ("proxied-missing", c404)
-    body = server.succeed("curl -skf --resolve rgs.example.test:443:127.0.0.1 https://rgs.example.test/snapshot/v2/0")
+    for ts in ["0", "1700000000"]:
+        c404 = server.succeed(f"curl -sk -o /dev/null -w '%{{http_code}}' --resolve rgs.example.test:443:127.0.0.1 https://rgs.example.test/snapshot/v2/pruned/{ts}").strip()
+        assert c404 == "404", ("proxied-missing", ts, c404)
+    body = server.succeed("curl -skf --resolve rgs.example.test:443:127.0.0.1 https://rgs.example.test/snapshot/v2/1700000000")
     assert body == "LDK-UNPRUNED", ("proxied-missing", body)
 
     server.succeed("systemctl stop nginx.service")

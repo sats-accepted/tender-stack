@@ -242,10 +242,13 @@ in
     server.wait_for_open_port(18011)
     server.succeed(f"curl -sSf {http}/0 | cmp - {full}")
     server.succeed(f"curl -sSf -o /dev/null {http}/{reference}")
+    for fallback in ["1", "1700000000"]:
+        server.succeed(f"curl -sSf {http}/{fallback} | cmp - {full}")
     for path in [
-        "/snapshot/v2/1",
+        "/snapshot/v2/12345678901",
         "/snapshot/v2/0.bin",
         "/snapshot/v2/pruned/0",
+        "/snapshot/v2/pruned/1700000000",
         "/snapshot/v2/pruned/0.bin",
         "/snapshot/v2/pruned/",
         "/snapshot/v2/pruned/pruned/0",
@@ -555,12 +558,15 @@ in
         pruned_ref = int(pruned_header[72:80], 16)
         server.succeed(f"curl -sSf {http}/0 | cmp - {full}")
         server.succeed(f"curl -sSf {http}/pruned/0 | cmp - {pruned_full}")
+        server.succeed(f"curl -sSf {http}/pruned/1700000000 | cmp - {pruned_full}")
         server.succeed(f"curl -sSf -o /dev/null {http}/{pruned_ref}")
         server.succeed(f"curl -sSf -o /dev/null {http}/pruned/{pruned_ref}")
         full_size = int(server.succeed(f"stat -L -c %s {full}").strip())
         pruned_size = int(server.succeed(f"stat -L -c %s {pruned_full}").strip())
         assert pruned_size < full_size, (pruned_size, full_size)
         for path in [
+            "/snapshot/v2/12345678901",
+            "/snapshot/v2/pruned/12345678901",
             "/snapshot/v2/pruned/0.bin",
             "/snapshot/v2/pruned/",
             "/snapshot/v2/pruned/pruned/0",
