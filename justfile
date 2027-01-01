@@ -84,11 +84,11 @@ _fast-build selector_all selector_sys *args:
         export TMPDIR="$nfb_tmp"
     fi
 
-    # Cap eval memory (4 * 3072 MiB = 12 GiB) and builds (2 workers * 1 nix job = 2) to avoid OOM.
+    # Cap eval memory (3 * 2560 MiB = 7.5 GiB) and builds (2 workers * 1 nix job = 2) to avoid OOM.
     "${cmd[@]}" \
         "${target_args[@]}" \
-        --eval-workers 4 \
-        --eval-max-memory-size 3072 \
+        --eval-workers 3 \
+        --eval-max-memory-size 2560 \
         --max-jobs 2 \
         --option max-jobs 1 \
         "$@"
