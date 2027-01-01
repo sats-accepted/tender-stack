@@ -115,7 +115,7 @@ Cross-key rules enforced at evaluation:
   without defaults set nothing. Keys with defaults apply when their outer
   table is present (`[host]` always counts), except `backup.type = "posix"`
   and `encryption.enable = false`. `proxy.vss.max_request_body_size` defaults
-  to 4,194,304 only while the proxy is on and `[proxy.vss]` is set.
+  to 16,777,216 only while the proxy is on and `[proxy.vss]` is set.
 - **Network, backup, and host-only options.** Change `network` only in
   `tender-stack.toml` (Nix profile overrides leave service settings on the file's
   network). Overriding `backup.type` to `posix` in Nix also needs

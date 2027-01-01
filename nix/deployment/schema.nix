@@ -164,7 +164,7 @@ in
       vss = optionalTable (
         vhost
         // {
-          max_request_body_size = withDefault (types.ints.between 1 1073741824) 4194304;
+          max_request_body_size = withDefault (types.ints.between 1 1073741824) 16777216;
         }
       );
       esplora = optionalTable vhost;

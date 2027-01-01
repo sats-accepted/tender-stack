@@ -298,6 +298,10 @@ fn wallet_backend_advanced_reaches_the_proxy() {
         &["/run/secrets/cert", "/run/secrets/cert-key", "0.0.0.0", ""],
         &["y", "", "", "", "", "eth0", "1048576", ""],
     ]));
+    assert!(
+        out.contains("Largest VSS request body in bytes (blank for 16777216, 16 MiB)"),
+        "{out}"
+    );
     let proxy = d.profile.wallet_stack().and_then(|s| s.proxy.as_ref());
     let proxy = proxy.expect(&out);
     assert_eq!(proxy.firewall_interfaces, Some(vec!["eth0".to_owned()]));

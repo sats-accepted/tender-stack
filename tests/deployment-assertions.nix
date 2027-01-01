@@ -1200,7 +1200,7 @@ let
         };
       expected = {
         failing = [ ];
-        default = 4194304;
+        default = 16777216;
         custom = 1048576;
         enable = true;
         domain = "vss.example.test";

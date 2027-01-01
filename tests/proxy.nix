@@ -67,7 +67,7 @@ in
         services.tender-stack = {
           vss-server.regtest = {
             enable = true;
-            maxRequestBodySize = 4 * 1024 * 1024;
+            maxRequestBodySize = 16 * 1024 * 1024;
           };
           esplora.regtest.enable = true;
           rgs.regtest = {
@@ -169,7 +169,7 @@ in
           status.enable = true;
           vss-server.regtest = {
             enable = true;
-            maxRequestBodySize = 4 * 1024 * 1024;
+            maxRequestBodySize = 16 * 1024 * 1024;
           };
           proxy = {
             enable = true;
@@ -277,7 +277,11 @@ in
         "systemctl show -P ExecStart nginx.service | sed -n \"s/.* -c '*\\([^' ;]*\\)'*.*/\\1/p\""
     ).strip()
     assert nginx_conf != "", "failed to extract nginx.conf path"
-    assert "proxy_request_buffering off;" in server.succeed(f"cat {nginx_conf}")
+    nginx_conf_text = server.succeed(f"cat {nginx_conf}")
+    assert "proxy_request_buffering off;" in nginx_conf_text
+    assert "client_max_body_size 16777216;" in nginx_conf_text
+    vss_env = server.succeed("systemctl show -P Environment vss-server-regtest.service")
+    assert "VSS_MAX_REQUEST_BODY_SIZE=16777216" in vss_env, vss_env
 
     server.succeed("dd if=/dev/zero of=/tmp/body-2m bs=1048576 count=2 status=none")
     for i in range(10):
@@ -289,12 +293,18 @@ in
         # so streaming a 2 MiB unsigned body races between 401 and nginx EPIPE -> 502 without temp-file buffering.
         assert code in ("401", "502"), (i, code)
     server.succeed("dd if=/dev/zero of=/tmp/body-5m bs=1048576 count=5 status=none")
-    c413 = server.succeed(
+    c5m = server.succeed(
         "curl -sk -o /dev/null -w '%{http_code}' --resolve vss.example.test:443:127.0.0.1 "
         "-X POST --data-binary @/tmp/body-5m https://vss.example.test/vss/putObjects"
     ).strip()
+    assert c5m in ("401", "502"), c5m
+    server.succeed("dd if=/dev/zero of=/tmp/body-17m bs=1048576 count=17 status=none")
+    c413 = server.succeed(
+        "curl -sk -o /dev/null -w '%{http_code}' --resolve vss.example.test:443:127.0.0.1 "
+        "-X POST --data-binary @/tmp/body-17m https://vss.example.test/vss/putObjects"
+    ).strip()
     assert c413 == "413", c413
-    server.succeed("rm -f /tmp/body-2m /tmp/body-5m")
+    server.succeed("rm -f /tmp/body-2m /tmp/body-5m /tmp/body-17m")
     server.succeed("journalctl --sync")
     nginx_journal = server.succeed("journalctl -u nginx.service --no-pager")
     assert "a client request body is buffered to a temporary file" not in nginx_journal, nginx_journal

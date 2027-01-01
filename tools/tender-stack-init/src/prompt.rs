@@ -664,7 +664,7 @@ impl<R: BufRead, W: Write> Prompter<R, W> {
         }
         if proxy(d).is_some_and(|p| p.vss.is_some()) {
             self.ask(
-                "Largest VSS request body in bytes (blank for 4194304)",
+                "Largest VSS request body in bytes (blank for 16777216, 16 MiB)",
                 d,
                 |e| matches!(e, ValidationError::InvalidMaxRequestBodySize { .. }),
                 |d, a| {
