@@ -34,7 +34,7 @@ let
   hardening = import ../hardening.nix;
   restartSec = 30;
 
-  # testnet4 is omitted: pinned rgs (997269e src/config.rs:55-64) panics on "testnet4".
+  # testnet4 is omitted: pinned rgs (e0152f7 src/config.rs:44-54) panics on "testnet4".
   networks = {
     mainnet = {
       rgsNetwork = "bitcoin";
@@ -153,7 +153,7 @@ let
       max_age=${maxAge}
 
       ts=""
-      # RGS moves snapshots/ and symlinks/ aside before renaming pending dirs into place (src/snapshot.rs:1203-1233).
+      # RGS moves snapshots/ and symlinks/ aside before renaming pending dirs into place (src/snapshot.rs:1221-1288).
       for attempt in 1 2 3 4 5; do
         if [ -s "$v2_full" ] ${optionalString pruningEnabled ''&& [ -s "$v2_pruned_full" ] ''}&& raw=$(cat "$update_time" 2>/dev/null) && [ -n "$raw" ]; then
           ts=$raw
@@ -263,7 +263,7 @@ in
         type = types.package;
         default = config.services.tender-stack.internal.packages.rapid-gossip-sync-server;
         defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`, or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false";
-        description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), the cached-graph restart catch-up fix (7958856), stable-criteria snapshot pruning (f9fa15d), and dual unpruned/pruned v2 endpoints with rename-aside swap recovery (997269e).";
+        description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), the cached-graph restart catch-up fix (7958856), stable-criteria snapshot pruning (f9fa15d), dual unpruned/pruned v2 endpoints with rename-aside swap recovery (997269e), and configurable interval/granularity, optional v1 suppression, bounded symlinks, and a 3-hour day-5k reminder window (e0152f7).";
       };
 
       peers =

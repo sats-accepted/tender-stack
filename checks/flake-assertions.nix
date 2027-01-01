@@ -1308,12 +1308,18 @@ let
         overlay = overlaid.tender-stack.rapid-gossip-sync-server.tender-stack.snapshotPruning or false;
         packageDual = self.packages.${system}.rapid-gossip-sync-server.tender-stack.dualEndpoints or false;
         overlayDual = overlaid.tender-stack.rapid-gossip-sync-server.tender-stack.dualEndpoints or false;
+        packageConfigurableInterval =
+          self.packages.${system}.rapid-gossip-sync-server.tender-stack.configurableInterval or false;
+        overlayConfigurableInterval =
+          overlaid.tender-stack.rapid-gossip-sync-server.tender-stack.configurableInterval or false;
       };
       expected = {
         package = true;
         overlay = true;
         packageDual = true;
         overlayDual = true;
+        packageConfigurableInterval = true;
+        overlayConfigurableInterval = true;
       };
     };
   };

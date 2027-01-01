@@ -1,4 +1,4 @@
-# Spec: specs/architecture.md: RGS, lightningdevkit/rapid-gossip-sync-server with the v2 reference-timestamp, cached-graph restart, rename-aside swap, and dual-endpoint snapshot pruning fixes.
+# Spec: specs/architecture.md: RGS, lightningdevkit/rapid-gossip-sync-server with the v2 reference-timestamp, cached-graph restart, rename-aside swap, dual-endpoint snapshot pruning, and configurable interval/v1/symlink fixes.
 {
   lib,
   rustPlatform,
@@ -11,7 +11,7 @@ rustPlatform.buildRustPackage {
 
   cargoHash = "sha256-HiHbxGOXbx43Ek3l8Umwb874Iof0GcjZUnNO6pHsKos=";
 
-  # PG-dependent tests in src/tests/mod.rs stay excluded; these four unit modules are pure.
+  # PG-dependent tests in src/tests/mod.rs stay excluded; these five unit modules are pure.
   doCheck = true;
   cargoTestFlags = [ "--lib" ];
   checkFlags = [
@@ -19,11 +19,13 @@ rustPlatform.buildRustPackage {
     "pruning::"
     "pruning_store::"
     "snapshot::"
+    "snapshot_config::"
   ];
 
   passthru.tender-stack = {
     snapshotPruning = true;
     dualEndpoints = true;
+    configurableInterval = true;
   };
 
   meta = {

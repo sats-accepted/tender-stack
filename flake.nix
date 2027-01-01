@@ -25,7 +25,7 @@
       flake = false;
     };
     rgs = {
-      url = "github:amackillop/rapid-gossip-sync-server/997269e1a858f8f7ab7776ff977ed2e0ab812086";
+      url = "github:amackillop/rapid-gossip-sync-server/e0152f7efe7459f399200035d4ff1b0ec3f17691";
       flake = false;
     };
     # Fork branch wallet-lease, adding store leases, write fencing, and HTTP/TCP keep-alive.
@@ -293,7 +293,7 @@
             module = self.nixosModules.ldk-server;
           };
 
-          # Builds RGS; bad pruning env exits 1 before any connection, and an unknown network panics first otherwise.
+          # Builds RGS; bad pruning or snapshot env exits 1 before any connection, and an unknown network panics first otherwise.
           rapid-gossip-sync-server =
             pkgs.runCommand "rapid-gossip-sync-server-network"
               { nativeBuildInputs = [ self.packages.${system}.rapid-gossip-sync-server ]; }
@@ -304,6 +304,9 @@
                 if RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_CHANNELS=0 rapid-gossip-sync-server 2> prune-err; then exit 1; else status=$?; fi
                 [ "$status" -eq 1 ]
                 grep -q 'RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_CHANNELS must be at least 1' prune-err
+                if RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL=3600 rapid-gossip-sync-server 2> snap-err; then exit 1; else status=$?; fi
+                [ "$status" -eq 1 ]
+                grep -q 'RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL (3600) must be a multiple of RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL (10800)' snap-err
                 touch $out
               '';
 
