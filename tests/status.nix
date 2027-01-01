@@ -202,6 +202,7 @@ in
                     "esplora": "http://127.0.0.1:3002",
                     "vss": "http://127.0.0.1:18080/vss",
                     "rgs": None,
+                    "rgs_pruned": None,
                     "lsp_address": "127.0.0.1:19735",
                     "lsp_node_id": node_id,
                     "lsp_peer": f"{node_id}@127.0.0.1:19735",

@@ -174,6 +174,7 @@ let
           "http://${address.localTarget rgsCfg}/snapshot/v2"
         else
           null;
+      rgs_pruned = if rgs != null && rgsCfg.pruning.enable then "${rgs}/pruned" else null;
       lsp_address =
         if !ldkCfg.enable then
           null
@@ -190,6 +191,7 @@ let
         esplora
         vss
         rgs
+        rgs_pruned
         lsp_address
         lsps2_token_required
         ;

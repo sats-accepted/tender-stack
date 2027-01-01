@@ -157,9 +157,14 @@ The matching `tender-stack init` flag, which you can repeat, is
    prints `readiness: ready`. `--ready` verifies unit health, probes, and sync
    against a local `bitcoind`, not channels, liquidity, or tip lag against a
    remote `bitcoind`. `--pairing` prints copy-pasteable
-   client endpoints (Esplora, VSS, RGS, and LSP peer) for an `ldk-node` wallet
-   client; if `lsps2.require_token_file` is configured, it also notes that
-   clients must supply the LSPS2 token out of band (never printing the secret).
+   client endpoints (Esplora, VSS, unpruned `RGS_URL` at `/snapshot/v2` for
+   full-RAM clients, bounded `RGS_PRUNED_URL` at `/snapshot/v2/pruned` for
+   memory-bounded clients when RGS pruning is enabled, and LSP peer) for an
+   `ldk-node` wallet client; moving a client with a persisted `NetworkGraph`
+   between `RGS_URL` and `RGS_PRUNED_URL` requires resetting its persisted
+   graph and RGS sync timestamp to `0`. If `lsps2.require_token_file` is
+   configured, it also notes that clients must supply the LSPS2 token out of
+   band (never printing the secret).
    On `full-lsp`, `tender-stack utxo-pool --inspect` reads confirmed funding
    coins without mutating the wallet, `tender-stack utxo-pool --dry-run`
    previews an internal UTXO self-split without broadcasting, and bare

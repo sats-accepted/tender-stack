@@ -144,9 +144,10 @@ Cross-key rules enforced at evaluation:
   when `utxoPool.enable` is on),
   oneshot checks with their timers (including `tender-stack-utxo-pool-<net>`
   when `utxoPool.enable` is on), wrappers under `/run/current-system/sw/bin`,
-  and per-network client-facing `pairing` endpoints (Esplora, VSS, RGS, LDK
-  Server address, and `lsps2_token_required`, preferring enabled proxy HTTPS
-  domains over direct `http://` targets).
+  and per-network client-facing `pairing` endpoints (Esplora, VSS, RGS,
+  pruned RGS when pruning is enabled, LDK Server address, and
+  `lsps2_token_required`, preferring enabled proxy HTTPS domains over direct
+  `http://` targets).
 - `/etc/tender-stack/bootstrap.json` is written when `configFile` is set. It reads
   `node.alias`, LSPS2 terms, and each peer's `announce` from resolved node
   options so host Nix overrides win (unset `announce` defaults to true when
@@ -337,10 +338,18 @@ report holds no secret, cookie, or mnemonic.
 
 `tender-stack status --pairing` (`tools/tender-stack-status/src/pairing.rs`) prints copy-pasteable
 `KEY=VALUE` endpoints per network (`ESPLORA_URL`, `VSS_URL`, `RGS_URL`,
-`LSP_NODE_ID`, `LSP_ADDRESS`, and `LSP_PEER`) for configuring an `ldk-node`
-wallet client, omitting disabled services, RGS instances with neither
-`http.enable` nor a proxy vhost, networks with no client-facing endpoint, and
-unreadable live node IDs. Each endpoint uses the enabled TLS proxy domain when
+`RGS_PRUNED_URL`, `LSP_NODE_ID`, `LSP_ADDRESS`, and `LSP_PEER`) for configuring
+an `ldk-node` wallet client, omitting disabled services, RGS instances with
+neither `http.enable` nor a proxy vhost, `RGS_PRUNED_URL` when RGS pruning is
+disabled, networks with no client-facing endpoint, and unreadable live node
+IDs. `RGS_URL` points to the unpruned `/snapshot/v2` stream for full-RAM
+clients; `RGS_PRUNED_URL` (`"rgs_pruned"` in `--pairing --json`, `null` when
+pruning is off or RGS is unreachable) points to `/snapshot/v2/pruned` for
+memory-bounded clients. When `RGS_PRUNED_URL` is emitted, text output appends
+a `# Note:` warning that `RGS_PRUNED_URL` is the bounded stream and that moving
+a client with a persisted `NetworkGraph` between the two streams requires
+resetting its persisted graph and RGS sync timestamp to `0`
+(`specs/architecture.md`). Each endpoint uses the enabled TLS proxy domain when
 fronted by `services.tender-stack.proxy`, falling back to the service's direct `http://`
 address (with IPv6 bracketed and wildcard binds mapped to loopback) and, for
 `LSP_ADDRESS`, the first `announcementAddresses` entry before the listener
@@ -369,7 +378,9 @@ during IBD): `tender_stack_healthy`, `tender_stack_status_scrape_timestamp_secon
 `network=""`), `tender_stack_check_healthy{unit,timer}`, and `{network}` detail gauges
 `tender_stack_bitcoind_blocks`, `tender_stack_bitcoind_headers`, `tender_stack_bitcoind_ibd`,
 `tender_stack_esplora_tip_height`, `tender_stack_rgs_update_timestamp_seconds`,
-`tender_stack_rgs_age_seconds`, `tender_stack_rgs_channels_kept`,
+`tender_stack_rgs_age_seconds`, `tender_stack_rgs_dual_endpoints` (`1` when
+both unpruned `/snapshot/v2` and pruned `/snapshot/v2/pruned` are published,
+`0` otherwise), `tender_stack_rgs_channels_kept`,
 `tender_stack_rgs_channels_candidate`, `tender_stack_rgs_nodes_kept`,
 `tender_stack_rgs_nodes_candidate`, `tender_stack_rgs_pinned_nodes`,
 `tender_stack_rgs_pinned_channels`, `tender_stack_rgs_channels_entered_7d`,

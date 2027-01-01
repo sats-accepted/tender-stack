@@ -96,23 +96,40 @@ fn pairing_entries_are_parsed_and_validated() {
           "network": "mutinynet",
           "esplora": "https://esplora.example.test",
           "vss": "https://vss.example.test/vss",
-          "rgs": null,
+          "rgs": "https://rgs.example.test/snapshot/v2",
+          "rgs_pruned": "https://rgs.example.test/snapshot/v2/pruned",
           "lsp_address": "203.0.113.10:39735",
           "lsps2_token_required": true
+        },
+        {
+          "network": "regtest",
+          "rgs": null
         }
       ]
     }"#;
     let parsed = Manifest::parse(text).expect("valid pairing");
     assert_eq!(
         parsed.pairing,
-        vec![PairingEntry {
-            network: "mutinynet".into(),
-            esplora: Some("https://esplora.example.test".into()),
-            vss: Some("https://vss.example.test/vss".into()),
-            rgs: None,
-            lsp_address: Some("203.0.113.10:39735".into()),
-            lsps2_token_required: true,
-        }]
+        vec![
+            PairingEntry {
+                network: "mutinynet".into(),
+                esplora: Some("https://esplora.example.test".into()),
+                vss: Some("https://vss.example.test/vss".into()),
+                rgs: Some("https://rgs.example.test/snapshot/v2".into()),
+                rgs_pruned: Some("https://rgs.example.test/snapshot/v2/pruned".into()),
+                lsp_address: Some("203.0.113.10:39735".into()),
+                lsps2_token_required: true,
+            },
+            PairingEntry {
+                network: "regtest".into(),
+                esplora: None,
+                vss: None,
+                rgs: None,
+                rgs_pruned: None,
+                lsp_address: None,
+                lsps2_token_required: false,
+            },
+        ]
     );
 
     let bad = r#"{
@@ -161,6 +178,10 @@ fn a_missing_or_mistyped_member_is_named() {
         (
             r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[{"unit":"u","kind":"ldk-server","network":"n","cli":"/l/cli","utxo_pool_interval_secs":"5m"}],"checks":[],"pairing":[]}"#,
             "daemons[0].utxo_pool_interval_secs",
+        ),
+        (
+            r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[],"checks":[],"pairing":[{"network":"n","rgs_pruned":true}]}"#,
+            "pairing[0].rgs_pruned",
         ),
         (
             r#"{"tools":{"systemctl":"s","busctl":"b"},"daemons":[],"checks":[],"pairing":[{"network":"n","lsps2_token_required":"yes"}]}"#,

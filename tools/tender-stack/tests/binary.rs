@@ -389,6 +389,7 @@ fn status_prints_pairing() {
                   "esplora": "https://esplora.example.test",
                   "vss": "https://vss.example.test/vss",
                   "rgs": "https://rgs.example.test/snapshot/v2",
+                  "rgs_pruned": "https://rgs.example.test/snapshot/v2/pruned",
                   "lsp_address": "203.0.113.10:39735"
                 }}
               ]
@@ -406,9 +407,11 @@ fn status_prints_pairing() {
              ESPLORA_URL=https://esplora.example.test\n\
              VSS_URL=https://vss.example.test/vss\n\
              RGS_URL=https://rgs.example.test/snapshot/v2\n\
+             RGS_PRUNED_URL=https://rgs.example.test/snapshot/v2/pruned\n\
              LSP_NODE_ID={node_id}\n\
              LSP_ADDRESS=203.0.113.10:39735\n\
-             LSP_PEER={node_id}@203.0.113.10:39735\n"
+             LSP_PEER={node_id}@203.0.113.10:39735\n\
+             # Note: RGS_PRUNED_URL is the bounded stream for memory-limited clients; switching a client with a persisted network graph between RGS_URL and RGS_PRUNED_URL requires resetting its saved graph to 0.\n"
         )
     );
 
@@ -421,6 +424,10 @@ fn status_prints_pairing() {
         .and_then(JsonValue::as_array)
         .expect("pairing array");
     assert_eq!(entries.len(), 1);
+    assert_eq!(
+        str_at(&entries[0], &["rgs_pruned"]),
+        "https://rgs.example.test/snapshot/v2/pruned"
+    );
     assert_eq!(
         str_at(&entries[0], &["lsp_peer"]),
         format!("{node_id}@203.0.113.10:39735")
@@ -459,6 +466,8 @@ fn status_prints_pairing() {
         stdout.contains("# Note: LSPS2 token authentication is enabled"),
         "{stdout}"
     );
+    assert!(!stdout.contains("RGS_PRUNED_URL="), "{stdout}");
+    assert!(!stdout.contains("# Note: RGS_PRUNED_URL"), "{stdout}");
     let (code, stdout, stderr) = dir.run(&[
         "status",
         "--pairing",
@@ -472,6 +481,7 @@ fn status_prints_pairing() {
         .get("pairing")
         .and_then(JsonValue::as_array)
         .expect("pairing array");
+    assert_eq!(entries[0].get("rgs_pruned"), Some(&JsonValue::Null));
     assert_eq!(
         entries[0].get("lsps2_token_required"),
         Some(&JsonValue::Bool(true))

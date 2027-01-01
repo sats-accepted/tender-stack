@@ -36,7 +36,7 @@ const fn number(
     }
 }
 
-const FACTS: [Fact; 32] = [
+const FACTS: [Fact; 33] = [
     number(
         "tender_stack_bitcoind_blocks",
         "Blocks bitcoind has validated.",
@@ -74,9 +74,16 @@ const FACTS: [Fact; 32] = [
         "rgs",
         &["age_seconds"],
     ),
+    Fact {
+        name: "tender_stack_rgs_dual_endpoints",
+        help: "1 when RGS publishes both unpruned (/snapshot/v2) and pruned (/snapshot/v2/pruned) snapshots.",
+        kind: "rgs",
+        path: &["snapshot_stats", "dual_endpoints"],
+        value: Value::Flag,
+    },
     number(
         "tender_stack_rgs_channels_kept",
-        "Channels kept in the latest RGS full snapshot.",
+        "Channels kept in the latest RGS pruned snapshot (or unpruned snapshot when pruning is disabled).",
         "rgs",
         &["snapshot_stats", "kept_channels"],
     ),
@@ -88,7 +95,7 @@ const FACTS: [Fact; 32] = [
     ),
     number(
         "tender_stack_rgs_nodes_kept",
-        "Distinct nodes kept in the latest RGS full snapshot.",
+        "Distinct nodes kept in the latest RGS pruned snapshot (or unpruned snapshot when pruning is disabled).",
         "rgs",
         &["snapshot_stats", "kept_nodes"],
     ),
@@ -106,7 +113,7 @@ const FACTS: [Fact; 32] = [
     ),
     number(
         "tender_stack_rgs_pinned_channels",
-        "Pinned channels kept in the latest RGS full snapshot.",
+        "Pinned channels kept in the latest RGS pruned snapshot (0 when pruning is disabled).",
         "rgs",
         &["snapshot_stats", "pinned_channels"],
     ),

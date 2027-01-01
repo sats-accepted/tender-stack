@@ -1026,7 +1026,20 @@ pub fn rgs_snapshot_stats(info: &JsonValue) -> Result<JsonValue, &'static str> {
         Some(v) => v.as_u64().map(|n| JsonValue::Int(n.into())).ok_or(key),
         None => Err(key),
     };
-    Ok(JsonValue::Object(vec![
+    let opt_bool_field = |key: &'static str| match info.get(key) {
+        None => Ok(None),
+        Some(JsonValue::Bool(b)) => Ok(Some(JsonValue::Bool(*b))),
+        Some(_) => Err(key),
+    };
+    let opt_present_u64_field = |key: &'static str| match info.get(key) {
+        None => Ok(None),
+        Some(JsonValue::Null) => Ok(Some(JsonValue::Null)),
+        Some(v) => v
+            .as_u64()
+            .map(|n| Some(JsonValue::Int(n.into())))
+            .ok_or(key),
+    };
+    let mut members = vec![
         (
             "reference_timestamp".to_owned(),
             u64_field("reference_timestamp")?,
@@ -1038,6 +1051,14 @@ pub fn rgs_snapshot_stats(info: &JsonValue) -> Result<JsonValue, &'static str> {
         ("update_time".to_owned(), u64_field("update_time")?),
         ("pruning_enabled".to_owned(), bool_field("pruning_enabled")?),
         ("drain_active".to_owned(), bool_field("drain_active")?),
+    ];
+    if let Some(dual) = opt_bool_field("dual_endpoints")? {
+        members.push(("dual_endpoints".to_owned(), dual));
+    }
+    if let Some(legacy_drain) = opt_present_u64_field("legacy_v2_drain_at")? {
+        members.push(("legacy_v2_drain_at".to_owned(), legacy_drain));
+    }
+    members.extend([
         (
             "candidate_channels".to_owned(),
             u64_field("candidate_channels")?,
@@ -1078,7 +1099,8 @@ pub fn rgs_snapshot_stats(info: &JsonValue) -> Result<JsonValue, &'static str> {
             "evicted_nodes_7d".to_owned(),
             u64_field("evicted_nodes_7d")?,
         ),
-    ]))
+    ]);
+    Ok(JsonValue::Object(members))
 }
 
 fn optional(text: Option<&String>) -> JsonValue {

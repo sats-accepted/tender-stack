@@ -375,11 +375,144 @@ fn rgs_snapshot_stats_projects_fields_and_rejects_bad_types() {
     );
     let projected = rgs_snapshot_stats(&valid).unwrap();
     assert_eq!(projected.get("publish_nonce"), None);
+    assert_eq!(projected.get("dual_endpoints"), None);
+    assert_eq!(projected.get("legacy_v2_drain_at"), None);
     assert_eq!(projected.get("kept_channels"), Some(&JsonValue::Int(26000)));
     assert_eq!(projected.get("max_channels"), Some(&JsonValue::Int(26000)));
     assert_eq!(projected.get("max_nodes"), Some(&JsonValue::Null));
     assert_eq!(projected.get("pinned_channels"), Some(&JsonValue::Int(14)));
     assert_eq!(projected.get("evicted_nodes_7d"), Some(&JsonValue::Int(35)));
+
+    let dual = json(
+        r#"{
+          "reference_timestamp": 1767225600,
+          "max_published_reference": 1767225600,
+          "update_time": 1767225612,
+          "pruning_enabled": true,
+          "drain_active": true,
+          "dual_endpoints": true,
+          "legacy_v2_drain_at": 1767225600,
+          "candidate_channels": 38412,
+          "kept_channels": 26000,
+          "max_channels": 26000,
+          "candidate_nodes": 9120,
+          "kept_nodes": 6500,
+          "max_nodes": 6500,
+          "pinned_nodes_count": 1,
+          "pinned_channels": 14,
+          "entered_channels": 42,
+          "evicted_channels": 40,
+          "entered_nodes": 5,
+          "evicted_nodes": 4,
+          "entered_channels_7d": 318,
+          "evicted_channels_7d": 310,
+          "entered_nodes_7d": 37,
+          "evicted_nodes_7d": 35
+        }"#,
+    );
+    let dual_projected = rgs_snapshot_stats(&dual).unwrap();
+    assert_eq!(
+        dual_projected.get("dual_endpoints"),
+        Some(&JsonValue::Bool(true))
+    );
+    assert_eq!(
+        dual_projected.get("legacy_v2_drain_at"),
+        Some(&JsonValue::Int(1767225600))
+    );
+
+    let dual_null_drain = json(
+        r#"{
+          "reference_timestamp": 1767225600,
+          "max_published_reference": 1767225600,
+          "update_time": 1767225612,
+          "pruning_enabled": true,
+          "drain_active": false,
+          "dual_endpoints": true,
+          "legacy_v2_drain_at": null,
+          "candidate_channels": 38412,
+          "kept_channels": 26000,
+          "max_channels": 26000,
+          "candidate_nodes": 9120,
+          "kept_nodes": 6500,
+          "max_nodes": 6500,
+          "pinned_nodes_count": 1,
+          "pinned_channels": 14,
+          "entered_channels": 42,
+          "evicted_channels": 40,
+          "entered_nodes": 5,
+          "evicted_nodes": 4,
+          "entered_channels_7d": 318,
+          "evicted_channels_7d": 310,
+          "entered_nodes_7d": 37,
+          "evicted_nodes_7d": 35
+        }"#,
+    );
+    assert_eq!(
+        rgs_snapshot_stats(&dual_null_drain)
+            .unwrap()
+            .get("legacy_v2_drain_at"),
+        Some(&JsonValue::Null)
+    );
+
+    let bad_dual = json(
+        r#"{
+          "reference_timestamp": 1,
+          "max_published_reference": 1,
+          "update_time": 1,
+          "pruning_enabled": true,
+          "drain_active": false,
+          "dual_endpoints": "true",
+          "candidate_channels": 1,
+          "kept_channels": 1,
+          "max_channels": null,
+          "candidate_nodes": 2,
+          "kept_nodes": 2,
+          "max_nodes": null,
+          "pinned_nodes_count": 0,
+          "pinned_channels": 0,
+          "entered_channels": 0,
+          "evicted_channels": 0,
+          "entered_nodes": 0,
+          "evicted_nodes": 0,
+          "entered_channels_7d": 0,
+          "evicted_channels_7d": 0,
+          "entered_nodes_7d": 0,
+          "evicted_nodes_7d": 0
+        }"#,
+    );
+    assert_eq!(rgs_snapshot_stats(&bad_dual), Err("dual_endpoints"));
+
+    let bad_legacy_drain = json(
+        r#"{
+          "reference_timestamp": 1,
+          "max_published_reference": 1,
+          "update_time": 1,
+          "pruning_enabled": true,
+          "drain_active": true,
+          "dual_endpoints": true,
+          "legacy_v2_drain_at": "soon",
+          "candidate_channels": 1,
+          "kept_channels": 1,
+          "max_channels": null,
+          "candidate_nodes": 2,
+          "kept_nodes": 2,
+          "max_nodes": null,
+          "pinned_nodes_count": 0,
+          "pinned_channels": 0,
+          "entered_channels": 0,
+          "evicted_channels": 0,
+          "entered_nodes": 0,
+          "evicted_nodes": 0,
+          "entered_channels_7d": 0,
+          "evicted_channels_7d": 0,
+          "entered_nodes_7d": 0,
+          "evicted_nodes_7d": 0
+        }"#,
+    );
+    assert_eq!(
+        rgs_snapshot_stats(&bad_legacy_drain),
+        Err("legacy_v2_drain_at")
+    );
 
     let bad_cap = json(
         r#"{

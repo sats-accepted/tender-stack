@@ -57,6 +57,16 @@ let
 
   everything = parsed everythingConfig;
 
+  unprunedRgsConfig = configWith {
+    services.tender-stack = {
+      status.enable = true;
+      rgs.mutinynet = {
+        enable = true;
+        pruning.enable = false;
+      };
+    };
+  };
+
   bare = manifestOf {
     services.tender-stack = {
       status.enable = true;
@@ -328,6 +338,7 @@ let
         {
           inherit (everything) pairing;
           bare = bare.pairing;
+          unprunedRgs = (parsed unprunedRgsConfig).pairing;
           ipv6AndAnnounced = ipv6AndAnnounced.pairing;
         };
       expected = {
@@ -337,6 +348,7 @@ let
             esplora = "http://127.0.0.1:3003";
             vss = "https://vss.example.test/vss";
             rgs = "http://127.0.0.1:38011/snapshot/v2";
+            rgs_pruned = "http://127.0.0.1:38011/snapshot/v2/pruned";
             lsp_address = "127.0.0.1:39735";
             lsps2_token_required = false;
           }
@@ -347,6 +359,18 @@ let
             esplora = null;
             vss = "http://127.0.0.1:38080/vss";
             rgs = null;
+            rgs_pruned = null;
+            lsp_address = null;
+            lsps2_token_required = false;
+          }
+        ];
+        unprunedRgs = [
+          {
+            network = "mutinynet";
+            esplora = null;
+            vss = null;
+            rgs = "http://127.0.0.1:38011/snapshot/v2";
+            rgs_pruned = null;
             lsp_address = null;
             lsps2_token_required = false;
           }
@@ -357,6 +381,7 @@ let
             esplora = "http://[::1]:3003";
             vss = "http://[2001:db8::1]:38080/vss";
             rgs = "https://rgs.example.test/snapshot/v2";
+            rgs_pruned = "https://rgs.example.test/snapshot/v2/pruned";
             lsp_address = "[2001:db8::1]:39735";
             lsps2_token_required = false;
           }
@@ -365,6 +390,7 @@ let
             esplora = "https://esplora.example.test";
             vss = null;
             rgs = null;
+            rgs_pruned = null;
             lsp_address = null;
             lsps2_token_required = false;
           }
@@ -388,10 +414,24 @@ else
     grep -qx 'ESPLORA_URL=http://127.0.0.1:3003' pairing.txt
     grep -qx 'VSS_URL=https://vss.example.test/vss' pairing.txt
     grep -qx 'RGS_URL=http://127.0.0.1:38011/snapshot/v2' pairing.txt
+    grep -qx 'RGS_PRUNED_URL=http://127.0.0.1:38011/snapshot/v2/pruned' pairing.txt
+    grep -qF '# Note: RGS_PRUNED_URL is the bounded stream' pairing.txt
     grep -qx 'LSP_ADDRESS=127.0.0.1:39735' pairing.txt
 
     ${lib.getExe (lib.head (cliPackages everythingConfig))} status --pairing --json \
       --manifest ${manifestFile everythingConfig} > pairing.json
-    jq -e '.pairing[0].vss == "https://vss.example.test/vss" and .pairing[0].lsps2_token_required == false' pairing.json > /dev/null
+    jq -e '.pairing[0].vss == "https://vss.example.test/vss" and .pairing[0].rgs == "http://127.0.0.1:38011/snapshot/v2" and .pairing[0].rgs_pruned == "http://127.0.0.1:38011/snapshot/v2/pruned" and .pairing[0].lsps2_token_required == false' pairing.json > /dev/null
+
+    ${lib.getExe (lib.head (cliPackages unprunedRgsConfig))} status --pairing \
+      --manifest ${manifestFile unprunedRgsConfig} > pairing-unpruned.txt
+    grep -qx 'RGS_URL=http://127.0.0.1:38011/snapshot/v2' pairing-unpruned.txt
+    if grep -qE 'RGS_PRUNED_URL=|# Note: RGS_PRUNED_URL' pairing-unpruned.txt; then
+      echo "unpruned RGS pairing unexpectedly emitted RGS_PRUNED_URL" >&2
+      exit 1
+    fi
+
+    ${lib.getExe (lib.head (cliPackages unprunedRgsConfig))} status --pairing --json \
+      --manifest ${manifestFile unprunedRgsConfig} > pairing-unpruned.json
+    jq -e '.pairing[0].rgs == "http://127.0.0.1:38011/snapshot/v2" and .pairing[0].rgs_pruned == null' pairing-unpruned.json > /dev/null
     touch $out
   ''

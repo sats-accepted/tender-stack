@@ -77,7 +77,7 @@ fn full() -> Report {
                 &[(
                     "a",
                     r#"{"update_time": 4, "age_seconds": -5, "freshness_result": "success",
-                        "snapshot_stats": {"kept_channels": 20, "candidate_channels": 21,
+                        "snapshot_stats": {"dual_endpoints": true, "kept_channels": 20, "candidate_channels": 21,
                             "kept_nodes": 22, "candidate_nodes": 23,
                             "pinned_nodes_count": 24, "pinned_channels": 25,
                             "entered_channels_7d": 26, "evicted_channels_7d": 27,
@@ -136,6 +136,7 @@ fn every_metric_is_written_and_nothing_else_from_the_report() {
             r#"tender_stack_esplora_tip_height{network="a"} 3"#,
             r#"tender_stack_rgs_update_timestamp_seconds{network="a"} 4"#,
             r#"tender_stack_rgs_age_seconds{network="a"} -5"#,
+            r#"tender_stack_rgs_dual_endpoints{network="a"} 1"#,
             r#"tender_stack_rgs_channels_kept{network="a"} 20"#,
             r#"tender_stack_rgs_channels_candidate{network="a"} 21"#,
             r#"tender_stack_rgs_nodes_kept{network="a"} 22"#,

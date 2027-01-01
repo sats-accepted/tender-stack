@@ -20,6 +20,7 @@ pub struct PairingEntry {
     pub esplora: Option<String>,
     pub vss: Option<String>,
     pub rgs: Option<String>,
+    pub rgs_pruned: Option<String>,
     pub lsp_address: Option<String>,
     pub lsps2_token_required: bool,
 }
@@ -235,6 +236,7 @@ fn pairing(entry: &JsonValue, at: &str) -> Result<PairingEntry, FieldError> {
         esplora: optional_text(entry, at, "esplora")?,
         vss: optional_text(entry, at, "vss")?,
         rgs: optional_text(entry, at, "rgs")?,
+        rgs_pruned: optional_text(entry, at, "rgs_pruned")?,
         lsp_address: optional_text(entry, at, "lsp_address")?,
         lsps2_token_required: optional_bool(entry, at, "lsps2_token_required")?,
     })

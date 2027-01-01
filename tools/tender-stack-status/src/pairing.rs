@@ -11,6 +11,7 @@ pub struct ResolvedPairing {
     pub esplora: Option<String>,
     pub vss: Option<String>,
     pub rgs: Option<String>,
+    pub rgs_pruned: Option<String>,
     pub lsp_address: Option<String>,
     pub lsp_node_id: Option<String>,
     pub lsp_peer: Option<String>,
@@ -48,6 +49,7 @@ pub fn resolve(entries: &[PairingEntry], report: &Report) -> Vec<ResolvedPairing
                 esplora: entry.esplora.clone(),
                 vss: entry.vss.clone(),
                 rgs: entry.rgs.clone(),
+                rgs_pruned: entry.rgs_pruned.clone(),
                 lsp_address: entry.lsp_address.clone(),
                 lsp_node_id,
                 lsp_peer,
@@ -70,6 +72,7 @@ pub fn render_text(entries: &[ResolvedPairing]) -> String {
                 ("ESPLORA_URL", &entry.esplora),
                 ("VSS_URL", &entry.vss),
                 ("RGS_URL", &entry.rgs),
+                ("RGS_PRUNED_URL", &entry.rgs_pruned),
                 ("LSP_NODE_ID", &entry.lsp_node_id),
                 ("LSP_ADDRESS", &entry.lsp_address),
                 ("LSP_PEER", &entry.lsp_peer),
@@ -77,6 +80,12 @@ pub fn render_text(entries: &[ResolvedPairing]) -> String {
                 if let Some(v) = value {
                     lines.push(format!("{key}={v}"));
                 }
+            }
+            if entry.rgs_pruned.is_some() {
+                lines.push(
+                    "# Note: RGS_PRUNED_URL is the bounded stream for memory-limited clients; switching a client with a persisted network graph between RGS_URL and RGS_PRUNED_URL requires resetting its saved graph to 0."
+                        .to_owned(),
+                );
             }
             if entry.lsps2_token_required {
                 lines.push(
@@ -104,6 +113,7 @@ pub fn render_json(entries: &[ResolvedPairing], healthy: bool) -> String {
                 ("esplora", opt_str(&entry.esplora)),
                 ("vss", opt_str(&entry.vss)),
                 ("rgs", opt_str(&entry.rgs)),
+                ("rgs_pruned", opt_str(&entry.rgs_pruned)),
                 ("lsp_address", opt_str(&entry.lsp_address)),
                 ("lsp_node_id", opt_str(&entry.lsp_node_id)),
                 ("lsp_peer", opt_str(&entry.lsp_peer)),
@@ -154,6 +164,7 @@ mod tests {
                 esplora: Some("https://esplora.example.test".into()),
                 vss: Some("https://vss.example.test/vss".into()),
                 rgs: Some("https://rgs.example.test/snapshot/v2".into()),
+                rgs_pruned: Some("https://rgs.example.test/snapshot/v2/pruned".into()),
                 lsp_address: None,
                 lsps2_token_required: false,
             },
@@ -161,7 +172,8 @@ mod tests {
                 network: "mutinynet".into(),
                 esplora: Some("http://[::1]:3003".into()),
                 vss: Some("http://[::1]:38080/vss".into()),
-                rgs: None,
+                rgs: Some("http://[::1]:38011/snapshot/v2".into()),
+                rgs_pruned: None,
                 lsp_address: Some("[2001:db8::1]:39735".into()),
                 lsps2_token_required: false,
             },
@@ -185,10 +197,13 @@ mod tests {
                  ESPLORA_URL=https://esplora.example.test\n\
                  VSS_URL=https://vss.example.test/vss\n\
                  RGS_URL=https://rgs.example.test/snapshot/v2\n\
+                 RGS_PRUNED_URL=https://rgs.example.test/snapshot/v2/pruned\n\
+                 # Note: RGS_PRUNED_URL is the bounded stream for memory-limited clients; switching a client with a persisted network graph between RGS_URL and RGS_PRUNED_URL requires resetting its saved graph to 0.\n\
                  \n\
                  # mutinynet\n\
                  ESPLORA_URL=http://[::1]:3003\n\
                  VSS_URL=http://[::1]:38080/vss\n\
+                 RGS_URL=http://[::1]:38011/snapshot/v2\n\
                  LSP_NODE_ID={node_id}\n\
                  LSP_ADDRESS=[2001:db8::1]:39735\n\
                  LSP_PEER={node_id}@[2001:db8::1]:39735"
@@ -207,7 +222,12 @@ mod tests {
             list[0].get("esplora").and_then(JsonValue::as_str),
             Some("https://esplora.example.test")
         );
+        assert_eq!(
+            list[0].get("rgs_pruned").and_then(JsonValue::as_str),
+            Some("https://rgs.example.test/snapshot/v2/pruned")
+        );
         assert_eq!(list[0].get("lsp_peer"), Some(&JsonValue::Null));
+        assert_eq!(list[1].get("rgs_pruned"), Some(&JsonValue::Null));
         assert_eq!(
             list[1].get("lsp_peer").and_then(JsonValue::as_str),
             Some(format!("{node_id}@[2001:db8::1]:39735").as_str())
@@ -221,6 +241,7 @@ mod tests {
             esplora: Some("http://127.0.0.1:3002".into()),
             vss: Some("http://127.0.0.1:28080/vss".into()),
             rgs: None,
+            rgs_pruned: None,
             lsp_address: Some("127.0.0.1:19735".into()),
             lsps2_token_required: true,
         }];
