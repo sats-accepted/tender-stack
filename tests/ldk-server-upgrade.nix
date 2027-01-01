@@ -3,6 +3,7 @@
   module,
   previous,
   package,
+  upstream,
 }:
 let
   password = "test-only-password";
@@ -18,49 +19,58 @@ in
 
   nodes.server =
     {
+      config,
       lib,
       pkgs,
       ...
     }:
     {
       imports = [ module ];
-      services.tender-stack.ldk-server.regtest = {
-        enable = true;
-        # Base config runs package so server.crash()/start() boots the upgraded build directly onto the WAL database.
-        inherit package;
-        rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
-        # LSPS2 schedule (specs/ldk-server-fork.md).
-        lsps2 = {
-          enable = true;
-          openingFeePpm = 10000;
-          minOpeningFeeMsat = 0;
-          minPaymentSizeMsat = 1010102;
-          maxPaymentSizeMsat = 250000000;
-          overProvisioningPpm = 1000000;
-        };
+      options.test.useUpstream = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
       };
-      specialisation.previous.configuration.services.tender-stack.ldk-server.regtest.package =
-        lib.mkForce previous;
-      environment.etc."ldk-server-regtest-rpc-password".text = password;
-      virtualisation.memorySize = 2048;
-
-      systemd.services = lib.genAttrs (map (p: "ldk-${p}") peers) (name: {
-        serviceConfig = {
-          Type = "notify";
-          ExecStart = "${lib.getExe previous} /var/lib/${name}/config.toml";
-          StateDirectory = name;
+      config = {
+        services.tender-stack.ldk-server.regtest = {
+          enable = true;
+          # Base config runs package so server.crash()/start() boots the upgraded build directly onto the WAL database.
+          package = if config.test.useUpstream then upstream else package;
+          rpc.passwordFile = "/etc/ldk-server-regtest-rpc-password";
+          # LSPS2 schedule (specs/ldk-server-fork.md).
+          lsps2 = lib.mkIf (!config.test.useUpstream) {
+            enable = true;
+            openingFeePpm = 10000;
+            minOpeningFeeMsat = 0;
+            minPaymentSizeMsat = 1010102;
+            maxPaymentSizeMsat = 250000000;
+            overProvisioningPpm = 1000000;
+          };
         };
-      });
+        specialisation = {
+          previous.configuration.services.tender-stack.ldk-server.regtest.package = lib.mkForce previous;
+          upstream.configuration.test.useUpstream = true;
+        };
+        environment.etc."ldk-server-regtest-rpc-password".text = password;
+        virtualisation.memorySize = 2048;
 
-      environment.systemPackages = [
-        pkgs.sqlite
-      ]
-      ++ map (
-        p:
-        pkgs.writeShellScriptBin "ldk-${p}" ''
-          exec ${previous}/bin/ldk-server-cli --config /var/lib/ldk-${p}/config.toml "$@"
-        ''
-      ) peers;
+        systemd.services = lib.genAttrs (map (p: "ldk-${p}") peers) (name: {
+          serviceConfig = {
+            Type = "notify";
+            ExecStart = "${lib.getExe previous} /var/lib/${name}/config.toml";
+            StateDirectory = name;
+          };
+        });
+
+        environment.systemPackages = [
+          pkgs.sqlite
+        ]
+        ++ map (
+          p:
+          pkgs.writeShellScriptBin "ldk-${p}" ''
+            exec ${previous}/bin/ldk-server-cli --config /var/lib/ldk-${p}/config.toml "$@"
+          ''
+        ) peers;
+      };
     };
 
   testScript = ''
@@ -69,7 +79,9 @@ in
 
     lsp = "ldk-server-cli-regtest"
     unit = "ldk-server-regtest"
-    db = "/var/lib/ldk-server-regtest/regtest/ldk_node_data.sqlite"
+    state_dir = "/var/lib/ldk-server-regtest"
+    marker = f"{state_dir}/.tender-stack-state-guard"
+    db = f"{state_dir}/regtest/ldk_node_data.sqlite"
     wal = f"{db}-wal"
     shm = f"{db}-shm"
     ports = {"client": (29735, 23536), "payer": (29736, 23537)}
@@ -179,6 +191,8 @@ in
     server.wait_for_unit(f"{unit}.service")
     old_pid, exe = daemon()
     assert exe == "${previous}/bin/ldk-server", exe
+    assert server.succeed(f"stat -c '%a %U' {marker}").split() == ["600", unit]
+    assert server.succeed(f"cat {marker}") == "flavour=fork\ngeneration=3\n"
     mine(101)
     lsp_id = call(lsp, "get-node-info")["node_id"]
 
@@ -238,6 +252,8 @@ in
         server.succeed(f"journalctl -u {unit} _PID={pid} -o cat | grep -F 'Starting ldk-server version 0.1.0 (${package.src.rev})'")
         post_header = header_versions()
         assert post_header == (2, 2), post_header
+        assert server.succeed(f"stat -c '%a %U' {marker}").split() == ["600", unit]
+        assert server.succeed(f"cat {marker}") == "flavour=fork\ngeneration=6\n"
         server.succeed(f"test -f {wal} && test -f {shm}")
         print(f"post_upgrade_header: {post_header}")
         assert call(lsp, "get-node-info")["node_id"] == lsp_id
@@ -332,5 +348,227 @@ in
         for monitor, keys in sorted(by_monitor.items()):
             print(f"monitor_updates {monitor}: count={len(keys)} min={min(keys)} max={max(keys)}")
             assert min(keys) > 100, (monitor, min(keys), max(keys))
+
+    with subtest("runtime state guard blocks downgrades, flavour switches, pre-marker WAL/utxo-split, and corrupt markers"):
+        def journal_cursor():
+            c = server.succeed(
+                f"journalctl -u {unit} -n 0 --show-cursor | sed -n 's/^-- cursor: //p'"
+            ).strip()
+            assert c, "empty journal cursor"
+            return c
+
+        def journal_since(c):
+            server.succeed("journalctl --sync")
+            return server.succeed(f"journalctl -u {unit} --after-cursor='{c}' -o cat")
+
+        def reset_unit():
+            server.succeed(f"systemctl stop {unit} && systemctl reset-failed {unit}")
+
+        cur = journal_cursor()
+        rc, _ = server.execute("/run/booted-system/specialisation/previous/bin/switch-to-configuration test")
+        assert rc in (0, 4), rc
+        reset_unit()
+        server.fail(f"systemctl start {unit}")
+        log = journal_since(cur)
+        print(f"--- guard refusal: fork downgrade (6 -> 3) ---\n{log}")
+        assert "Starting ldk-server version 0." not in log, log
+        assert "downgrade blocked" in log, log
+        assert "state generation=6" in log and "state generation=3" in log, log
+        assert state_dir in log and "specs/ldk-server-fork.md" in log, log
+        assert "DO NOT delete" in log and "nixos-rebuild switch" in log, log
+        assert server.succeed(f"cat {marker}") == "flavour=fork\ngeneration=6\n"
+
+        reset_unit()
+        cur = journal_cursor()
+        rc, _ = server.execute("/run/booted-system/specialisation/upstream/bin/switch-to-configuration test")
+        assert rc in (0, 4), rc
+        reset_unit()
+        server.fail(f"systemctl start {unit}")
+        log = journal_since(cur)
+        print(f"--- guard refusal: fork -> upstream (marker present) ---\n{log}")
+        assert "Starting ldk-server version 0." not in log, log
+        assert "belongs to flavour=fork (state generation=6)" in log, log
+        assert "configured package is flavour=upstream (state generation=0)" in log, log
+        assert "lsps2.enable = true" in log and 'profile = "full-lsp"' in log, log
+        assert "DO NOT delete" in log, log
+        assert server.succeed(f"cat {marker}") == "flavour=fork\ngeneration=6\n"
+
+        reset_unit()
+        server.succeed(f"rm -f {marker}")
+        for utxo_artifact in [
+            f"{state_dir}/regtest/macaroons/roots/utxo-split.toml",
+            f"{state_dir}/regtest/macaroons/utxo-split.macaroon",
+            f"{state_dir}/regtest/macaroons/.utxo-split-revoked",
+        ]:
+            server.succeed(f"runuser -u {unit} -- touch {utxo_artifact}")
+            cur = journal_cursor()
+            server.fail(f"systemctl start {unit}")
+            log = journal_since(cur)
+            print(f"--- guard refusal: pre-marker WAL + {utxo_artifact.rsplit('/', 1)[-1]} -> upstream ---\n{log}")
+            assert "Starting ldk-server version 0." not in log, log
+            assert "no state-guard marker" in log, log
+            assert utxo_artifact in log and "SQLite WAL header 02 02" in log, log
+            assert "at least state generation 6" in log, log
+            server.succeed(f"test ! -e {marker}")
+            server.succeed(f"rm -f {utxo_artifact}")
+            reset_unit()
+
+        cur = journal_cursor()
+        server.fail(f"systemctl start {unit}")
+        log = journal_since(cur)
+        print(f"--- guard refusal: pre-marker WAL -> upstream ---\n{log}")
+        assert "Starting ldk-server version 0." not in log, log
+        assert "SQLite WAL header 02 02" in log and "at least state generation 4" in log, log
+        assert "newest fork build that has ever run here" in log, log
+        server.succeed(f"test ! -e {marker}")
+
+        for bad_dir in [
+            f"{state_dir}/regtest",
+            f"{state_dir}/regtest/macaroons",
+            f"{state_dir}/regtest/macaroons/roots",
+        ]:
+            reset_unit()
+            server.succeed(f"chmod 000 {bad_dir}")
+            try:
+                cur = journal_cursor()
+                server.fail(f"systemctl start {unit}")
+                log = journal_since(cur)
+                if bad_dir == f"{state_dir}/regtest":
+                    print(f"--- guard refusal: non-traversable net_dir ---\n{log}")
+                assert "Starting ldk-server version 0." not in log, log
+                assert f"{bad_dir} exists without a state-guard marker and is not a readable, searchable directory" in log, log
+                assert "revoked commitments" in log, log
+                server.succeed(f"test ! -e {marker}")
+            finally:
+                server.succeed(f"chmod 700 {bad_dir}")
+                reset_unit()
+
+        server.succeed(f"chmod 000 {db}")
+        try:
+            cur = journal_cursor()
+            server.fail(f"systemctl start {unit}")
+            log = journal_since(cur)
+            assert "Starting ldk-server version 0." not in log, log
+            assert f"database path {db} exists without a state-guard marker and is not a readable regular file" in log, log
+            assert "revoked commitments" in log, log
+            server.succeed(f"test ! -e {marker}")
+        finally:
+            server.succeed(f"chmod 600 {db}")
+            reset_unit()
+
+        server.succeed(f"mv {db} {db}.real && ln -s {db}.real {db}")
+        try:
+            cur = journal_cursor()
+            server.fail(f"systemctl start {unit}")
+            log = journal_since(cur)
+            assert "Starting ldk-server version 0." not in log, log
+            assert f"database path {db} exists without a state-guard marker and is not a readable regular file" in log, log
+            server.succeed(f"test ! -e {marker}")
+        finally:
+            server.succeed(f"rm -f {db} && mv {db}.real {db}")
+            reset_unit()
+
+        cur = journal_cursor()
+        rc, _ = server.execute("/run/booted-system/specialisation/previous/bin/switch-to-configuration test")
+        assert rc in (0, 4), rc
+        reset_unit()
+        server.fail(f"systemctl start {unit}")
+        log = journal_since(cur)
+        print(f"--- guard refusal: pre-marker WAL -> fork gen 3 ---\n{log}")
+        assert "Starting ldk-server version 0." not in log, log
+        assert "no state-guard marker" in log and "requires state generation >= 4" in log, log
+        assert "state generation=3" in log, log
+        assert "newest fork build that has ever run here" in log, log
+        server.succeed(f"test ! -e {marker}")
+
+        reset_unit()
+        server.succeed(f"ln -s /etc/hostname {marker}")
+        cur = journal_cursor()
+        rc, _ = server.execute("/run/booted-system/bin/switch-to-configuration test")
+        assert rc in (0, 4), rc
+        reset_unit()
+        server.fail(f"systemctl start {unit}")
+        log = journal_since(cur)
+        print(f"--- guard refusal: symlinked marker ---\n{log}")
+        assert "Starting ldk-server version 0." not in log, log
+        assert "is a symlink, not a regular file" in log, log
+        assert "mv /var/lib/ldk-server-regtest/.tender-stack-state-guard" in log, log
+        assert "DO NOT move or remove the marker before step 2" in log, log
+
+        reset_unit()
+        server.succeed(f"rm -f {marker}")
+        server.succeed(f"runuser -u {unit} -- sh -c 'printf \"flavour=fork\\ngeneration=abc\\n\" > {marker}'")
+        cur = journal_cursor()
+        server.fail(f"systemctl start {unit}")
+        log = journal_since(cur)
+        print(f"--- guard refusal: malformed marker ---\n{log}")
+        assert "Starting ldk-server version 0." not in log, log
+        assert "invalid generation value 'abc'" in log, log
+
+        reset_unit()
+        server.succeed(f"rm -f {marker} && mkdir {marker} && chown {unit}:{unit} {marker}")
+        cur = journal_cursor()
+        server.fail(f"systemctl start {unit}")
+        log = journal_since(cur)
+        assert "Starting ldk-server version 0." not in log, log
+        assert "is not a regular file" in log, log
+
+        reset_unit()
+        server.succeed(f"rmdir {marker} && runuser -u {unit} -- sh -c 'head -c 300 /dev/zero | tr \"\\0\" a > {marker}'")
+        cur = journal_cursor()
+        server.fail(f"systemctl start {unit}")
+        log = journal_since(cur)
+        assert "Starting ldk-server version 0." not in log, log
+        assert "file exceeds 256 bytes" in log, log
+
+        reset_unit()
+        server.succeed(f"chmod 000 {marker}")
+        cur = journal_cursor()
+        server.fail(f"systemctl start {unit}")
+        log = journal_since(cur)
+        assert "Starting ldk-server version 0." not in log, log
+        assert "is not readable" in log, log
+
+        for bad_marker, expected_err in [
+            ("flavour=fork\\ngeneration=0\\n", "fork marker has zero state generation"),
+            ("flavour=upstream\\ngeneration=1\\n", "upstream marker has non-zero state generation 1"),
+        ]:
+            reset_unit()
+            server.succeed(f"rm -f {marker}")
+            server.succeed(f"runuser -u {unit} -- sh -c 'printf \"{bad_marker}\" > {marker}'")
+            cur = journal_cursor()
+            server.fail(f"systemctl start {unit}")
+            log = journal_since(cur)
+            assert "Starting ldk-server version 0." not in log, log
+            assert expected_err in log, log
+
+        reset_unit()
+        server.succeed(f"rm -f {marker}")
+        server.succeed(f"runuser -u {unit} -- sh -c 'printf \"flavour=upstream\\ngeneration=0\\n\" > {marker}'")
+        cur = journal_cursor()
+        server.fail(f"systemctl start {unit}")
+        log = journal_since(cur)
+        print(f"--- guard refusal: upstream -> fork (marker present) ---\n{log}")
+        assert "Starting ldk-server version 0." not in log, log
+        assert "belongs to flavour=upstream (state generation=0)" in log, log
+        assert "configured package is flavour=fork (state generation=6)" in log, log
+        expected_fresh_flow = (
+            'To start a fresh fork node: first do that restore so the node runs, '
+            'then export the seed with ldk-server-export-seed-regtest, close all channels, '
+            'confirm no pending closure balances remain, sweep on-chain funds, '
+            'stop ldk-server-regtest.service, move /var/lib/ldk-server-regtest aside, '
+            'set services.tender-stack.ldk-server.regtest.lsps2.enable = true '
+            '(or profile = "full-lsp" in tender-stack.toml), and run nixos-rebuild switch.'
+        )
+        assert expected_fresh_flow in log, log
+
+        reset_unit()
+        server.succeed(f"rm -f {marker}")
+        server.succeed(f"systemctl start {unit}")
+        server.wait_for_unit(f"{unit}.service")
+        assert server.succeed(f"stat -c '%a %U' {marker}").split() == ["600", unit]
+        assert server.succeed(f"cat {marker}") == "flavour=fork\ngeneration=6\n"
+        assert call(lsp, "get-node-info")["node_id"] == lsp_id
+        server.succeed(f"systemd-analyze security --no-pager --threshold=11 {unit}.service")
   '';
 }

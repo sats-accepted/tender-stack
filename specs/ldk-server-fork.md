@@ -21,9 +21,12 @@ branch `wallet-0.3`, LDK 0.3), built with `experimental-lsps2-support`. The
 flake packages only tagged revisions of the fork.
 
 Both packages share one recipe and declare `passthru.tender-stack`
-capabilities (`lsps2Service`, `lsps2Splice`, `lsps2FundingCoins`, and
-`lsps2RequireToken`). A package without `passthru.tender-stack` counts as
-upstream (all four `false`).
+capabilities (`lsps2Service`, `lsps2Splice`, `lsps2FundingCoins`,
+`lsps2RequireToken`, and `stateGeneration`). A package without
+`passthru.tender-stack` counts as upstream (all booleans `false`,
+`stateGeneration = 0`). `packages.ldk-server` at `tender-lsp-6-coins-2`
+declares `stateGeneration = 6`; `packages.ldk-server-upstream` declares
+`stateGeneration = 0`.
 
 - `lsps2.enable` must match `package.passthru.tender-stack.lsps2Service`. A build
   with LSPS2 refuses a configuration lacking `[liquidity.lsps2_service]`,
@@ -68,8 +71,69 @@ upstream (all four `false`).
 Switching between `packages.ldk-server` and `packages.ldk-server-upstream`
 remains unsupported, and downgrading between fork tags is unsupported.
 Eval-time assertions block switching to upstream while an LSPS2 package or
-any `lsps2.*` option remains configured; removing all of those switches
-silently. Rolling back from `tender-lsp-6-coins-2` to any build without
+any `lsps2.*` option remains configured, and reject fork builds without a
+positive `stateGeneration` (bounded to `0..=999999999`) or upstream builds
+with a non-zero `stateGeneration`. Overriding `src` with `overrideAttrs`
+preserves `passthru.tender-stack.stateGeneration` unless also overridden. At
+runtime, before `ldk-server` starts, `ldk-server-<network>-state-guard`
+(`ExecStartPre`, running as `ldk-server-<network>`) maintains an atomic
+`0600` marker at `/var/lib/ldk-server-<network>/.tender-stack-state-guard`
+recording `flavour=fork|upstream` and `generation=<int>`, and fails closed
+before launching `ldk-server` when:
+
+- the marker path is a symlink, non-regular file, unreadable, oversized, or
+  malformed (including `upstream` with a non-zero state generation or `fork`
+  with state generation `0`);
+- the marker's `flavour` differs from the configured package (`fork` to
+  `upstream` or `upstream` to `fork`);
+- both are `fork` and `configured_generation < recorded_generation`;
+- the marker is absent (pre-marker state directory) and any inspected
+  network subdirectory (`<ldk-network>`, `macaroons`, or `macaroons/roots`)
+  exists as a symlink, non-directory, or without read/search permissions,
+  or `<ldk-network>/ldk_node_data.sqlite` exists as a symlink or
+  non-regular/unreadable file (refused for any configured package); or
+- the marker is absent and unambiguous fork-only artifacts already exist
+  (`<ldk-network>/macaroons/roots/utxo-split.toml`,
+  `<ldk-network>/macaroons/utxo-split.macaroon`,
+  `<ldk-network>/macaroons/.utxo-split-revoked` requiring `fork`
+  `stateGeneration >= 6`, or `<ldk-network>/ldk_node_data.sqlite` carrying
+  SQLite WAL header bytes `18..19 == 02 02` requiring `fork`
+  `stateGeneration >= 4`) while the configured package is `upstream` or a
+  fork build below that minimum state generation.
+
+Fresh state directories, normal restarts with matching flavour and state
+generation, forward fork upgrades (`configured_generation >=
+recorded_generation`), and pre-marker upgrades onto a compatible build pass
+and stamp the marker atomically. Pre-marker rollback-journal `(1, 1)`
+databases without `utxo-split` artifacts remain indistinguishable between
+upstream `fa329db` and `tender-lsp-3` until their first start stamps the
+marker, so switching a pre-marker upstream `(1, 1)` node directly to the
+fork stamps `flavour=fork` rather than refusing; deploy the guard under the
+current profile first so the marker is stamped before any later change.
+Pre-marker WAL `(2, 2)` databases without `utxo-split` artifacts
+prove only `stateGeneration >= 4` and cannot distinguish `tender-lsp-4`,
+`tender-lsp-5`, and `tender-lsp-6` (when `utxoPool` was never enabled)
+until their first start stamps the marker. Rolling back to a NixOS system
+generation built before `ldk-server-<network>-state-guard` existed runs a
+unit without the guard.
+
+To recover from an invalid or corrupt `.tender-stack-state-guard` marker
+without weakening downgrade checks:
+
+1. Find the newest build that ran on the state directory via
+   `journalctl -u ldk-server-<network>.service | grep 'Starting ldk-server version'`
+   (if the journal rotated, check your flake lock or deployment history).
+2. Configure that exact build (or a newer fork build if it was the fork)
+   and run `nixos-rebuild switch` (the unit stays failed until step 4 while
+   the invalid marker remains).
+3. Only after step 2, move the marker alone aside
+   (`mv /var/lib/ldk-server-<network>/.tender-stack-state-guard /var/lib/ldk-server-<network>/.tender-stack-state-guard.invalid`).
+   Without a marker, the guard falls back to the weaker pre-marker artifact
+   checks, so step 2 must precede moving it aside.
+4. Run `systemctl start ldk-server-<network>.service` so the guard writes a
+   fresh marker. Never delete or restore an older copy of the database.
+
+Rolling back from `tender-lsp-6-coins-2` to any build without
 `onchain:split` (`tender-lsp-5`, `tender-lsp-3`, or upstream `fa329db`) is
 unsupported; rolling back to `tender-lsp-5`, or from any node that has ever
 had `utxoPool` enabled, is also untested. Inferred from source, once
@@ -440,6 +504,12 @@ holds `<ldk-network>/ldk_node_data.sqlite`, `tls.crt`, `tls.key`,
 - A separate module option naming the build flavour (fork or upstream). That
   claim could drift from `package`, whereas `passthru.tender-stack` travels with the
   derivation through `override` and `overrideAttrs`.
+- A NixOS opt-out option bypassing `ldk-server-<network>-state-guard`.
+  Leaving such an option enabled in a host configuration would permanently
+  disable downgrade and flavour-switch protection on later deployments.
+  Safe recovery is reverting the package configuration to a matching or
+  newer build, or closing all channels and sweeping funds before starting a
+  fresh state directory.
 - Upstream LDK Server for the LSP. Its `ldk-node` opens a new channel for
   each JIT buy and has no LSPS2 splice-in.
 - PostgreSQL storage. `ldk-node`'s PostgreSQL store holds an exclusive lease

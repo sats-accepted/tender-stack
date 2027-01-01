@@ -18,6 +18,8 @@
   lsps2FundingCoins ? false,
   # The source takes `LDK_SERVER_LSPS2_REQUIRE_TOKEN` for LSPS2 authentication.
   lsps2RequireToken ? false,
+  # Monotonic state generation for fork builds (0 for upstream); checked by the runtime downgrade guard.
+  stateGeneration ? 0,
 }:
 assert lib.assertMsg (
   lsps2Splice -> lsps2Service
@@ -25,6 +27,13 @@ assert lib.assertMsg (
 assert lib.assertMsg (
   lsps2RequireToken -> lsps2Service
 ) "ldk-server: lsps2RequireToken needs lsps2Service, which reads LDK_SERVER_LSPS2_REQUIRE_TOKEN.";
+assert lib.assertMsg
+  (builtins.isInt stateGeneration && stateGeneration >= 0 && stateGeneration <= 999999999)
+  "ldk-server: stateGeneration (${builtins.toJSON stateGeneration}) must be an integer between 0 and 999999999.";
+assert lib.assertMsg (lsps2Service -> stateGeneration > 0)
+  "ldk-server: lsps2Service builds must declare a positive stateGeneration (e.g. 6 for tender-lsp-6-coins-2, matching the fork's monotonic state generation).";
+assert lib.assertMsg (!lsps2Service -> stateGeneration == 0)
+  "ldk-server: non-LSPS2 upstream builds must declare stateGeneration = 0 (got ${toString stateGeneration}); if this is a fork build, also set lsps2Service = true.";
 rustPlatform.buildRustPackage {
   pname = "ldk-server";
   inherit version src cargoHash;
@@ -59,6 +68,7 @@ rustPlatform.buildRustPackage {
       lsps2Splice
       lsps2FundingCoins
       lsps2RequireToken
+      stateGeneration
       ;
   };
 

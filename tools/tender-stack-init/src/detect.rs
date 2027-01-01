@@ -47,7 +47,7 @@ impl fmt::Display for ForkDowngrade {
         };
         write!(
             f,
-            "the existing file is {existing}: {} may run upstream's ldk-server over the state of our fork, which is untested and unsafe (specs/ldk-server-fork.md)",
+            "the existing file is {existing}: {} selects upstream's ldk-server on state written by our fork, which is untested and unsafe and refused at runtime by the ldk-server state guard (specs/ldk-server-fork.md)",
             self.target
         )
     }

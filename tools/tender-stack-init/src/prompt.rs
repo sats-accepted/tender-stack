@@ -1417,6 +1417,9 @@ pub fn questionnaire(
                     && let Err(risk) = check_fork_downgrade(existing, d.profile.kind(), d.network)
                 {
                     p.say(format_args!("warning: {risk}"))?;
+                    p.say(
+                        "Continue only for a fresh host, or after exporting the seed, closing all channels, confirming no pending closure balances remain, sweeping on-chain funds, stopping ldk-server, and moving /var/lib/ldk-server-<network> aside (moving it with open channels can lose funds, and upstream's ldk-server refuses to start on existing fork state).",
+                    )?;
                     if p.line("Type `downgrade` to continue")? != "downgrade" {
                         return Err(PromptError::ForkDowngradeDeclined);
                     }

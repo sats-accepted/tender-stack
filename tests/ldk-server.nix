@@ -206,6 +206,8 @@ in
           assert server.succeed(f"stat -c '%a' {pw_file}").strip() == "600"
           assert server.succeed(f"stat -L -c '%a' /var/lib/{pw_unit}").strip() == "700"
           assert server.succeed(f"stat -c '%a %U' {state}/keys_mnemonic").split() == ["600", unit]
+          assert server.succeed(f"stat -c '%a %U' {state}/.tender-stack-state-guard").split() == ["600", unit]
+          assert server.succeed(f"cat {state}/.tender-stack-state-guard") == "flavour=fork\ngeneration=6\n"
           assert server.succeed(f"stat -c '%a %U' {state}").split() == ["700", unit]
           words = server.succeed(f"cat {state}/keys_mnemonic").split()
           assert len(words) == 24, len(words)
@@ -343,9 +345,17 @@ in
           explicit.wait_for_unit(f"{unit}.service")
           assert explicit.succeed(f"systemctl show -P LoadState {pw_unit}.service").strip() == "not-found"
           explicit.succeed("mv /etc/ldk-server-regtest-rpc-password /etc/password.aside")
+          miss_cursor = explicit.succeed(
+              f"journalctl -u {unit} -n 0 --show-cursor | sed -n 's/^-- cursor: //p'"
+          ).strip()
+          assert miss_cursor, "empty journal cursor"
           explicit.fail(f"systemctl restart {unit}")
-          assert explicit.succeed(f"systemctl show -P ExecMainStatus {unit}").strip() == "243"
-          explicit.succeed(f"journalctl -u {unit} -o cat | grep -F 'Failed to set up credentials'")
+          explicit.succeed(
+              f"journalctl -u {unit} --after-cursor='{miss_cursor}' -o cat | grep -F 'status=243/CREDENTIALS'"
+          )
+          explicit.succeed(
+              f"journalctl -u {unit} --after-cursor='{miss_cursor}' -o cat | grep -F 'Failed to set up credentials'"
+          )
           explicit.succeed("mv /etc/password.aside /etc/ldk-server-regtest-rpc-password")
           explicit.succeed(f"systemctl restart {unit}")
           explicit.wait_for_unit(f"{unit}.service")
@@ -360,6 +370,8 @@ in
           assert "liquidity" not in config, config
           info = json.loads(bare.succeed(f"{cli} get-node-info"))
           assert "node_id" in info, info
+          assert bare.succeed(f"stat -c '%a %U' {state}/.tender-stack-state-guard").split() == ["600", unit]
+          assert bare.succeed(f"cat {state}/.tender-stack-state-guard") == "flavour=upstream\ngeneration=0\n"
 
       with subtest("grpc.tlsHosts generates SANs and guards whole-token mismatches"):
           tls.wait_for_unit(f"{unit}.service")

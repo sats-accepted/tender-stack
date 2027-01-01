@@ -71,9 +71,15 @@ Stop and warn the person, and wait for an explicit yes, before any of these:
   Use only for disposable test setups.
 - A `full-lsp` with no alias. Channels it opens stay unannounced permanently,
   because BOLT #2 fixes `announce_channel` when a channel opens.
-- Moving `full-lsp` to `private-node` or `routing-node` on the same network.
-  The move runs upstream's node on state written by our fork, which is
-  untested and unsafe (specs/ldk-server-fork.md). Pass `--allow-fork-downgrade` only after they accept that.
+- Switching between `full-lsp` and `private-node` or `routing-node` on the
+  same network in either direction. Cross-flavour switches are unsupported
+  and refused at runtime by `ldk-server-<network>-state-guard` once stamped
+  or on fork WAL/`utxo-split` state (deploy the guard under the current
+  profile first on pre-marker upstream nodes; `specs/ldk-server-fork.md`).
+  Pass `--allow-fork-downgrade` only for a fresh host, or after exporting
+  the seed, closing all channels, confirming no pending closure balances
+  remain, sweeping on-chain funds, stopping `ldk-server`, and moving
+  `/var/lib/ldk-server-<network>` aside.
 - `inbound_splice_min_depth = 0`. The client cannot fee-bump its own splices.
 - `bitcoind.p2p.listen = true` without `bind`. Bitcoin Core then listens on
   every network interface.

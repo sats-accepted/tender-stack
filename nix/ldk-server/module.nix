@@ -42,6 +42,15 @@ let
   remoteBitcoind = import ../remote-bitcoind.nix lib;
   # A capability the package declares in passthru.tender-stack; one without it counts as upstream's.
   has = name: capability: cfg.${name}.package.tender-stack.${capability} or false == true;
+  rawStateGeneration = name: cfg.${name}.package.tender-stack.stateGeneration or 0;
+  validStateGeneration =
+    name:
+    let
+      g = rawStateGeneration name;
+    in
+    builtins.isInt g && g >= 0 && g <= 999999999;
+  stateGeneration = name: if validStateGeneration name then rawStateGeneration name else 0;
+  packageFlavour = name: if has name "lsps2Service" then "fork" else "upstream";
   # The splice keys live in the LSPS2 section, so they need its service too.
   splices = name: has name "lsps2Service" && has name "lsps2Splice";
 
@@ -217,6 +226,217 @@ let
         echo "Stop ${user name}.service, remove $cert and $key, and start ${user name}.service to regenerate." >&2
         exit 1
       fi
+    '';
+
+  # Fails closed before ldk-server starts on fork/upstream switches, fork downgrades, or corrupt markers (specs/ldk-server-fork.md).
+  stateGuard =
+    name: network:
+    pkgs.writeShellScript "${user name}-state-guard" ''
+      set -euo pipefail
+      export LC_ALL=C
+
+      unit=${escapeShellArg "${user name}.service"}
+      opt_prefix=${escapeShellArg "services.tender-stack.ldk-server.${name}"}
+      state_dir=${escapeShellArg (stateDir name)}
+      net_dir=${escapeShellArg "${stateDir name}/${network.lsNetwork}"}
+      db="$net_dir/ldk_node_data.sqlite"
+      marker="$state_dir/.tender-stack-state-guard"
+      configured_flavour=${escapeShellArg (packageFlavour name)}
+      configured_generation=${escapeShellArg (toString (stateGeneration name))}
+
+      tmp=""
+      cleanup() {
+        if [ -n "$tmp" ]; then
+          ${getExe' pkgs.coreutils "rm"} -f -- "$tmp"
+        fi
+      }
+      trap cleanup EXIT
+
+      write_marker() {
+        tmp=$(${getExe' pkgs.coreutils "mktemp"} "$state_dir/.tender-stack-state-guard.tmp.XXXXXX")
+        ${getExe' pkgs.coreutils "chmod"} 0600 "$tmp"
+        printf 'flavour=%s\ngeneration=%s\n' "$configured_flavour" "$configured_generation" > "$tmp"
+        ${getExe' pkgs.coreutils "sync"} "$tmp"
+        ${getExe' pkgs.coreutils "mv"} -fT "$tmp" "$marker"
+        tmp=""
+        ${getExe' pkgs.coreutils "sync"} "$state_dir"
+      }
+
+      fail_malformed() {
+        local reason=$1
+        echo "${user name}: refusing to start: state guard marker $marker is invalid ($reason)." >&2
+        echo "${user name}: expected a regular readable file with 'flavour=fork|upstream' and 'generation=<int>' (configured: flavour=$configured_flavour, state generation=$configured_generation)." >&2
+        echo "${user name}: recovery: (1) find the newest build that ran with: journalctl -u $unit | grep 'Starting ldk-server version' (if the journal rotated, check your flake lock or deployment history); (2) configure that exact build (or a newer fork build if it was the fork) and run nixos-rebuild switch (the unit is expected to stay failed until step 4 while the invalid marker remains); (3) only after confirming the config matches, move the marker alone aside: mv $marker $marker.invalid; (4) run systemctl start $unit so the guard writes a fresh marker." >&2
+        echo "${user name}: DO NOT move or remove the marker before step 2 (removing it weakens downgrade protection), DO NOT delete the database (deleting it loses open channel state), and NEVER restore an old database copy (stale channel state can broadcast revoked commitments and cause total channel loss; see specs/ldk-server-fork.md)." >&2
+        exit 1
+      }
+
+      if [ -L "$marker" ]; then
+        fail_malformed "is a symlink, not a regular file"
+      fi
+
+      if [ -e "$marker" ]; then
+        if [ ! -f "$marker" ]; then
+          fail_malformed "is not a regular file"
+        fi
+        if [ ! -r "$marker" ]; then
+          fail_malformed "is not readable"
+        fi
+        marker_size=$(${getExe' pkgs.coreutils "stat"} -c %s "$marker")
+        if [ "$marker_size" -gt 256 ]; then
+          fail_malformed "file exceeds 256 bytes ($marker_size bytes)"
+        fi
+
+        recorded_flavour=""
+        recorded_generation=""
+        seen_flavour=0
+        seen_generation=0
+        while IFS= read -r line || [ -n "$line" ]; do
+          case "$line" in
+            flavour=fork|flavour=upstream)
+              if [ "$seen_flavour" -ne 0 ]; then
+                fail_malformed "duplicate flavour line"
+              fi
+              recorded_flavour=''${line#flavour=}
+              seen_flavour=1
+              ;;
+            generation=*)
+              if [ "$seen_generation" -ne 0 ]; then
+                fail_malformed "duplicate generation line"
+              fi
+              val=''${line#generation=}
+              if [[ ! $val =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+                fail_malformed "invalid generation value '$val'"
+              fi
+              recorded_generation=$val
+              seen_generation=1
+              ;;
+            *)
+              fail_malformed "unexpected line"
+              ;;
+          esac
+        done < "$marker"
+
+        if [ "$seen_flavour" -ne 1 ] || [ "$seen_generation" -ne 1 ]; then
+          fail_malformed "missing flavour or generation field"
+        fi
+        if [ "$recorded_flavour" = "upstream" ] && [ "$recorded_generation" -ne 0 ]; then
+          fail_malformed "upstream marker has non-zero state generation $recorded_generation"
+        fi
+        if [ "$recorded_flavour" = "fork" ] && [ "$recorded_generation" -eq 0 ]; then
+          fail_malformed "fork marker has zero state generation"
+        fi
+        if ! printf 'flavour=%s\ngeneration=%s\n' "$recorded_flavour" "$recorded_generation" | ${getExe' pkgs.diffutils "cmp"} -s - "$marker"; then
+          fail_malformed "file contains unexpected bytes or formatting"
+        fi
+
+        if [ "$recorded_flavour" != "$configured_flavour" ]; then
+          echo "${user name}: refusing to start: state directory $state_dir belongs to flavour=$recorded_flavour (state generation=$recorded_generation), but configured package is flavour=$configured_flavour (state generation=$configured_generation)." >&2
+          if [ "$recorded_flavour" = "fork" ]; then
+            echo "${user name}: switching an existing fork state directory to packages.ldk-server-upstream is unsupported and risks dropping LSPS2 or durability protections or corrupting channel and wallet state (see specs/ldk-server-fork.md)." >&2
+            echo "${user name}: safe recovery: restore $opt_prefix.lsps2.enable = true (or profile = \"full-lsp\" in tender-stack.toml) with packages.ldk-server at state generation >= $recorded_generation and run nixos-rebuild switch." >&2
+          else
+            echo "${user name}: switching an existing upstream state directory to packages.ldk-server is unsupported because cross-flavour migration is tested only for an ordinary channel on a cleanly stopped regtest node and changes SQLite journal/WAL and macaroon state (see specs/ldk-server-fork.md)." >&2
+            echo "${user name}: safe recovery: restore $opt_prefix.lsps2.enable = false (or profile = \"private-node\" / \"routing-node\" in tender-stack.toml) and run nixos-rebuild switch. To start a fresh fork node: first do that restore so the node runs, then export the seed with ldk-server-export-seed-${name}, close all channels, confirm no pending closure balances remain, sweep on-chain funds, stop $unit, move $state_dir aside, set $opt_prefix.lsps2.enable = true (or profile = \"full-lsp\" in tender-stack.toml), and run nixos-rebuild switch." >&2
+          fi
+          echo "${user name}: DO NOT delete $marker (removing it weakens downgrade protection), DO NOT delete the database while channels or funds remain (deleting it loses open channel state), and NEVER restore an old database copy (stale channel state can broadcast revoked commitments and cause total channel loss)." >&2
+          exit 1
+        fi
+
+        if [ "$recorded_flavour" = "fork" ] && (( configured_generation < recorded_generation )); then
+          echo "${user name}: refusing to start: state directory $state_dir was written by flavour=fork state generation=$recorded_generation, but configured package is flavour=fork state generation=$configured_generation (downgrade blocked)." >&2
+          echo "${user name}: downgrading an ldk-server fork state directory is unsupported and can drop LSPS2 token auth, fail on newer macaroons, or leave stale wallet lock state on re-upgrade (see specs/ldk-server-fork.md)." >&2
+          echo "${user name}: safe recovery: switch $opt_prefix.package back to state generation >= $recorded_generation (for example by restoring the newer flake input/lock or current packages.ldk-server) and run nixos-rebuild switch." >&2
+          echo "${user name}: DO NOT delete $marker (removing it weakens downgrade protection), DO NOT delete the database (deleting it loses open channel state), and NEVER roll back or restore an old database copy (stale channel state can broadcast revoked commitments and cause total channel loss)." >&2
+          exit 1
+        fi
+
+        if [ "$configured_generation" -eq "$recorded_generation" ]; then
+          exit 0
+        fi
+
+        write_marker
+        exit 0
+      fi
+
+      for inspect_dir in "$net_dir" "$net_dir/macaroons" "$net_dir/macaroons/roots"; do
+        if [ -L "$inspect_dir" ] || [ -e "$inspect_dir" ]; then
+          if [ -L "$inspect_dir" ] || [ ! -d "$inspect_dir" ] || [ ! -r "$inspect_dir" ] || [ ! -x "$inspect_dir" ]; then
+            echo "${user name}: refusing to start: state directory path $inspect_dir exists without a state-guard marker and is not a readable, searchable directory." >&2
+            echo "${user name}: inspect $state_dir ownership and permissions (must be owned by ${user name}) and confirm the matching NixOS configuration before starting $unit." >&2
+            echo "${user name}: DO NOT delete $state_dir or the database (deleting it loses open channel state), and NEVER restore an old database copy (stale channel state can broadcast revoked commitments and cause total channel loss; see specs/ldk-server-fork.md)." >&2
+            exit 1
+          fi
+        fi
+      done
+
+      fork_evidence=()
+      min_fork_gen=0
+
+      for artifact in \
+        "$net_dir/macaroons/roots/utxo-split.toml" \
+        "$net_dir/macaroons/utxo-split.macaroon" \
+        "$net_dir/macaroons/.utxo-split-revoked"
+      do
+        if [ -L "$artifact" ] || [ -e "$artifact" ]; then
+          fork_evidence+=("$artifact")
+          if (( min_fork_gen < 6 )); then
+            min_fork_gen=6
+          fi
+        fi
+      done
+
+      if [ -L "$db" ] || [ -e "$db" ]; then
+        if [ -L "$db" ] || [ ! -f "$db" ] || [ ! -r "$db" ]; then
+          echo "${user name}: refusing to start: database path $db exists without a state-guard marker and is not a readable regular file." >&2
+          echo "${user name}: inspect $state_dir ownership and permissions and confirm the matching NixOS configuration before starting $unit." >&2
+          echo "${user name}: DO NOT delete $db while channels or funds remain (deleting it loses open channel state), and NEVER restore an old database copy (stale channel state can broadcast revoked commitments and cause total channel loss; see specs/ldk-server-fork.md)." >&2
+          exit 1
+        fi
+        db_size=$(${getExe' pkgs.coreutils "stat"} -c %s "$db")
+        if [ "$db_size" -ge 20 ]; then
+          # SQLite header bytes 18-19 store write/read format versions (sqlite.org/fileformat2.html#file_format_version_numbers): 01 01 rollback, 02 02 WAL.
+          raw_header=$(${getExe' pkgs.coreutils "od"} -An -tx1 -j18 -N2 "$db")
+          write_ver=""
+          read_ver=""
+          read -r write_ver read_ver <<< "$raw_header" || true
+          if [ -z "$write_ver" ] || [ -z "$read_ver" ]; then
+            echo "${user name}: refusing to start: could not inspect SQLite header of $db without a state-guard marker." >&2
+            echo "${user name}: inspect $state_dir and confirm the matching NixOS configuration before starting $unit." >&2
+            echo "${user name}: DO NOT delete $db while channels or funds remain (deleting it loses open channel state), and NEVER restore an old database copy (stale channel state can broadcast revoked commitments and cause total channel loss; see specs/ldk-server-fork.md)." >&2
+            exit 1
+          fi
+          if [ "$write_ver" = "02" ] && [ "$read_ver" = "02" ]; then
+            fork_evidence+=("$db (SQLite WAL header 02 02)")
+            if (( min_fork_gen < 4 )); then
+              min_fork_gen=4
+            fi
+          fi
+        fi
+      fi
+
+      if [ "''${#fork_evidence[@]}" -gt 0 ]; then
+        evidence_list=""
+        for item in "''${fork_evidence[@]}"; do
+          evidence_list+="''${evidence_list:+, }$item"
+        done
+        if [ "$configured_flavour" = "upstream" ]; then
+          echo "${user name}: refusing to start: state directory $state_dir has no state-guard marker, but contains pre-marker fork state ($evidence_list), while configured package is flavour=upstream (state generation=$configured_generation)." >&2
+          echo "${user name}: switching an existing fork state directory to packages.ldk-server-upstream is unsupported and risks dropping LSPS2 or durability protections or corrupting channel and wallet state (see specs/ldk-server-fork.md)." >&2
+          echo "${user name}: safe recovery: restore $opt_prefix.lsps2.enable = true (or profile = \"full-lsp\" in tender-stack.toml) using the newest fork build that has ever run here (at least state generation $min_fork_gen; if unsure, restore the newest flake input/lock or current packages.ldk-server) and run nixos-rebuild switch." >&2
+          echo "${user name}: DO NOT delete $state_dir or the database while channels or funds remain (deleting it loses open channel state), and NEVER restore an old database copy (stale channel state can broadcast revoked commitments and cause total channel loss)." >&2
+          exit 1
+        fi
+        if (( configured_generation < min_fork_gen )); then
+          echo "${user name}: refusing to start: state directory $state_dir has no state-guard marker, but contains pre-marker fork state ($evidence_list; requires state generation >= $min_fork_gen), while configured package is flavour=fork (state generation=$configured_generation)." >&2
+          echo "${user name}: downgrading an ldk-server fork state directory is unsupported and can drop LSPS2 token auth, fail on newer macaroons, or leave stale wallet lock state on re-upgrade (see specs/ldk-server-fork.md)." >&2
+          echo "${user name}: safe recovery: switch $opt_prefix.package to the newest fork build that has ever run here (at least state generation $min_fork_gen; if unsure, restore the newest flake input/lock or current packages.ldk-server) and run nixos-rebuild switch." >&2
+          echo "${user name}: DO NOT delete $state_dir or the database (deleting it loses open channel state), and NEVER roll back or restore an old database copy (stale channel state can broadcast revoked commitments and cause total channel loss)." >&2
+          exit 1
+        fi
+      fi
+
+      write_marker
     '';
 
   # The RPC password is absent: it arrives in the environment, from a credential.
@@ -413,7 +633,7 @@ in
         else
           config.services.tender-stack.internal.packages.ldk-server-upstream;
       defaultText = literalMD "`packages.ldk-server` when `lsps2.enable` is true, else `packages.ldk-server-upstream` (or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false)";
-      description = "LDK Server for ${name}, run as its `bin/ldk-server` and `bin/ldk-server-cli`. Defaults to the LSPS2 fork build when `lsps2.enable` is true, and to `packages.ldk-server-upstream` otherwise. A build declares capabilities in `passthru.tender-stack` (`lsps2Service`, `lsps2Splice`, `lsps2FundingCoins`, `lsps2RequireToken`); one without them counts as upstream's without LSPS2.";
+      description = "LDK Server for ${name}, run as its `bin/ldk-server` and `bin/ldk-server-cli`. Defaults to the LSPS2 fork build when `lsps2.enable` is true, and to `packages.ldk-server-upstream` otherwise. A build declares capabilities in `passthru.tender-stack` (`lsps2Service`, `lsps2Splice`, `lsps2FundingCoins`, `lsps2RequireToken`, `stateGeneration`); one without them counts as upstream's without LSPS2 (`stateGeneration = 0`). Overriding `src` with `overrideAttrs` keeps the old `passthru.tender-stack.stateGeneration` unless also overridden.";
     };
 
     alias = mkOption {
@@ -613,34 +833,36 @@ in
           wantedBy = [ "multi-user.target" ];
           wants = optionals (!isRemote) [ "bitcoind-${name}.service" ];
           after = optionals (!isRemote) [ "bitcoind-${name}.service" ];
-          serviceConfig =
-            hardening
-            // {
-              Type = "notify";
-              ExecStart = start name network;
-              User = user name;
-              Group = user name;
-              StateDirectory = user name;
-              StateDirectoryMode = "0700";
-              LoadCredential = [
-                "rpc-password:${passwordFile name}"
+          serviceConfig = hardening // {
+            Type = "notify";
+            ExecStartPre =
+              optionals (c.grpc.tlsHosts != [ ]) [
+                (checkTls name)
               ]
-              ++ optionals (c.lsps2.enable && c.lsps2.requireTokenFile != null) [
-                "lsps2-require-token:${c.lsps2.requireTokenFile}"
+              ++ [
+                (stateGuard name network)
               ];
-              Restart = "always";
-              RestartSec = 30;
-              PrivateUsers = true;
-              RestrictAddressFamilies = [
-                "AF_INET"
-                "AF_INET6"
-                "AF_UNIX"
-              ];
-              SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
-            }
-            // optionalAttrs (c.grpc.tlsHosts != [ ]) {
-              ExecStartPre = checkTls name;
-            };
+            ExecStart = start name network;
+            User = user name;
+            Group = user name;
+            StateDirectory = user name;
+            StateDirectoryMode = "0700";
+            LoadCredential = [
+              "rpc-password:${passwordFile name}"
+            ]
+            ++ optionals (c.lsps2.enable && c.lsps2.requireTokenFile != null) [
+              "lsps2-require-token:${c.lsps2.requireTokenFile}"
+            ];
+            Restart = "always";
+            RestartSec = 30;
+            PrivateUsers = true;
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+              "AF_UNIX"
+            ];
+            SystemCallFilter = hardening.SystemCallFilter ++ [ "~@resources" ];
+          };
         }
       ) enabled)
       (mapAttrs' (
@@ -775,6 +997,18 @@ in
         {
           assertion = builtins.length (filter isDnsSocketAddress c.announcementAddresses) <= 1;
           message = "services.tender-stack.ldk-server.${name}.announcementAddresses names more than one DNS hostname: BOLT #7 forbids announcing more than one type 5 DNS hostname.";
+        }
+        {
+          assertion = validStateGeneration name;
+          message = "services.tender-stack.ldk-server.${name}.package declares an invalid passthru.tender-stack.stateGeneration (${builtins.toJSON (rawStateGeneration name)}): expected an integer between 0 and 999999999 (use packages.ldk-server, packages.ldk-server-upstream, or set passthru.tender-stack.stateGeneration).";
+        }
+        {
+          assertion = !validStateGeneration name || !has name "lsps2Service" || stateGeneration name > 0;
+          message = "services.tender-stack.ldk-server.${name}.package declares passthru.tender-stack.lsps2Service without a positive passthru.tender-stack.stateGeneration (got ${toString (stateGeneration name)}): use packages.ldk-server or set passthru.tender-stack.stateGeneration to the fork's positive state generation (e.g. 6 for tender-lsp-6-coins-2).";
+        }
+        {
+          assertion = !validStateGeneration name || has name "lsps2Service" || stateGeneration name == 0;
+          message = "services.tender-stack.ldk-server.${name}.package declares passthru.tender-stack.stateGeneration = ${toString (stateGeneration name)} without passthru.tender-stack.lsps2Service: upstream builds must use stateGeneration = 0, and fork builds must also declare passthru.tender-stack.lsps2Service = true.";
         }
         {
           assertion = !c.lsps2.enable || has name "lsps2Service";

@@ -76,6 +76,7 @@ let
     passthru.tender-stack = {
       lsps2Service = true;
       lsps2Splice = false;
+      stateGeneration = 1;
     };
   };
 
@@ -789,12 +790,14 @@ let
           lsps2Splice = true;
           lsps2FundingCoins = true;
           lsps2RequireToken = true;
+          stateGeneration = 6;
         };
         upstream = {
           lsps2Service = false;
           lsps2Splice = false;
           lsps2FundingCoins = false;
           lsps2RequireToken = false;
+          stateGeneration = 0;
         };
       };
     };
@@ -1117,6 +1120,77 @@ let
         stateRegistered = true;
       };
     };
+    testStateGenerationAndGuard = {
+      expr =
+        let
+          forkCfg = configWith { };
+          upstreamCfg = bareConfigWith { };
+          badGenNeg = failing (regtest {
+            package = lsps2Only.overrideAttrs {
+              passthru.tender-stack = {
+                lsps2Service = true;
+                lsps2Splice = false;
+                stateGeneration = -1;
+              };
+            };
+          });
+          badGenType = failing (regtest {
+            package = lsps2Only.overrideAttrs {
+              passthru.tender-stack = {
+                lsps2Service = true;
+                lsps2Splice = false;
+                stateGeneration = "6";
+              };
+            };
+          });
+          badGenTooLarge = failing (regtest {
+            package = lsps2Only.overrideAttrs {
+              passthru.tender-stack = {
+                lsps2Service = true;
+                lsps2Splice = false;
+                stateGeneration = 1000000000;
+              };
+            };
+          });
+          missingForkGen = failing (regtest {
+            package = upstream.overrideAttrs {
+              passthru.tender-stack = {
+                lsps2Service = true;
+                lsps2Splice = false;
+              };
+            };
+          });
+          badUpstreamGen = bareFailingOpts (regtest {
+            package = upstream.overrideAttrs {
+              passthru.tender-stack = {
+                lsps2Service = false;
+                stateGeneration = 3;
+              };
+            };
+          });
+        in
+        {
+          forkGen = forkCfg.services.tender-stack.ldk-server.regtest.package.tender-stack.stateGeneration;
+          upstreamGen =
+            upstreamCfg.services.tender-stack.ldk-server.regtest.package.tender-stack.stateGeneration;
+          inherit
+            badGenNeg
+            badGenType
+            badGenTooLarge
+            missingForkGen
+            badUpstreamGen
+            ;
+        };
+      expected = {
+        forkGen = 6;
+        upstreamGen = 0;
+        badGenNeg = [ "services.tender-stack.ldk-server.regtest.package" ];
+        badGenType = [ "services.tender-stack.ldk-server.regtest.package" ];
+        badGenTooLarge = [ "services.tender-stack.ldk-server.regtest.package" ];
+        missingForkGen = [ "services.tender-stack.ldk-server.regtest.package" ];
+        badUpstreamGen = [ "services.tender-stack.ldk-server.regtest.package" ];
+      };
+    };
   };
   extraNetCfg = configWith {
     services.tender-stack.ldk-server = {
@@ -1169,7 +1243,27 @@ let
   fullPre = fullCfg.systemd.services.ldk-server-regtest.serviceConfig.ExecStartPre;
   bareCfg = bareConfigWith { };
   bareStart = bareCfg.systemd.services.ldk-server-regtest.serviceConfig.ExecStart;
-  bareHasPre = bareCfg.systemd.services.ldk-server-regtest.serviceConfig ? ExecStartPre;
+  barePre = bareCfg.systemd.services.ldk-server-regtest.serviceConfig.ExecStartPre;
+  mutinynetCfg =
+    (evalNixos [
+      module
+      {
+        services.tender-stack.ldk-server.mutinynet = {
+          enable = true;
+          rpc.passwordFile = "/run/secrets/rpc";
+          lsps2 = {
+            enable = true;
+            openingFeePpm = 10000;
+            minOpeningFeeMsat = 0;
+            minPaymentSizeMsat = 1010102;
+            maxPaymentSizeMsat = 250000000;
+            overProvisioningPpm = 1000000;
+          };
+        };
+        system.stateVersion = lib.trivial.release;
+      }
+    ]).config;
+  mutinynetGuard = lib.head mutinynetCfg.systemd.services.ldk-server-mutinynet.serviceConfig.ExecStartPre;
   remoteStart =
     (bareConfigWith (regtest {
       rpc.passwordFile = "/run/secrets/ldk-rpc-password";
@@ -1212,16 +1306,30 @@ pkgs.runCommand "ldk-server-assertions" { } (
       if grep -q 'require_token' "$fconf"; then exit 1; fi
       grep -q 'LDK_SERVER_LSPS2_REQUIRE_TOKEN' ${fullStart}
       grep -q 'lsps2-require-token credential is empty' ${fullStart}
-      case "${fullPre}" in
+      [ "${toString (builtins.length fullPre)}" = "2" ]
+      case "${builtins.elemAt fullPre 0}" in
         *-ldk-server-regtest-tls-check) ;;
-        *) echo "unexpected ExecStartPre: ${fullPre}" >&2; exit 1 ;;
+        *) echo "unexpected ExecStartPre[0]: ${builtins.elemAt fullPre 0}" >&2; exit 1 ;;
       esac
+      case "${builtins.elemAt fullPre 1}" in
+        *-ldk-server-regtest-state-guard) ;;
+        *) echo "unexpected ExecStartPre[1]: ${builtins.elemAt fullPre 1}" >&2; exit 1 ;;
+      esac
+      grep -q 'configured_flavour=fork' ${builtins.elemAt fullPre 1}
+      grep -q 'configured_generation=6' ${builtins.elemAt fullPre 1}
       bconf=$(awk '/^exec / { print $NF }' ${bareStart})
       if grep -q '^\[tls\]' "$bconf"; then exit 1; fi
       if grep -q '^\[liquidity' "$bconf"; then exit 1; fi
       if grep -q '^\[wallet' "$bconf"; then exit 1; fi
       if grep -q 'LDK_SERVER_LSPS2_REQUIRE_TOKEN' ${bareStart}; then exit 1; fi
-      [ "${lib.boolToString bareHasPre}" = "false" ]
+      [ "${toString (builtins.length barePre)}" = "1" ]
+      case "${builtins.elemAt barePre 0}" in
+        *-ldk-server-regtest-state-guard) ;;
+        *) echo "unexpected bare ExecStartPre[0]: ${builtins.elemAt barePre 0}" >&2; exit 1 ;;
+      esac
+      grep -q 'configured_flavour=upstream' ${builtins.elemAt barePre 0}
+      grep -q 'configured_generation=0' ${builtins.elemAt barePre 0}
+      grep -q '/var/lib/ldk-server-mutinynet/signet' ${mutinynetGuard}
       rconf=$(awk '/^exec / { print $NF }' ${remoteStart})
       grep -qx 'rpc_address = "192.0.2.10:18443"' "$rconf"
       grep -qx 'rpc_user = "ldk-remote"' "$rconf"

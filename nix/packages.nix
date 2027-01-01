@@ -33,6 +33,7 @@ in
     lsps2Splice = true;
     lsps2FundingCoins = true;
     lsps2RequireToken = true;
+    stateGeneration = 6;
   };
   ldk-server-upstream = pkgs.callPackage ./ldk-server/package.nix {
     src = sources.ldk-server-upstream;
@@ -43,6 +44,7 @@ in
     lsps2Splice = false;
     lsps2FundingCoins = false;
     lsps2RequireToken = false;
+    stateGeneration = 0;
   };
   rapid-gossip-sync-server = pkgs.callPackage ./rgs/package.nix { src = sources.rgs; };
   vss-server = pkgs.callPackage ./vss-server/package.nix { src = sources.vss-server; };

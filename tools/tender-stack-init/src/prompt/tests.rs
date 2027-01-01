@@ -641,6 +641,14 @@ fn a_fork_downgrade_must_be_typed_out() {
     let (result, out) = run(&["1", "regtest", "y"], Some(&existing));
     assert!(matches!(result, Err(PromptError::ForkDowngradeDeclined)));
     assert!(out.contains("untested and unsafe"), "{out}");
+    assert!(
+        out.contains("closing all channels, confirming no pending closure balances remain, sweeping on-chain funds, stopping ldk-server, and moving /var/lib/ldk-server-<network> aside"),
+        "{out}"
+    );
+    assert!(
+        out.contains("moving it with open channels can lose funds"),
+        "{out}"
+    );
 
     let answers = script(&[&["1", "regtest", "downgrade", ""], &DONE]);
     let (result, out) = run(&answers, Some(&existing));

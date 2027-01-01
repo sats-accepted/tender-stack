@@ -543,10 +543,17 @@ first pass. Deadlines are 30 s for queries and 90 s for opens.
   completed backup before the first schedule, and `--ready` does not check
   Lightning channels or liquidity. Pre-boot missed triggers are unseen, and
   queued jobs mask prior failures.
-- **Unsafe fork downgrade.** Moving `full-lsp` to `private-node` or
-  `routing-node` on the same network runs upstream `ldk-server` over our
-  fork's state directory. That move is untested and unsafe. Nix refuses
-  `[lsps2]`, but evaluates if `[lsps2]` is removed.
+- **Unsafe fork/upstream profile switches.** Moving between `full-lsp` and
+  `private-node` or `routing-node` on the same network in either direction
+  is unsupported. Nix refuses `[lsps2]` on node profiles at eval time, and
+  even when `[lsps2]` is removed, `ldk-server-<network>-state-guard` refuses
+  startup at runtime whenever a marker or fork-only state exists (deploy the
+  guard under the current profile first so pre-marker upstream nodes stamp
+  their marker; `specs/ldk-server-fork.md`). `--allow-fork-downgrade` in
+  `tender-stack init` is only for fresh hosts, or after exporting the seed,
+  closing all channels, confirming no pending closure balances remain,
+  sweeping on-chain funds, stopping `ldk-server`, and moving
+  `/var/lib/ldk-server-<network>` aside.
 - **Unbound P2P listener.** `[bitcoind.p2p] listen = true` without `bind`
   listens on all interfaces.
 - **Nix schema error path.** Wrong types and unknown keys report under

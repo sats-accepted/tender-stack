@@ -623,6 +623,7 @@
             lsps2Splice = true;
             lsps2FundingCoins = false;
             lsps2RequireToken = false;
+            stateGeneration = 3;
           };
           vssServerPrevious = pkgs.callPackage ./nix/vss-server/package.nix {
             src = vss-server-previous;
@@ -688,6 +689,7 @@
               module = self.nixosModules.ldk-server;
               package = self.packages.${system}.ldk-server;
               previous = ldkServerPrevious;
+              upstream = self.packages.${system}.ldk-server-upstream;
             }
           );
 

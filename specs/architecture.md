@@ -44,7 +44,8 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
   clients. Enabling two of `privateNode`, `routingNode`, and `fullLsp` on one
   network, or setting a different `walletBackend.network`, fails evaluation.
   Disabling `lsps2.enable` or switching to a node profile on the same network
-  runs upstream `ldk-server` over the fork's state directory, which is unsafe.
+  is unsupported and blocked at runtime by `ldk-server-<network>-state-guard`
+  before `ldk-server` starts (see `specs/ldk-server-fork.md`).
 - **`hardenedHost`.** Enables `services.tender-stack.security.dbusHideProcessInformation`
   via `mkDefault`, and sets ten kernel sysctls (`nix/profiles/module.nix`) at
   priority 900 (above nixpkgs' `mkDefault`, below a host's plain setting).

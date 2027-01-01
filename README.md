@@ -100,8 +100,14 @@ These are hard or unsafe to change after the first start on a real host:
 
 - `network`: each network has its own state, and funds stay on the old
   network.
-- Moving `full-lsp` to `private-node` or `routing-node` on the same network
-  is untested and unsafe ([specs/ldk-server-fork.md](specs/ldk-server-fork.md)).
+- Switching between `full-lsp` and `private-node` or `routing-node` on the
+  same network in either direction is unsupported and refused at runtime by
+  `ldk-server-<network>-state-guard` once stamped or on fork WAL/`utxo-split`
+  state (deploy the guard under the current profile first on pre-marker
+  upstream nodes; [specs/ldk-server-fork.md](specs/ldk-server-fork.md)). To
+  change profile on an existing node, export the seed, close all channels,
+  confirm no pending closure balances remain, sweep on-chain funds, stop the
+  service, and move `/var/lib/ldk-server-<network>` aside.
 - A blank `full-lsp` alias: channels opened without an alias stay
   unannounced permanently.
 - Backup encryption and path prefix: changing either starts a new backup

@@ -494,7 +494,7 @@ fn json_errors_keep_the_exit_status() {
         &scaffold("private-node", &["--json", "--force"]),
         1,
         "downgrade",
-        r#"{"code":"fork_downgrade","field":null,"message":"refusing to replace repo/tender-stack.toml: the existing file is full-lsp: private-node may run upstream's ldk-server over the state of our fork, which is untested and unsafe (specs/ldk-server-fork.md). Pass --allow-fork-downgrade to write it anyway"}"#,
+        r#"{"code":"fork_downgrade","field":null,"message":"refusing to replace repo/tender-stack.toml: the existing file is full-lsp: private-node selects upstream's ldk-server on state written by our fork, which is untested and unsafe and refused at runtime by the ldk-server state guard (specs/ldk-server-fork.md). Pass --allow-fork-downgrade only for a fresh host, or after exporting the seed, closing all channels, confirming no pending closure balances remain, sweeping on-chain funds, stopping ldk-server, and moving /var/lib/ldk-server-<network> aside (moving it with open channels can lose funds, and upstream's ldk-server refuses to start on existing fork state)"}"#,
     );
     failed(
         &scaffold("full-lsp", &["--json"]),

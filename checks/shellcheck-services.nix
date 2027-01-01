@@ -256,6 +256,7 @@ pkgs.runCommand "shellcheck-services" { nativeBuildInputs = [ pkgs.shellcheck ];
     '*-fulcrum-testnet4-start'
     '*-rgs-mutinynet-freshness-check'
     '*-ldk-server-mutinynet-tls-check'
+    '*-ldk-server-mutinynet-state-guard'
     '*-ldk-server-mutinynet-start'
     '*-ldk-server-mutinynet-rpc-password'
     '*/bin/bitcoin-cli-mutinynet'

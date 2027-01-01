@@ -42,9 +42,10 @@ over_provisioning_ppm = 1000000
 # interval = "5m"
 # dry_run = true
 
-# Do not move a node that has run full-lsp to private-node or routing-node on
-# the same network. Those profiles run a different build on the same state,
-# which is untested and unsafe.
+# Do not switch between full-lsp and private-node or routing-node on the same
+# network in either direction. Cross-flavour switches are unsupported and
+# refused at runtime by ldk-server-<network>-state-guard once stamped or on
+# fork WAL/utxo-split state (specs/ldk-server-fork.md).
 
 # private-node: a node that stays unannounced. Set profile = "private-node"
 # and remove [lsps2].

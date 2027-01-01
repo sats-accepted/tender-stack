@@ -125,7 +125,7 @@ impl fmt::Display for ScaffoldError {
             Self::Existing(e) => e.fmt(f),
             Self::ForkDowngrade { path, downgrade } => write!(
                 f,
-                "refusing to replace {}: {downgrade}. Pass --allow-fork-downgrade to write it anyway",
+                "refusing to replace {}: {downgrade}. Pass --allow-fork-downgrade only for a fresh host, or after exporting the seed, closing all channels, confirming no pending closure balances remain, sweeping on-chain funds, stopping ldk-server, and moving /var/lib/ldk-server-<network> aside (moving it with open channels can lose funds, and upstream's ldk-server refuses to start on existing fork state)",
                 path.display()
             ),
             Self::Inspect { path, source } => {

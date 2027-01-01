@@ -218,7 +218,8 @@ Secrets are named by the path of a file outside /nix/store, never given.
 AI agents: run tender-stack skill first for the agent deployment workflow.
 
   --force                 replace tender-stack.toml, adding any missing template file
-  --allow-fork-downgrade  with --force: replace a full-lsp deployment with a node
+  --allow-fork-downgrade  with --force: replace full-lsp with a node (fresh state only;
+                          upstream ldk-server refuses to start on existing fork state)
   --no-git                leave git alone
   --non-interactive       take the deployment from the flags below
   --json                  with --non-interactive: report the result as JSON
