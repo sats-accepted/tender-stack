@@ -577,8 +577,8 @@ graph selected by a pure two-stage filter for memory-bounded LDK/RGS clients.
     `rgs-<net>`), deploy `7958856`, and start `rgs-<net>.service`. Deleting both
     the database and `network_graph.bin` forces a full 2-week P2P gossip
     re-ingest with `seen = NOW()` across channels and `node_announcements`.
-- **Nginx `0.bin` fallback rollback floor.** The default snapshot interval
-  remains `10,800` s (3 hours), with `3,600` s (1 hour) available as an opt-in
+- **Nginx `0.bin` fallback rollback floor.** The default snapshot interval is
+  `10,800` s (3 hours), with `3,600` s (1 hour) available as an opt-in
   where supported by the RGS package. Because `ldk-node` keeps its stored
   `last_rapid_gossip_sync_timestamp` on any non-200 HTTP response, rolling back
   to a `10,800` s server that returns HTTP `404` for missing timestamps while a
@@ -743,21 +743,53 @@ network before starting any `vss-server-<net>`.
   (the four `rgs_prun*` state tables are bounded and truncated on the first
   pruning-off cycle on pure dual-endpoint hosts, or after a 42-day legacy
   `/snapshot/v2` drain on hosts upgraded from single-endpoint `f9fa15d`).
-  Snapshots run every 10,800 s (3 hours) and swap live directories via
-  rename-aside with startup crash recovery (`rgs-<net>-freshness-check` retries
-  5 times, 3 s apart, requires `v2/pruned/0.bin` when `pruning.enable = true`,
-  and grants initial-sync grace from `/run/rgs-<net>` mtime when first syncing
-  or transitioning to dual endpoints while `v2/0.bin` and `update_time.txt` are
-  fresh and `snapshot_stats.json` does not yet report `"dual_endpoints": true`).
-  Log filtering avoids journald's 10,000 per 30 s rate limit dropping warnings
-  (leaving per-cycle `Snapshot summary` and pruning `WARN` lines visible), but
-  breaks if upstream rewords those lines. Symlink targets exceed ext4's 60-byte
-  fast-symlink limit and take one 4 KiB block each (about 23 MiB per year per
-  network unpruned, or about 34 MiB per year with pruning enabled for the third
-  symlink tree under `symlinks/v2/pruned/`). Rename-aside swap holds live and
-  pending trees simultaneously before deleting `*_old/`, requiring headroom for
-  ~2x steady-state symlink inodes during swap (~88,000 peak inodes in 2027,
-  growing ~17,500 peak inodes per year).
+  Snapshots default to every `10,800` s (3 hours) to limit PostgreSQL full
+  `channel_updates` scans and inferred `T = 0` temporary sort spill under
+  default `work_mem`, with `snapshotInterval` accepting hourly divisors of
+  `86,400` (`3,600` s opt-in to match `ldk-node`'s hourly poll interval).
+  Whenever `package.tender-stack.configurableInterval` is `true`, the module
+  emits `RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL = "3600"` so
+  switching `3,600` s back to `10,800` s keeps hourly links across `R - i * 3600`
+  (because symlinks are never emitted for timestamps `> R`, a mid-slot switch
+  on an external static server without `0.bin` fallback can return HTTP `404`
+  until the next 3-hour slot finishes swapping, then self-heals automatically).
+  The scheduling loop loops immediately if a cycle crosses a slot boundary, and
+  day-`5k` reminders cover `00:00`–`02:59 UTC` (`current_hour % 24 < 3`,
+  matching 3-hour-interval behaviour). `enableV1` defaults to `false`
+  (including when `http.enable = false`), saving one third of serialization
+  CPU, snapshot writes, and symlink inodes; external HTTP servers serving
+  legacy v1 clients must set `enableV1 = true`. `boundSymlinksToScope` defaults
+  to `true` when served by `rgs-<net>-http` or
+  `services.tender-stack.proxy.rgs.<net>` (`770` symlinks per variant at
+  `10,800` s / `3,600` s granularity, `514` at `3,600` s / `3,600` s
+  granularity, zero annual growth) and `false` for custom external proxies
+  (which keep links back to `2022-01-01` even at the default `10,800` s interval
+  because symlink granularity is always `3,600` s, reaching about 175k peak
+  inodes across `v2/` and `v2/pruned/` with roughly 1.4M daily metadata ops at
+  `10,800` s and 4.2M at `3,600` s until they add `0.bin` fallback and opt in). Setting a `snapshotInterval` not divisible
+  by `10,800`, `enableV1 = false`, or `boundSymlinksToScope = true`
+  requires `passthru.tender-stack.configurableInterval = true` (older packages
+  must override to `snapshotInterval = 10800`, `enableV1 = true`, and
+  `boundSymlinksToScope = false`).
+  Live directories swap via rename-aside with startup crash recovery.
+  `rgs-<net>-freshness-check.timer` runs on `OnCalendar = "*:0/30"`;
+  `freshnessCheck.maxAge` must exceed `snapshotInterval` and defaults to
+  `snapshotInterval + 3600` (`14,400` s at `10,800` s, `7,200` s at `3,600` s).
+  The check retries 5 times, 3 s apart, requires `v2/pruned/0.bin` when
+  `pruning.enable = true`, and keeps an `initial_sync_grace` floor of
+  `max(maxAge, 14400)` s from `/run/rgs-<net>` mtime when `update_time.txt` is
+  missing or during a dual-endpoint transition (checking both `update_time.txt`
+  age and `/run/rgs-<net>` uptime against `initial_sync_grace` while
+  `v2/0.bin` exists, `v2/pruned/0.bin` is absent, and `snapshot_stats.json`
+  does not yet report `"dual_endpoints": true`). Log filtering avoids
+  journald's 10,000 per 30 s rate limit dropping warnings (leaving per-cycle
+  `Snapshot summary` and pruning `WARN` lines visible), but breaks if upstream
+  rewords those lines. Rename-aside swap holds live and pending trees
+  simultaneously before deleting `*_old/`, requiring headroom for ~2x
+  steady-state symlink inodes during swap (about 3,080 peak at `10,800` s or
+  2,056 peak at `3,600` s with `enableV1 = false` and bounded symlinks; about
+  175,300 peak at `3,600` s granularity with v1 disabled and unbounded
+  symlinks).
   `bitcoind.remote.address` rejects IPv6 because `lightning-block-sync` sends
   unbracketed `Host` headers. Both `rgs-<net>-http` and
   `services.tender-stack.proxy` match

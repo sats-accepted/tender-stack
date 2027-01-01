@@ -72,10 +72,19 @@ in
           maxNodes = 2;
           pinnedNodes = [ nodes.bob.id ];
         };
+        prunedHourly.configuration.services.tender-stack.rgs.regtest = {
+          snapshotInterval = 3600;
+          pruning = {
+            enable = true;
+            maxChannels = 1;
+            maxNodes = 2;
+            pinnedNodes = [ nodes.bob.id ];
+          };
+        };
       };
       virtualisation = {
         memorySize = 2048;
-        # Dual-endpoint swap holds live and pending symlink trees (~88k inodes), exceeding a 1 GiB ext4 image's 65,536 inodes.
+        # noHttp switches boundSymlinksToScope off, holding ~88k inodes during swap at 3,600 s granularity.
         diskSize = 4096;
       };
       systemd.services = {
@@ -158,12 +167,14 @@ in
 
     # RGS starts once it has a peer, and snapshots once it has a channel and both its updates.
     server.wait_until_succeeds("journalctl -u rgs-regtest | grep -q 'caught up with gossip!'", timeout=600)
-    # Each generation links every 3-hour timestamp since 2022.
+    # Default 10,800 s interval with 3,600 s granularity, v1 off, and bounded symlinks emits 770 v2 links.
     server.wait_until_succeeds("test -e /var/lib/rgs-regtest/symlinks/v2/0.bin", timeout=900)
-    # Without the filter, a generation logs about 43,000 lines, whatever their wording.
-    lines = int(server.succeed("journalctl -u rgs-regtest -o cat | wc -l"))
-    assert lines < 2000, lines
     server.wait_until_succeeds("journalctl -u rgs-regtest | grep -q 'Sleeping until next snapshot capture'", timeout=60)
+    server.succeed("journalctl --sync")
+    # Without LogFilterPatterns, each generation logs one line per symlink step and per link.
+    rgs_log = server.succeed("journalctl -u rgs-regtest -o cat")
+    assert "Snapshot interval: 10800 seconds (symlink granularity: 3600 seconds, enable_v1: false, bound_symlinks_to_scope: true)" in rgs_log, rgs_log
+    assert "Symlinking: " not in rgs_log and "referenced scope" not in rgs_log, rgs_log
     server.succeed("journalctl -u rgs-regtest | grep -q 'Symlinking dummy: '")
     server.succeed(
         "journalctl -u rgs-regtest | grep -q "
@@ -233,9 +244,12 @@ in
     assert header[:8] == "4c444b02", header
     assert header[8:72] == "06226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f", header
     reference = int(header[72:80], 16)
-    # The reference timestamp a client asks for next exists for v2 too.
+    # The reference timestamp exists for v2, while v1 root links are suppressed by default.
     server.succeed(f"test -s /var/lib/rgs-regtest/symlinks/v2/{reference}.bin")
-    server.succeed(f"test -s /var/lib/rgs-regtest/symlinks/{reference}.bin")
+    server.succeed(f"test ! -e /var/lib/rgs-regtest/symlinks/{reference}.bin")
+    server.succeed("test ! -e /var/lib/rgs-regtest/symlinks/0.bin")
+    v2_links = int(server.succeed("find /var/lib/rgs-regtest/symlinks/v2 -maxdepth 1 -name '*.bin' | wc -l").strip())
+    assert v2_links == 770, v2_links
 
     # Served as ldk-node asks: `<server url>/<timestamp>`, with no suffix.
     http = "http://127.0.0.1:18011/snapshot/v2"
@@ -383,7 +397,7 @@ in
     status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
     assert status != 0, "freshness check accepted expired initial-sync grace"
     fc_log = fc_journal(fc_cursor)
-    assert "no snapshot after" in fc_log and "maxAge 14400s" in fc_log, fc_log
+    assert "no snapshot after" in fc_log and "grace 14400s" in fc_log, fc_log
 
     server.succeed("mv /var/lib/rgs-regtest/symlinks/update_time.txt.bak /var/lib/rgs-regtest/symlinks/update_time.txt")
     server.succeed(f"touch -d '@{orig_runtime_mtime}' /run/rgs-regtest")
@@ -391,7 +405,7 @@ in
     server.succeed("systemctl start rgs-regtest-freshness-check.service")
 
     server.wait_for_unit("rgs-regtest-freshness-check.timer")
-    assert "OnCalendar=hourly" in server.succeed("systemctl cat rgs-regtest-freshness-check.timer")
+    assert "OnCalendar=*:0/30" in server.succeed("systemctl cat rgs-regtest-freshness-check.timer")
     next_elapse = server.succeed("systemctl show -P NextElapseUSecRealtime rgs-regtest-freshness-check.timer").strip()
     assert next_elapse not in ("", "n/a"), next_elapse
 
@@ -564,6 +578,9 @@ in
         full_size = int(server.succeed(f"stat -L -c %s {full}").strip())
         pruned_size = int(server.succeed(f"stat -L -c %s {pruned_full}").strip())
         assert pruned_size < full_size, (pruned_size, full_size)
+        v2_cap_links = int(server.succeed("find /var/lib/rgs-regtest/symlinks/v2 -maxdepth 1 -name '*.bin' | wc -l").strip())
+        pruned_cap_links = int(server.succeed("find /var/lib/rgs-regtest/symlinks/v2/pruned -maxdepth 1 -name '*.bin' | wc -l").strip())
+        assert (v2_cap_links, pruned_cap_links) == (770, 770), (v2_cap_links, pruned_cap_links)
         for path in [
             "/snapshot/v2/12345678901",
             "/snapshot/v2/pruned/12345678901",
@@ -646,7 +663,7 @@ in
         status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
         assert status != 0, "freshness check accepted expired dual-endpoint grace"
         fc_log = fc_journal(fc_cursor)
-        assert "no pruned snapshot after" in fc_log and "maxAge 14400s" in fc_log, fc_log
+        assert "no pruned snapshot after" in fc_log and "grace 14400s" in fc_log, fc_log
         server.succeed(f"touch -d '@{orig_cap_mtime}' /run/rgs-regtest")
 
         server.succeed("printf '%s' \"$(( $(date +%s) - 14401 ))\" > /var/lib/rgs-regtest/symlinks/update_time.txt")
@@ -759,9 +776,109 @@ in
         unpriv_status = json.loads(server.succeed("runuser -u nobody -- tender-stack status --json"))
         assert "permission denied" in unpriv_status["services"]["rgs"]["regtest"]["snapshot_stats"]["error"], unpriv_status
 
+    with subtest("hourly opt-in (3600 s) bounds symlinks to 514, enforces maxAge 7200, and keeps 14400 s grace floor"):
+        hourly_log = switch_rgs("prunedHourly")
+        assert "Snapshot interval: 3600 seconds (symlink granularity: 3600 seconds, enable_v1: false, bound_symlinks_to_scope: true)" in hourly_log, hourly_log
+        hourly_env = server.succeed("systemctl show -P Environment rgs-regtest")
+        assert "RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL=3600" in hourly_env, hourly_env
+        assert "RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL=3600" in hourly_env, hourly_env
+        assert "RAPID_GOSSIP_SYNC_SERVER_ENABLE_V1=false" in hourly_env, hourly_env
+        assert "RAPID_GOSSIP_SYNC_SERVER_BOUND_SYMLINKS_TO_SCOPE=true" in hourly_env, hourly_env
+        hourly_header = server.succeed(f"head -c 40 {full} | xxd -p -c 40").strip()
+        hourly_ref = int(hourly_header[72:80], 16)
+        assert hourly_ref % 3600 == 0, hourly_ref
+        server.succeed(f"test ! -e /var/lib/rgs-regtest/symlinks/{hourly_ref}.bin")
+        hourly_v2_links = int(server.succeed("find /var/lib/rgs-regtest/symlinks/v2 -maxdepth 1 -name '*.bin' | wc -l").strip())
+        hourly_pruned_links = int(server.succeed("find /var/lib/rgs-regtest/symlinks/v2/pruned -maxdepth 1 -name '*.bin' | wc -l").strip())
+        assert (hourly_v2_links, hourly_pruned_links) == (514, 514), (hourly_v2_links, hourly_pruned_links)
+        server.succeed(f"curl -sSf {http}/0 | cmp - {full}")
+        server.succeed(f"curl -sSf {http}/pruned/0 | cmp - {pruned_full}")
+        server.succeed(f"curl -sSf -o /dev/null {http}/pruned/{hourly_ref}")
+
+        secs_past_hour = int(server.succeed("date +%M:%S | awk -F: '{print $1*60+$2}'").strip())
+        if secs_past_hour >= 3420 or secs_past_hour <= 30:
+            sleep_secs = (3635 - secs_past_hour) % 3600
+            server.succeed(f"sleep {sleep_secs}")
+
+        stats_path = "/var/lib/rgs-regtest/symlinks/snapshot_stats.json"
+        orig_h_stats = server.succeed(f"cat {stats_path}")
+        h_stats_obj = json.loads(orig_h_stats)
+        orig_h_ts = server.succeed("cat /var/lib/rgs-regtest/symlinks/update_time.txt").strip()
+        orig_h_mtime = server.succeed("stat -c %Y /run/rgs-regtest").strip()
+
+        server.succeed("printf '%s' \"$(( $(date +%s) - 7201 ))\" > /var/lib/rgs-regtest/symlinks/update_time.txt")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+        assert status != 0, "hourly freshness check accepted a 7201s-old snapshot"
+        fc_log = fc_journal(fc_cursor)
+        assert "snapshot stale" in fc_log and "maxAge=7200s" in fc_log, fc_log
+
+        server.succeed("mv /var/lib/rgs-regtest/symlinks/update_time.txt /var/lib/rgs-regtest/symlinks/update_time.txt.bak")
+        server.succeed("touch -d \"@$(($(date +%s) - 10000))\" /run/rgs-regtest")
+        server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        server.succeed("systemctl start rgs-regtest-freshness-check.service")
+        fc_log = fc_journal(fc_cursor)
+        assert "within initial-sync grace" in fc_log and "14400s" in fc_log, fc_log
+
+        server.succeed("touch -d \"@$(($(date +%s) - 14401))\" /run/rgs-regtest")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+        assert status != 0, "hourly freshness check accepted expired 14401s initial-sync grace"
+        fc_log = fc_journal(fc_cursor)
+        assert "no snapshot after" in fc_log and "grace 14400s" in fc_log, fc_log
+        server.succeed("mv /var/lib/rgs-regtest/symlinks/update_time.txt.bak /var/lib/rgs-regtest/symlinks/update_time.txt")
+
+        server.succeed(f"mv {pruned_full} {pruned_full}.bak")
+        pre_dual_h = json.dumps({**h_stats_obj, "dual_endpoints": False})
+        server.succeed(f"printf '%s' {shlex.quote(pre_dual_h)} > {stats_path}")
+        server.succeed("printf '%s' \"$(( $(date +%s) - 10000 ))\" > /var/lib/rgs-regtest/symlinks/update_time.txt")
+        server.succeed("touch -d \"@$(($(date +%s) - 10000))\" /run/rgs-regtest")
+        server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        server.succeed("systemctl start rgs-regtest-freshness-check.service")
+        fc_log = fc_journal(fc_cursor)
+        assert "within dual-endpoint initial-sync grace" in fc_log and "14400s" in fc_log, fc_log
+
+        server.succeed("touch -d \"@$(($(date +%s) - 14401))\" /run/rgs-regtest")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+        assert status != 0, "hourly dual-endpoint transition accepted uptime 14401s"
+        fc_log = fc_journal(fc_cursor)
+        assert "no pruned snapshot after" in fc_log and "grace 14400s" in fc_log, fc_log
+
+        server.succeed("touch -d \"@$(($(date +%s) - 10000))\" /run/rgs-regtest")
+        server.succeed("printf '%s' \"$(( $(date +%s) - 14401 ))\" > /var/lib/rgs-regtest/symlinks/update_time.txt")
+        server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+        assert status != 0, "hourly dual-endpoint transition accepted age 14401s"
+        fc_log = fc_journal(fc_cursor)
+        assert "snapshot stale" in fc_log and "grace=14400s" in fc_log and "v2/pruned/0.bin missing" in fc_log, fc_log
+
+        server.succeed(f"printf '%s' {shlex.quote(orig_h_stats)} > {stats_path}")
+        server.succeed("printf '%s' \"$(( $(date +%s) - 10000 ))\" > /var/lib/rgs-regtest/symlinks/update_time.txt")
+        server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+        fc_cursor = server.succeed("journalctl -u rgs-regtest-freshness-check -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        status, _ = server.execute("systemctl start rgs-regtest-freshness-check.service")
+        assert status != 0, "hourly post-transition check masked age 10000s when dual_endpoints is true"
+        fc_log = fc_journal(fc_cursor)
+        assert "snapshot stale" in fc_log and "maxAge=7200s" in fc_log and "v2/pruned/0.bin missing" in fc_log, fc_log
+
+        server.succeed(f"printf '%s' {shlex.quote(orig_h_stats)} > {stats_path}")
+        server.succeed(f"printf '%s' {orig_h_ts} > /var/lib/rgs-regtest/symlinks/update_time.txt")
+        server.succeed(f"touch -d '@{orig_h_mtime}' /run/rgs-regtest")
+        server.succeed(f"mv {pruned_full}.bak {pruned_full}")
+        server.succeed("systemctl reset-failed rgs-regtest-freshness-check.service")
+        server.succeed("systemctl start rgs-regtest-freshness-check.service")
+
     server.succeed(f"{base_system}/specialisation/noHttp/bin/switch-to-configuration switch")
     assert server.succeed("systemctl show -P LoadState rgs-regtest-http.service").strip() == "not-found"
     assert server.succeed("ss -Hltn sport = 18011").strip() == ""
+    no_http_env = server.succeed("systemctl show -P Environment rgs-regtest")
+    assert "RAPID_GOSSIP_SYNC_SERVER_BOUND_SYMLINKS_TO_SCOPE" not in no_http_env, no_http_env
+    assert "RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL=3600" in no_http_env, no_http_env
+    assert "RAPID_GOSSIP_SYNC_SERVER_ENABLE_V1=false" in no_http_env, no_http_env
     t_before = int(server.succeed("cat /var/lib/rgs-regtest/symlinks/update_time.txt").strip())
     server.succeed("journalctl --sync")
     no_http_pid_before = server.succeed("systemctl show -P MainPID rgs-regtest").strip()
@@ -777,6 +894,8 @@ in
         f"journalctl -u rgs-regtest _PID={no_http_new_pid} --after-cursor='{no_http_cursor}' | grep -q 'Sleeping until next snapshot capture'",
         timeout=600,
     )
+    no_http_links = int(server.succeed("find /var/lib/rgs-regtest/symlinks/v2 -maxdepth 1 -name '*.bin' | wc -l").strip())
+    assert no_http_links > 10000, no_http_links
     t_after = int(server.succeed("cat /var/lib/rgs-regtest/symlinks/update_time.txt").strip())
     assert t_after > t_before, (t_before, t_after)
     assert server.succeed("stat -c '%a %U %G' /var/lib/rgs-regtest").split() == ["750", "rgs-regtest", "rgs-regtest"]

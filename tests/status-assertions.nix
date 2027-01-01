@@ -193,22 +193,37 @@ let
       };
     };
     testWhatItAsks = {
-      expr = lib.listToAttrs (
-        lib.concatMap (
-          d:
-          map (key: lib.nameValuePair "${d.kind}.${key}" d.${key}) (
-            lib.intersectLists [
-              "cli"
-              "url"
-              "pgbackrest"
-              "update_time"
-              "max_age_secs"
-              "snapshot_stats"
-              "funding_coins"
-            ] (lib.attrNames d)
-          )
-        ) (lib.filter (d: d ? kind) everything.daemons)
-      );
+      expr =
+        lib.listToAttrs (
+          lib.concatMap (
+            d:
+            map (key: lib.nameValuePair "${d.kind}.${key}" d.${key}) (
+              lib.intersectLists [
+                "cli"
+                "url"
+                "pgbackrest"
+                "update_time"
+                "max_age_secs"
+                "snapshot_stats"
+                "funding_coins"
+              ] (lib.attrNames d)
+            )
+          ) (lib.filter (d: d ? kind) everything.daemons)
+        )
+        // {
+          "rgs.hourly_max_age_secs" =
+            (lib.findFirst (d: d.kind or null == "rgs") null
+              (manifestOf {
+                services.tender-stack = {
+                  status.enable = true;
+                  rgs.mutinynet = {
+                    enable = true;
+                    snapshotInterval = 3600;
+                  };
+                };
+              }).daemons
+            ).max_age_secs;
+        };
       expected = {
         "bitcoind.cli" = "/run/current-system/sw/bin/bitcoin-cli-mutinynet";
         "esplora.url" = "http://127.0.0.1:${
@@ -217,6 +232,7 @@ let
         "vss-server.pgbackrest" = "/run/current-system/sw/bin/pgbackrest-vss-mutinynet-postgresql";
         "rgs.update_time" = "/var/lib/rgs-mutinynet/symlinks/update_time.txt";
         "rgs.max_age_secs" = 14400;
+        "rgs.hourly_max_age_secs" = 7200;
         "rgs.snapshot_stats" = "/var/lib/rgs-mutinynet/symlinks/snapshot_stats.json";
         "ldk-server.cli" = "/run/current-system/sw/bin/ldk-server-cli-mutinynet";
         "ldk-server.funding_coins" = false;

@@ -14,6 +14,7 @@ let
     filterAttrs
     genAttrs
     getExe
+    literalExpression
     literalMD
     mapAttrs
     mapAttrs'
@@ -22,6 +23,7 @@ let
     mkIf
     mkMerge
     mkOption
+    mod
     nameValuePair
     optionalAttrs
     optionalString
@@ -83,6 +85,8 @@ let
   enabled = filterAttrs (name: _: cfg.${name}.enable) networks;
   localEnabled = filterAttrs (name: _: cfg.${name}.bitcoind.remote == null) enabled;
   httpEnabled = filterAttrs (name: _: cfg.${name}.http.enable) enabled;
+  supportsConfigurableInterval =
+    name: (cfg.${name}.package.tender-stack.configurableInterval or false) == true;
   address = import ../address.nix lib;
   remoteBitcoind = import ../remote-bitcoind.nix lib;
 
@@ -151,6 +155,7 @@ let
       update_time="/var/lib/${user}/symlinks/update_time.txt"
       runtime_dir="/run/${user}"
       max_age=${maxAge}
+      initial_sync_grace=$(( max_age > 14400 ? max_age : 14400 ))
 
       ts=""
       # RGS moves snapshots/ and symlinks/ aside before renaming pending dirs into place (src/snapshot.rs:1221-1288).
@@ -170,30 +175,34 @@ let
         if [ ! -e "$update_time" ] && [ -d "$runtime_dir" ]; then
           started=$(stat -c %Y "$runtime_dir")
           uptime=$((now - started))
-          if [ "$uptime" -le "$max_age" ]; then
-            echo "${user}: no snapshot yet; within initial-sync grace (''${uptime}s <= ''${max_age}s)"
+          if [ "$uptime" -le "$initial_sync_grace" ]; then
+            echo "${user}: no snapshot yet; within initial-sync grace (''${uptime}s <= ''${initial_sync_grace}s)"
             exit 0
           fi
-          echo "${user}: no snapshot after ''${uptime}s (maxAge ''${max_age}s): $update_time missing" >&2
+          echo "${user}: no snapshot after ''${uptime}s (grace ''${initial_sync_grace}s): $update_time missing" >&2
           exit 1
         fi
         ${optionalString pruningEnabled ''
           if [ -s "$v2_full" ] && [ ! -e "$v2_pruned_full" ] && [ ! -L "$v2_pruned_full" ] \
             && raw=$(cat "$update_time" 2>/dev/null) && [[ $raw =~ ^[0-9]+$ ]]; then
             age=$((now - 10#$raw))
-            if [ "$age" -gt "$max_age" ]; then
-              echo "${user}: snapshot stale (update_time=$raw, age=''${age}s > maxAge=''${max_age}s) and $v2_pruned_full missing; inspect journalctl -u ${user}.service" >&2
-              exit 1
-            fi
             if [ -d "$runtime_dir" ] \
               && ! grep -Eq '"dual_endpoints"[[:space:]]*:[[:space:]]*true' "$stats_file" 2>/dev/null; then
+              if [ "$age" -gt "$initial_sync_grace" ]; then
+                echo "${user}: snapshot stale (update_time=$raw, age=''${age}s > grace=''${initial_sync_grace}s) and $v2_pruned_full missing; inspect journalctl -u ${user}.service" >&2
+                exit 1
+              fi
               started=$(stat -c %Y "$runtime_dir")
               uptime=$((now - started))
-              if [ "$uptime" -le "$max_age" ]; then
-                echo "${user}: no pruned snapshot yet; within dual-endpoint initial-sync grace (''${uptime}s <= ''${max_age}s)"
+              if [ "$uptime" -le "$initial_sync_grace" ]; then
+                echo "${user}: no pruned snapshot yet; within dual-endpoint initial-sync grace (''${uptime}s <= ''${initial_sync_grace}s)"
                 exit 0
               fi
-              echo "${user}: no pruned snapshot after ''${uptime}s (maxAge ''${max_age}s): $v2_pruned_full missing; inspect journalctl -u ${user}.service" >&2
+              echo "${user}: no pruned snapshot after ''${uptime}s (grace ''${initial_sync_grace}s): $v2_pruned_full missing; inspect journalctl -u ${user}.service" >&2
+              exit 1
+            fi
+            if [ "$age" -gt "$max_age" ]; then
+              echo "${user}: snapshot stale (update_time=$raw, age=''${age}s > maxAge=''${max_age}s) and $v2_pruned_full missing; inspect journalctl -u ${user}.service" >&2
               exit 1
             fi
           fi
@@ -319,10 +328,44 @@ in
         };
       };
 
+      snapshotInterval = mkOption {
+        type = types.enum [
+          3600
+          7200
+          10800
+          14400
+          21600
+          28800
+          43200
+          86400
+        ];
+        default = 10800;
+        description = "Seconds between RGS snapshot generations (an hourly divisor of 86,400 so 00:00 UTC is always a snapshot slot). Defaults to `10800` (3 hours); set `3600` (1 hour) to match `ldk-node`'s hourly RGS poll interval on hosts with enough PostgreSQL headroom.";
+      };
+
+      enableV1 = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Generate legacy RGS v1 snapshots and root symlinks alongside v2. Disabled by default (including when `http.enable = false`) because `rgs-${name}-http` and `services.tender-stack.proxy` serve `/snapshot/v2/...` only, saving one third of serialization CPU, snapshot writes, and symlink inodes. Enable only when an external HTTP server serves v1 clients.";
+      };
+
+      boundSymlinksToScope = mkOption {
+        type = types.bool;
+        default =
+          cfg.${name}.http.enable
+          || (
+            (config.services.tender-stack.proxy.enable or false)
+            && (config.services.tender-stack.proxy.rgs.${name}.enable or false)
+          );
+        defaultText = literalMD "`true` when served by `rgs-${name}-http` or `services.tender-stack.proxy.rgs.${name}`, otherwise `false`";
+        description = "Emit timestamp symlinks only for `0.bin`, `<reference>.bin`, and the finite delta window (`max_finite_scope`, e.g. 768 h at 10,800 s interval -> 770 symlinks per variant, or 512 h at 3,600 s -> 514 symlinks per variant, instead of linking back to 2022-01-01). Requires the serving HTTP server to fall back to `<variant>/0.bin` for older or unaligned timestamps (built into `rgs-${name}-http` and `services.tender-stack.proxy`). External proxies leaving this `false` incur unbounded symlink growth from 2022-01-01 even at the default 10,800 s interval because symlink granularity is always 3,600 s (about 175k peak inodes across `v2/` and `v2/pruned/`, with roughly 1.4M daily metadata ops at 10,800 s and 4.2M at 3,600 s) until they add `0.bin` fallback and opt in.";
+      };
+
       freshnessCheck.maxAge = mkOption {
         type = types.ints.positive;
-        default = 14400;
-        description = "Maximum age in seconds of `symlinks/update_time.txt` before `rgs-${name}-freshness-check.service` fails. Must exceed RGS's 10,800 s snapshot interval; the default leaves a 1 h margin.";
+        default = cfg.${name}.snapshotInterval + 3600;
+        defaultText = literalExpression "config.services.tender-stack.rgs.${name}.snapshotInterval + 3600";
+        description = "Maximum age in seconds of `symlinks/update_time.txt` before `rgs-${name}-freshness-check.service` fails. Must exceed `snapshotInterval`; the default leaves a 1 h margin (`14400` at `10800` s, `7200` at `3600` s). Initial-sync and dual-endpoint transition grace keep at least a 4 h (`14400` s) floor.";
       };
 
       http.enable = mkOption {
@@ -378,11 +421,21 @@ in
               RAPID_GOSSIP_SYNC_SERVER_DB_NAME = user;
               # RGS lowercases it, so it must be lowercase already.
               RAPID_GOSSIP_SYNC_SERVER_CACHES_PATH = "/var/lib/${user}";
+              RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL = toString cfg.${name}.snapshotInterval;
               BITCOIN_REST_DOMAIN = if remote != null then remote.address else "127.0.0.1";
               BITCOIN_REST_PORT = toString (
                 if remote != null then remote.port else config.services.tender-stack.bitcoind.${name}.rpc.port
               );
               LN_PEERS = concatStringsSep "," cfg.${name}.peers;
+            }
+            // optionalAttrs (supportsConfigurableInterval name) {
+              RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL = "3600";
+            }
+            // optionalAttrs (!cfg.${name}.enableV1) {
+              RAPID_GOSSIP_SYNC_SERVER_ENABLE_V1 = "false";
+            }
+            // optionalAttrs cfg.${name}.boundSymlinksToScope {
+              RAPID_GOSSIP_SYNC_SERVER_BOUND_SYMLINKS_TO_SCOPE = "true";
             }
             // optionalAttrs p.enable (
               {
@@ -415,7 +468,7 @@ in
             UMask = "0027";
             Restart = "always";
             RestartSec = restartSec;
-            # A line per 3-hour step since 2022 and per link, each generation: past journald's rate limit.
+            # A line per symlink step and per link, each generation: past journald's rate limit.
             LogFilterPatterns = "~] (i: [0-9]+, referenced scope|Symlinking):";
             # Not for PostgreSQL: its peer auth would see this uid as nobody.
             PrivateUsers = true;
@@ -489,10 +542,10 @@ in
           user = "rgs-${name}";
         in
         nameValuePair "${user}-freshness-check" {
-          description = "Hourly snapshot freshness check for ${user}";
+          description = "Snapshot freshness check for ${user}";
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnCalendar = "hourly";
+            OnCalendar = "*:0/30";
             Unit = "${user}-freshness-check.service";
           };
         }
@@ -516,6 +569,10 @@ in
         let
           p = cfg.${name}.pruning;
           uniquePinned = unique p.pinnedNodes;
+          usesConfigurableInterval =
+            (mod cfg.${name}.snapshotInterval 10800 != 0)
+            || !cfg.${name}.enableV1
+            || cfg.${name}.boundSymlinksToScope;
         in
         optionals cfg.${name}.http.enable (
           listener.assertions {
@@ -541,10 +598,16 @@ in
             message = "services.tender-stack.rgs.${name} requires an unpruned bitcoind to verify historical channel funding blocks: unset services.tender-stack.bitcoind.${name}.prune.";
           }
           {
-            assertion = cfg.${name}.freshnessCheck.maxAge > 10800;
+            assertion = cfg.${name}.freshnessCheck.maxAge > cfg.${name}.snapshotInterval;
             message = "services.tender-stack.rgs.${name}.freshnessCheck.maxAge (${
               toString cfg.${name}.freshnessCheck.maxAge
-            }) must exceed RGS's 10,800 s snapshot interval; set it above 10800.";
+            }) must exceed services.tender-stack.rgs.${name}.snapshotInterval (${
+              toString cfg.${name}.snapshotInterval
+            }); set freshnessCheck.maxAge above ${toString cfg.${name}.snapshotInterval}.";
+          }
+          {
+            assertion = !usesConfigurableInterval || supportsConfigurableInterval name;
+            message = "services.tender-stack.rgs.${name}.package does not support configurable snapshot interval, v1 suppression, or bounded symlinks (requires passthru.tender-stack.configurableInterval): use this flake's rapid-gossip-sync-server package, or set services.tender-stack.rgs.${name}.snapshotInterval = 10800, enableV1 = true, and boundSymlinksToScope = false.";
           }
           {
             assertion =

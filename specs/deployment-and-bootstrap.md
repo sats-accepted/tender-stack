@@ -274,7 +274,8 @@ Readiness rules for healthy daemons:
 - **`rgs`**: `update_time.txt` present and parseable (a missing file during
   initial sync fails `--ready` even while `rgs-<net>-freshness-check` is in
   initial-sync grace) and `age_seconds <= max_age_secs` (manifest
-  `max_age_secs`, defaulting to `14400`).
+  `max_age_secs`, defaulting to `snapshotInterval + 3600`: `14400` at
+  `10,800` s and `7200` at `3,600` s).
 - **`ldk-server`**: all gRPC and status probes free of `error` (a `"skipped"`
   `utxo_pool` is ready), `node.best_block_height` present, and when local
   `bitcoind` for the same network is in the manifest, `best_block_height`

@@ -321,7 +321,7 @@ in
       for unit in ["esplora-regtest", "vss-server-regtest", "ldk-server-regtest", "rgs-regtest"]:
           server.wait_for_unit(f"{unit}.service")
       server.wait_until_succeeds("ldk-server-cli-regtest get-node-info")
-      # Each generation links every 3-hour timestamp since 2022.
+      # Bounded v2 symlinks cover the finite delta window (boundSymlinksToScope = true).
       server.wait_until_succeeds("test -s /var/lib/rgs-regtest/symlinks/update_time.txt", timeout=900)
 
       with subtest("units are active and tender-stack status watches the daemons, not the collection"):

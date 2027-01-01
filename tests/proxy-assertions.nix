@@ -1151,6 +1151,10 @@ let
       expr = {
         directRgsGroups = customDirectRgsCfg.systemd.services.nginx.serviceConfig.SupplementaryGroups;
         httpRgsHasGroups = customHttpRgsCfg.systemd.services.nginx.serviceConfig ? SupplementaryGroups;
+        directRgsBound = customDirectRgsCfg.services.tender-stack.rgs.regtest.boundSymlinksToScope;
+        directRgsBoundEnv =
+          customDirectRgsCfg.systemd.services.rgs-regtest.environment.RAPID_GOSSIP_SYNC_SERVER_BOUND_SYMLINKS_TO_SCOPE;
+        httpRgsBound = customHttpRgsCfg.services.tender-stack.rgs.regtest.boundSymlinksToScope;
         creds = customDirectRgsCfg.systemd.services.nginx.serviceConfig.LoadCredential;
         refreshOnReload = customDirectRgsCfg.systemd.services.nginx.serviceConfig.RefreshOnReload;
         acmeHasRefreshOnReload = dns01Cfg.systemd.services.nginx.serviceConfig ? RefreshOnReload;
@@ -1161,6 +1165,9 @@ let
       expected = {
         directRgsGroups = [ "rgs-regtest" ];
         httpRgsHasGroups = false;
+        directRgsBound = true;
+        directRgsBoundEnv = "true";
+        httpRgsBound = true;
         creds = [
           "tls-key-vss_regtest:/run/secrets/vss.key"
           "tls-key-rgs_regtest:/run/secrets/rgs.key"

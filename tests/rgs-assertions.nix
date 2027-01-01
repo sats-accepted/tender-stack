@@ -50,6 +50,8 @@ let
           services.tender-stack.rgs.mutinynet = {
             enable = true;
             package = stand-in;
+            enableV1 = true;
+            boundSymlinksToScope = false;
           };
         }).systemd.services.rgs-mutinynet.serviceConfig.ExecStart;
       expected = "${stand-in}/bin/rapid-gossip-sync-server";
@@ -264,19 +266,62 @@ let
               freshnessCheck.maxAge = 10800;
             };
           };
+          hourly = evaluate {
+            services.tender-stack.rgs.mutinynet = {
+              enable = true;
+              snapshotInterval = 3600;
+              freshnessCheck.maxAge = 3600;
+            };
+          };
         in
-        map (a: a.message) (
-          lib.filter (
-            a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message
-          ) config.assertions
-        );
-      expected = [
-        "services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge (10800) must exceed RGS's 10,800 s snapshot interval; set it above 10800."
-      ];
+        {
+          default = map (a: a.message) (
+            lib.filter (
+              a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message
+            ) config.assertions
+          );
+          hourly = map (a: a.message) (
+            lib.filter (
+              a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message
+            ) hourly.assertions
+          );
+          hourlyDefaultMaxAge =
+            (evaluate {
+              services.tender-stack.rgs.mutinynet = {
+                enable = true;
+                snapshotInterval = 3600;
+              };
+            }).services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge;
+          defaultMaxAge =
+            (evaluate {
+              services.tender-stack.rgs.mutinynet.enable = true;
+            }).services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge;
+        };
+      expected = {
+        default = [
+          "services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge (10800) must exceed services.tender-stack.rgs.mutinynet.snapshotInterval (10800); set freshnessCheck.maxAge above 10800."
+        ];
+        hourly = [
+          "services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge (3600) must exceed services.tender-stack.rgs.mutinynet.snapshotInterval (3600); set freshnessCheck.maxAge above 3600."
+        ];
+        hourlyDefaultMaxAge = 7200;
+        defaultMaxAge = 14400;
+      };
     };
     testFreshnessMaxAgeAboveInterval = {
-      expr = failing { services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge = 10801; };
-      expected = [ ];
+      expr = {
+        default = failing { services.tender-stack.rgs.mutinynet.freshnessCheck.maxAge = 10801; };
+        hourly = failing {
+          services.tender-stack.rgs.mutinynet = {
+            snapshotInterval = 3600;
+            freshnessCheck.maxAge = 3601;
+          };
+        };
+      };
+      expected = {
+        default = [ ];
+        hourly = [ ];
+      };
     };
     testRegtestNeedsPeers = {
       expr =
@@ -659,14 +704,26 @@ let
             );
         in
         {
-          missingCapability = msgs { services.tender-stack.rgs.mutinynet.package = stand-in; };
+          missingCapability = msgs {
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in;
+              enableV1 = true;
+              boundSymlinksToScope = false;
+            };
+          };
           missingDualEndpoints = msgs {
-            services.tender-stack.rgs.mutinynet.package = stand-in-single-endpoint;
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in-single-endpoint;
+              enableV1 = true;
+              boundSymlinksToScope = false;
+            };
           };
           missingCapabilityPruningOff = msgs {
             services.tender-stack.rgs.mutinynet = {
               package = stand-in;
               pruning.enable = false;
+              enableV1 = true;
+              boundSymlinksToScope = false;
             };
           };
           noLimit = msgs {
@@ -771,6 +828,187 @@ let
         false
       ];
     };
+    testConfigurableIntervalDefaultsEnvAndAssertions = {
+      expr =
+        let
+          snapEnv =
+            settings:
+            let
+              cfg = evaluate {
+                imports = [ settings ];
+                services.tender-stack.rgs.mutinynet.enable = true;
+              };
+            in
+            lib.filterAttrs (
+              k: _:
+              builtins.elem k [
+                "RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL"
+                "RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL"
+                "RAPID_GOSSIP_SYNC_SERVER_ENABLE_V1"
+                "RAPID_GOSSIP_SYNC_SERVER_BOUND_SYMLINKS_TO_SCOPE"
+              ]
+            ) cfg.systemd.services.rgs-mutinynet.environment;
+          msgs =
+            settings:
+            let
+              cfg = evaluate {
+                imports = [ settings ];
+                services.tender-stack.rgs.mutinynet.enable = true;
+              };
+            in
+            map (a: a.message) (
+              lib.filter (a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message) cfg.assertions
+            );
+          admitsInterval =
+            snapshotInterval:
+            (builtins.tryEval (
+              let
+                x =
+                  (evaluate {
+                    services.tender-stack.rgs.mutinynet = {
+                      enable = true;
+                      inherit snapshotInterval;
+                    };
+                  }).services.tender-stack.rgs.mutinynet.snapshotInterval;
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        {
+          defaultEnv = snapEnv { };
+          hourlyEnv = snapEnv { services.tender-stack.rgs.mutinynet.snapshotInterval = 3600; };
+          noHttpExternalEnv = snapEnv { services.tender-stack.rgs.mutinynet.http.enable = false; };
+          v1OnEnv = snapEnv { services.tender-stack.rgs.mutinynet.enableV1 = true; };
+          noHttpOptInBoundedEnv = snapEnv {
+            services.tender-stack.rgs.mutinynet = {
+              http.enable = false;
+              boundSymlinksToScope = true;
+            };
+          };
+          oldPkgEnv = snapEnv {
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in;
+              pruning.enable = false;
+              enableV1 = true;
+              boundSymlinksToScope = false;
+            };
+          };
+          oldPkgDefaultFails = msgs {
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in;
+              pruning.enable = false;
+            };
+          };
+          oldPkgHourlyFails = msgs {
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in;
+              pruning.enable = false;
+              snapshotInterval = 3600;
+              enableV1 = true;
+              boundSymlinksToScope = false;
+            };
+          };
+          oldPkgV1OffFails = msgs {
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in;
+              pruning.enable = false;
+              enableV1 = false;
+              boundSymlinksToScope = false;
+            };
+          };
+          oldPkgBoundedFails = msgs {
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in;
+              pruning.enable = false;
+              enableV1 = true;
+              boundSymlinksToScope = true;
+            };
+          };
+          oldPkgOptOutAllowed = msgs {
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in;
+              pruning.enable = false;
+              snapshotInterval = 10800;
+              enableV1 = true;
+              boundSymlinksToScope = false;
+            };
+          };
+          timerCalendar =
+            (evaluate { services.tender-stack.rgs.mutinynet.enable = true; })
+            .systemd.timers.rgs-mutinynet-freshness-check.timerConfig.OnCalendar;
+          intervalTypes = map admitsInterval [
+            3600
+            7200
+            10800
+            14400
+            21600
+            28800
+            43200
+            86400
+            1800
+            5400
+            172800
+          ];
+        };
+      expected =
+        let
+          capMsg = [
+            "services.tender-stack.rgs.mutinynet.package does not support configurable snapshot interval, v1 suppression, or bounded symlinks (requires passthru.tender-stack.configurableInterval): use this flake's rapid-gossip-sync-server package, or set services.tender-stack.rgs.mutinynet.snapshotInterval = 10800, enableV1 = true, and boundSymlinksToScope = false."
+          ];
+        in
+        {
+          defaultEnv = {
+            RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL = "10800";
+            RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL = "3600";
+            RAPID_GOSSIP_SYNC_SERVER_ENABLE_V1 = "false";
+            RAPID_GOSSIP_SYNC_SERVER_BOUND_SYMLINKS_TO_SCOPE = "true";
+          };
+          hourlyEnv = {
+            RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL = "3600";
+            RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL = "3600";
+            RAPID_GOSSIP_SYNC_SERVER_ENABLE_V1 = "false";
+            RAPID_GOSSIP_SYNC_SERVER_BOUND_SYMLINKS_TO_SCOPE = "true";
+          };
+          noHttpExternalEnv = {
+            RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL = "10800";
+            RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL = "3600";
+            RAPID_GOSSIP_SYNC_SERVER_ENABLE_V1 = "false";
+          };
+          v1OnEnv = {
+            RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL = "10800";
+            RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL = "3600";
+            RAPID_GOSSIP_SYNC_SERVER_BOUND_SYMLINKS_TO_SCOPE = "true";
+          };
+          noHttpOptInBoundedEnv = {
+            RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL = "10800";
+            RAPID_GOSSIP_SYNC_SERVER_SYMLINK_GRANULARITY_INTERVAL = "3600";
+            RAPID_GOSSIP_SYNC_SERVER_ENABLE_V1 = "false";
+            RAPID_GOSSIP_SYNC_SERVER_BOUND_SYMLINKS_TO_SCOPE = "true";
+          };
+          oldPkgEnv = {
+            RAPID_GOSSIP_SYNC_SERVER_SNAPSHOT_INTERVAL = "10800";
+          };
+          oldPkgDefaultFails = capMsg;
+          oldPkgHourlyFails = capMsg;
+          oldPkgV1OffFails = capMsg;
+          oldPkgBoundedFails = capMsg;
+          oldPkgOptOutAllowed = [ ];
+          timerCalendar = "*:0/30";
+          intervalTypes = [
+            true
+            true
+            true
+            true
+            true
+            true
+            true
+            true
+            false
+            false
+            false
+          ];
+        };
+    };
   };
   mutinynetEval = evaluate {
     services.tender-stack.rgs.mutinynet = {
@@ -802,7 +1040,9 @@ pkgs.runCommand "rgs-assertions" { } (
       grep -qF 'try_files /v2/$variant$ts.bin /v2/''${variant}0.bin =404;' ${ipv6Conf}
       grep -qF 'listen 127.0.0.1:58011;' ${signetConf}
       grep -qF 'v2_pruned_full="/var/lib/rgs-mutinynet/symlinks/v2/pruned/0.bin"' ${mutinynetFreshness}
+      grep -qF 'initial_sync_grace=$(( max_age > 14400 ? max_age : 14400 ))' ${mutinynetFreshness}
       grep -qF 'within dual-endpoint initial-sync grace' ${mutinynetFreshness}
+      grep -qF 'initial_sync_grace=$(( max_age > 14400 ? max_age : 14400 ))' ${signetFreshness}
       if grep -qF 'v2_pruned_full' ${signetFreshness}; then
         echo "unpruned signet freshness check unexpectedly required v2/pruned/0.bin" >&2
         exit 1
