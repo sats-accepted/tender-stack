@@ -91,6 +91,14 @@ over_provisioning_ppm = 1000000
 # pinned_nodes = ["02<64-hex-pubkey>"]
 # hysteresis_bps = 2000
 # disable_grace_secs = 86400
+#
+# Optional confirmed-only /rest/getutxos/ spentness checking for /snapshot/v2/pruned
+# (off by default; no txindex needed). Cold backfill reads roughly 22.5 to 30 GB of
+# raw blocks once on mainnet (bounded at 2000 blocks / 60 s per cycle).
+# check_utxo_spentness = false
+# utxo_recheck_secs = 21600
+# utxo_exclusion_delay_blocks = 72
+# utxo_max_new_absent_pct = 5  # verify bitcoind chain first; 100 disables breaker until backlog drains + 1 recheck window, then restore 5
 
 # [bitcoind.p2p] accepts inbound peers. listen = true without bind makes
 # Bitcoin Core listen on every interface.

@@ -261,6 +261,7 @@ fn a_missing_field_is_an_error() {
         assert_eq!(result, Err(ProbeError::MissingField));
     }
     assert_eq!(rgs_snapshot_stats(&empty), Err("reference_timestamp"));
+    assert_eq!(rgs_utxo_check_stats(&empty), Err("reference_timestamp"));
     assert_eq!(bitcoind_chain(&empty), Err(ProbeError::MissingField));
 }
 
@@ -568,6 +569,101 @@ fn rgs_snapshot_stats_projects_fields_and_rejects_bad_types() {
     assert_eq!(rgs_snapshot_stats(&missing_cap), Err("max_channels"));
 }
 
+#[test]
+fn rgs_utxo_check_stats_projects_fields_and_rejects_bad_types() {
+    let valid = json(
+        r#"{
+          "reference_timestamp": 1767225600,
+          "utxo_check_enabled": true,
+          "utxo_check_degraded": false,
+          "utxo_mass_spend_breaker_tripped": true,
+          "utxo_breaker_observed_absent": 12,
+          "utxo_excluded_channels": 3,
+          "utxo_absent_grace_channels": 2,
+          "utxo_unchecked_channels": 1,
+          "utxo_needs_backfill_channels": 4,
+          "utxo_requests": 9,
+          "utxo_backfill_blocks": 2,
+          "utxo_txid_refresh_blocks": 1,
+          "utxo_check_duration_ms": 500,
+          "utxo_last_tip_height": null,
+          "ignored_future_field": true
+        }"#,
+    );
+    let projected = rgs_utxo_check_stats(&valid).unwrap();
+    assert_eq!(projected.get("ignored_future_field"), None);
+    assert_eq!(
+        projected.get("utxo_mass_spend_breaker_tripped"),
+        Some(&JsonValue::Bool(true))
+    );
+    assert_eq!(
+        projected.get("utxo_breaker_observed_absent"),
+        Some(&JsonValue::Int(12))
+    );
+    assert_eq!(
+        projected.get("utxo_last_tip_height"),
+        Some(&JsonValue::Null)
+    );
+
+    let bad_height = json(
+        r#"{
+          "reference_timestamp": 1,
+          "utxo_check_enabled": true,
+          "utxo_check_degraded": false,
+          "utxo_mass_spend_breaker_tripped": false,
+          "utxo_breaker_observed_absent": 0,
+          "utxo_excluded_channels": 0,
+          "utxo_absent_grace_channels": 0,
+          "utxo_unchecked_channels": 0,
+          "utxo_needs_backfill_channels": 0,
+          "utxo_requests": 0,
+          "utxo_backfill_blocks": 0,
+          "utxo_txid_refresh_blocks": 0,
+          "utxo_check_duration_ms": 0,
+          "utxo_last_tip_height": "100"
+        }"#,
+    );
+    assert_eq!(
+        rgs_utxo_check_stats(&bad_height),
+        Err("utxo_last_tip_height")
+    );
+}
+
+#[test]
+fn the_table_warns_when_rgs_utxo_check_degrades_or_breaker_trips() {
+    let make = |degraded: bool, breaker: bool, absent: u64| Report {
+        units: Vec::new(),
+        checks: Vec::new(),
+        services: vec![Networks {
+            kind: "rgs".into(),
+            networks: vec![(
+                "regtest".into(),
+                vec![(
+                    "utxo_check_stats".into(),
+                    object([
+                        ("utxo_check_degraded", JsonValue::Bool(degraded)),
+                        ("utxo_mass_spend_breaker_tripped", JsonValue::Bool(breaker)),
+                        (
+                            "utxo_breaker_observed_absent",
+                            JsonValue::Int(absent.into()),
+                        ),
+                    ]),
+                )],
+            )],
+        }],
+    };
+    assert!(table(&make(true, false, 0)).contains(
+        "\nrgs regtest warning: UTXO spentness check degraded; see journalctl -u rgs-regtest"
+    ));
+    assert!(table(&make(false, true, 12)).contains(
+        "\nrgs regtest warning: UTXO mass-spend breaker tripped (observed_absent=12); inspect journalctl -u rgs-regtest and utxo_max_new_absent_pct"
+    ));
+    assert!(table(&make(true, true, 15)).contains(
+        "\nrgs regtest warning: UTXO spentness check degraded (mass-spend breaker tripped, observed_absent=15); inspect journalctl -u rgs-regtest and utxo_max_new_absent_pct"
+    ));
+    assert!(!table(&make(false, false, 0)).contains("warning:"));
+}
+
 fn report() -> Report {
     Report {
         units: vec![UnitStatus {
@@ -761,6 +857,7 @@ fn synced_full_stack_report() -> Report {
                         update_time: "/var/lib/rgs-mutinynet/symlinks/update_time.txt".into(),
                         max_age_secs: Some(14_400),
                         snapshot_stats: None,
+                        utxo_check_stats: None,
                     },
                 ),
             ),
@@ -985,6 +1082,7 @@ fn readiness_checks_rgs_missing_and_stale_with_custom_max_age() {
             update_time: "/var/lib/rgs-mutinynet/symlinks/update_time.txt".into(),
             max_age_secs: Some(1_800),
             snapshot_stats: None,
+            utxo_check_stats: None,
         },
     );
     stale.services[2].networks[0].1 = vec![

@@ -1103,6 +1103,82 @@ pub fn rgs_snapshot_stats(info: &JsonValue) -> Result<JsonValue, &'static str> {
     Ok(JsonValue::Object(members))
 }
 
+/// Projects `symlinks/utxo_check_stats.json` written by RGS; returns the first missing or mistyped field name.
+pub fn rgs_utxo_check_stats(info: &JsonValue) -> Result<JsonValue, &'static str> {
+    let bool_field = |key: &'static str| {
+        info.get(key)
+            .and_then(JsonValue::as_bool)
+            .map(JsonValue::Bool)
+            .ok_or(key)
+    };
+    let u64_field = |key: &'static str| {
+        info.get(key)
+            .and_then(JsonValue::as_u64)
+            .map(|n| JsonValue::Int(n.into()))
+            .ok_or(key)
+    };
+    let opt_u64_field = |key: &'static str| match info.get(key) {
+        Some(JsonValue::Null) => Ok(JsonValue::Null),
+        Some(v) => v.as_u64().map(|n| JsonValue::Int(n.into())).ok_or(key),
+        None => Err(key),
+    };
+    Ok(JsonValue::Object(vec![
+        (
+            "reference_timestamp".to_owned(),
+            u64_field("reference_timestamp")?,
+        ),
+        (
+            "utxo_check_enabled".to_owned(),
+            bool_field("utxo_check_enabled")?,
+        ),
+        (
+            "utxo_check_degraded".to_owned(),
+            bool_field("utxo_check_degraded")?,
+        ),
+        (
+            "utxo_mass_spend_breaker_tripped".to_owned(),
+            bool_field("utxo_mass_spend_breaker_tripped")?,
+        ),
+        (
+            "utxo_breaker_observed_absent".to_owned(),
+            u64_field("utxo_breaker_observed_absent")?,
+        ),
+        (
+            "utxo_excluded_channels".to_owned(),
+            u64_field("utxo_excluded_channels")?,
+        ),
+        (
+            "utxo_absent_grace_channels".to_owned(),
+            u64_field("utxo_absent_grace_channels")?,
+        ),
+        (
+            "utxo_unchecked_channels".to_owned(),
+            u64_field("utxo_unchecked_channels")?,
+        ),
+        (
+            "utxo_needs_backfill_channels".to_owned(),
+            u64_field("utxo_needs_backfill_channels")?,
+        ),
+        ("utxo_requests".to_owned(), u64_field("utxo_requests")?),
+        (
+            "utxo_backfill_blocks".to_owned(),
+            u64_field("utxo_backfill_blocks")?,
+        ),
+        (
+            "utxo_txid_refresh_blocks".to_owned(),
+            u64_field("utxo_txid_refresh_blocks")?,
+        ),
+        (
+            "utxo_check_duration_ms".to_owned(),
+            u64_field("utxo_check_duration_ms")?,
+        ),
+        (
+            "utxo_last_tip_height".to_owned(),
+            opt_u64_field("utxo_last_tip_height")?,
+        ),
+    ]))
+}
+
 fn optional(text: Option<&String>) -> JsonValue {
     text.map_or(JsonValue::Null, string)
 }
@@ -1308,6 +1384,33 @@ pub fn table(report: &Report) -> String {
             if !details.is_empty() {
                 let facts = written(&JsonValue::Object(details.clone()), Layout::Line);
                 lines.push(format!("{} {network}: {facts}", service.kind));
+                if service.kind == "rgs"
+                    && let Some(utxo) = detail(details, "utxo_check_stats")
+                {
+                    let degraded =
+                        utxo.get("utxo_check_degraded").and_then(JsonValue::as_bool) == Some(true);
+                    let breaker = utxo
+                        .get("utxo_mass_spend_breaker_tripped")
+                        .and_then(JsonValue::as_bool)
+                        == Some(true);
+                    let absent = utxo
+                        .get("utxo_breaker_observed_absent")
+                        .and_then(JsonValue::as_u64)
+                        .unwrap_or(0);
+                    match (degraded, breaker) {
+                        (true, true) => lines.push(format!(
+                            "rgs {network} warning: UTXO spentness check degraded (mass-spend breaker tripped, observed_absent={absent}); inspect journalctl -u rgs-{network} and utxo_max_new_absent_pct"
+                        )),
+                        (true, false) => lines.push(format!(
+                            "rgs {network} warning: UTXO spentness check degraded; see journalctl -u rgs-{network}"
+                        )),
+                        // RGS 9fbacc1 always sets degraded with breaker; keep (false, true) for future schemas.
+                        (false, true) => lines.push(format!(
+                            "rgs {network} warning: UTXO mass-spend breaker tripped (observed_absent={absent}); inspect journalctl -u rgs-{network} and utxo_max_new_absent_pct"
+                        )),
+                        (false, false) => {}
+                    }
+                }
             }
         }
     }

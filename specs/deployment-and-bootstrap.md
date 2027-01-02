@@ -85,6 +85,13 @@ Cross-key rules enforced at evaluation:
   other pruning keys configured is allowed so disabling pruning stays a one-line
   edit (on `regtest` and `signet`, where pruning defaults off, setting pruning
   keys while omitting `enable` is refused so caps are never silently ignored).
+  `check_utxo_spentness` (default `false`), `utxo_recheck_secs` (default
+  `21600`), `utxo_exclusion_delay_blocks` (default `72`, minimum `1`), and
+  `utxo_max_new_absent_pct` (default `5`, range `1` to `100`, where `100`
+  disables the percentage mass-spend breaker) follow the same RGS-enabled and
+  non-`testnet4` guards; keeping `check_utxo_spentness = true` with
+  `enable = false` is allowed (omitting the env vars so disabling pruning stays
+  a one-line edit).
 - `network = "mainnet"` with `profile = "wallet-backend"` requires `[backup]`
   (either POSIX/S3 backups or `backup.acknowledge_no_backup = true` for
   disposable test setups; `tender-stack init` exposes `--acknowledge-no-backup`
@@ -142,7 +149,8 @@ Cross-key rules enforced at evaluation:
 
 - `/etc/tender-stack/status.json` is written when `services.tender-stack.status.enable` is on
   (default off, on by default under all four profiles), which also installs
-  `tender-stack`. It lists enabled daemons (including `snapshot_stats` on `rgs`,
+  `tender-stack`. It lists enabled daemons (including `snapshot_stats` and
+  `utxo_check_stats` on `rgs`,
   and `utxo_pool_status_file` and `utxo_pool_interval_secs` on `ldk-server`
   when `utxoPool.enable` is on),
   oneshot checks with their timers (including `tender-stack-utxo-pool-<net>`
@@ -322,9 +330,13 @@ accepting only status 200 and failing on a body cut short of
 
 For healthy daemons, `services.<kind>.<net>` reports `bitcoind` (chain,
 blocks, headers, IBD), `esplora` (tip height), `rgs` (`update_time.txt` time,
-age, freshness `Result`, and `snapshot_stats` from `symlinks/snapshot_stats.json`,
-omitted only on `NotFound` and reported as `{"error": ...}` on permission,
-I/O, JSON parse, or missing or mistyped field errors), `vss-server` (pgBackRest status and last backup when
+age, freshness `Result`, `snapshot_stats` from `symlinks/snapshot_stats.json`,
+and `utxo_check_stats` from `symlinks/utxo_check_stats.json`, both omitted only
+on `NotFound` and reported as `{"error": ...}` on permission, I/O, JSON parse,
+or missing or mistyped field errors; when `utxo_check_degraded` or
+`utxo_mass_spend_breaker_tripped` is `true`, text output appends an
+`rgs <net> warning:` line without failing `--check`, `--ready`, or
+`rgs-<net>-freshness-check`), `vss-server` (pgBackRest status and last backup when
 backups are on), and `ldk-server` (node ID, best block height, channel count, balances,
 `funding_coins` when the package declares
 `passthru.tender-stack.lsps2FundingCoins`, and `utxo_pool` from
@@ -389,7 +401,21 @@ both unpruned `/snapshot/v2` and pruned `/snapshot/v2/pruned` are published,
 `tender_stack_rgs_nodes_candidate`, `tender_stack_rgs_pinned_nodes`,
 `tender_stack_rgs_pinned_channels`, `tender_stack_rgs_channels_entered_7d`,
 `tender_stack_rgs_channels_evicted_7d`, `tender_stack_rgs_nodes_entered_7d`,
-`tender_stack_rgs_nodes_evicted_7d`, `tender_stack_vss_backup_status_code`,
+`tender_stack_rgs_nodes_evicted_7d`,
+and (once `symlinks/utxo_check_stats.json` exists)
+`tender_stack_rgs_utxo_check_degraded`,
+`tender_stack_rgs_utxo_mass_spend_breaker_tripped`,
+`tender_stack_rgs_utxo_breaker_observed_absent`,
+`tender_stack_rgs_utxo_excluded_channels`,
+`tender_stack_rgs_utxo_absent_grace_channels`,
+`tender_stack_rgs_utxo_unchecked_channels`,
+`tender_stack_rgs_utxo_needs_backfill_channels`,
+`tender_stack_rgs_utxo_requests`,
+`tender_stack_rgs_utxo_backfill_blocks`,
+`tender_stack_rgs_utxo_txid_refresh_blocks`,
+`tender_stack_rgs_utxo_check_duration_seconds`, and
+`tender_stack_rgs_utxo_last_tip_height` (omitted when `null`),
+`tender_stack_vss_backup_status_code`,
 `tender_stack_vss_last_backup_timestamp_seconds` (once a backup exists),
 `tender_stack_ldk_best_block_height`, `tender_stack_ldk_channels`,
 `tender_stack_ldk_onchain_balance_sats`, `tender_stack_ldk_spendable_onchain_balance_sats`,

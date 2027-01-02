@@ -10,6 +10,32 @@ use crate::verdict::{Details, Report};
 enum Value {
     Number,
     Flag,
+    MillisAsSeconds,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum MetricValue {
+    Int(i128),
+    MillisAsSeconds(i128),
+}
+
+impl MetricValue {
+    fn write_to(self, out: &mut String) {
+        match self {
+            Self::Int(n) => {
+                let _ = write!(out, "{n}");
+            }
+            Self::MillisAsSeconds(ms) => {
+                let secs = ms / 1000;
+                let frac = ms % 1000;
+                if frac == 0 {
+                    let _ = write!(out, "{secs}");
+                } else {
+                    let _ = write!(out, "{secs}.{frac:03}");
+                }
+            }
+        }
+    }
 }
 
 /// A gauge read from one kind's details: the fact at `path`, omitted unless it has `value`'s type.
@@ -36,7 +62,7 @@ const fn number(
     }
 }
 
-const FACTS: [Fact; 33] = [
+const FACTS: [Fact; 45] = [
     number(
         "tender_stack_bitcoind_blocks",
         "Blocks bitcoind has validated.",
@@ -141,6 +167,81 @@ const FACTS: [Fact; 33] = [
         "rgs",
         &["snapshot_stats", "evicted_nodes_7d"],
     ),
+    Fact {
+        name: "tender_stack_rgs_utxo_check_degraded",
+        help: "1 when the latest RGS UTXO spentness check degraded (preflight/genesis failure, sweep error, backfill/refresh transport error, or mass-spend breaker trip).",
+        kind: "rgs",
+        path: &["utxo_check_stats", "utxo_check_degraded"],
+        value: Value::Flag,
+    },
+    Fact {
+        name: "tender_stack_rgs_utxo_mass_spend_breaker_tripped",
+        help: "1 when the RGS UTXO mass-spend breaker withheld new absences for the latest sweep.",
+        kind: "rgs",
+        path: &["utxo_check_stats", "utxo_mass_spend_breaker_tripped"],
+        value: Value::Flag,
+    },
+    number(
+        "tender_stack_rgs_utxo_breaker_observed_absent",
+        "Eligible channels newly observed absent in the latest RGS UTXO sweep when the breaker tripped.",
+        "rgs",
+        &["utxo_check_stats", "utxo_breaker_observed_absent"],
+    ),
+    number(
+        "tender_stack_rgs_utxo_excluded_channels",
+        "Channels currently excluded from /snapshot/v2/pruned by RGS UTXO spentness checking.",
+        "rgs",
+        &["utxo_check_stats", "utxo_excluded_channels"],
+    ),
+    number(
+        "tender_stack_rgs_utxo_absent_grace_channels",
+        "Channels observed absent but still eligible inside the RGS UTXO exclusion grace window.",
+        "rgs",
+        &["utxo_check_stats", "utxo_absent_grace_channels"],
+    ),
+    number(
+        "tender_stack_rgs_utxo_unchecked_channels",
+        "Backfilled channels awaiting their first RGS /rest/getutxos/ check.",
+        "rgs",
+        &["utxo_check_stats", "utxo_unchecked_channels"],
+    ),
+    number(
+        "tender_stack_rgs_utxo_needs_backfill_channels",
+        "Candidate channels awaiting funding-txid backfill for RGS UTXO spentness checking.",
+        "rgs",
+        &["utxo_check_stats", "utxo_needs_backfill_channels"],
+    ),
+    number(
+        "tender_stack_rgs_utxo_requests",
+        "REST requests issued during the latest RGS UTXO spentness check cycle.",
+        "rgs",
+        &["utxo_check_stats", "utxo_requests"],
+    ),
+    number(
+        "tender_stack_rgs_utxo_backfill_blocks",
+        "Blocks fetched for funding-txid backfill during the latest RGS UTXO spentness check cycle.",
+        "rgs",
+        &["utxo_check_stats", "utxo_backfill_blocks"],
+    ),
+    number(
+        "tender_stack_rgs_utxo_txid_refresh_blocks",
+        "Blocks fetched for txid refresh before exclusion during the latest RGS UTXO spentness check cycle.",
+        "rgs",
+        &["utxo_check_stats", "utxo_txid_refresh_blocks"],
+    ),
+    Fact {
+        name: "tender_stack_rgs_utxo_check_duration_seconds",
+        help: "Duration in seconds of the latest RGS UTXO spentness check cycle.",
+        kind: "rgs",
+        path: &["utxo_check_stats", "utxo_check_duration_ms"],
+        value: Value::MillisAsSeconds,
+    },
+    number(
+        "tender_stack_rgs_utxo_last_tip_height",
+        "Chain tip height observed during the latest RGS UTXO spentness check cycle.",
+        "rgs",
+        &["utxo_check_stats", "utxo_last_tip_height"],
+    ),
     number(
         "tender_stack_vss_backup_status_code",
         "pgBackRest's stanza status code, 0 when ok.",
@@ -244,7 +345,7 @@ const FACTS: [Fact; 33] = [
 ];
 
 type Labels<'a> = Vec<(&'static str, &'a str)>;
-type Sample<'a> = (Labels<'a>, i128);
+type Sample<'a> = (Labels<'a>, MetricValue);
 
 fn label_value(text: &str) -> String {
     text.replace('\\', r"\\")
@@ -267,17 +368,22 @@ fn family(out: &mut String, name: &str, help: &str, series: &[Sample]) {
                 .collect();
             let _ = write!(out, "{{{}}}", pairs.join(","));
         }
-        let _ = writeln!(out, " {value}");
+        out.push(' ');
+        value.write_to(out);
+        out.push('\n');
     }
 }
 
-fn fact(details: &Details, path: &[&str], value: Value) -> Option<i128> {
+fn fact(details: &Details, path: &[&str], value: Value) -> Option<MetricValue> {
     let (first, rest) = path.split_first()?;
     let top = details.iter().find(|(key, _)| key == first).map(|(_, v)| v);
     let found = rest.iter().try_fold(top?, |v, key| v.get(key))?;
     match (value, found) {
-        (Value::Number, JsonValue::Int(n)) => Some(*n),
-        (Value::Flag, JsonValue::Bool(b)) => Some(i128::from(*b)),
+        (Value::Number, JsonValue::Int(n)) => Some(MetricValue::Int(*n)),
+        (Value::Flag, JsonValue::Bool(b)) => Some(MetricValue::Int(i128::from(*b))),
+        (Value::MillisAsSeconds, JsonValue::Int(n)) if *n >= 0 => {
+            Some(MetricValue::MillisAsSeconds(*n))
+        }
         _ => None,
     }
 }
@@ -291,13 +397,13 @@ pub fn render(report: &Report, collected_at: i64) -> String {
         &mut out,
         "tender_stack_healthy",
         "1 when every unit and check is healthy.",
-        &[(Vec::new(), report.healthy().into())],
+        &[(Vec::new(), MetricValue::Int(report.healthy().into()))],
     );
     family(
         &mut out,
         "tender_stack_status_scrape_timestamp_seconds",
         "Unix time the report was collected.",
-        &[(Vec::new(), collected_at.into())],
+        &[(Vec::new(), MetricValue::Int(collected_at.into()))],
     );
     let units: Vec<Sample> = report
         .units
@@ -312,7 +418,7 @@ pub fn render(report: &Report, collected_at: i64) -> String {
                 ("kind", kind),
                 ("network", network),
             ];
-            (labels, u.reason.is_none().into())
+            (labels, MetricValue::Int(u.reason.is_none().into()))
         })
         .collect();
     family(
@@ -326,7 +432,7 @@ pub fn render(report: &Report, collected_at: i64) -> String {
         .iter()
         .map(|c| {
             let labels = vec![("unit", c.unit.as_str()), ("timer", c.timer.as_str())];
-            (labels, c.verdict.is_healthy().into())
+            (labels, MetricValue::Int(c.verdict.is_healthy().into()))
         })
         .collect();
     family(

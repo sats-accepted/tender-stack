@@ -77,6 +77,7 @@ let
           update_time = "/var/lib/rgs-${net}/symlinks/update_time.txt";
           max_age_secs = c.freshnessCheck.maxAge;
           snapshot_stats = "/var/lib/rgs-${net}/symlinks/snapshot_stats.json";
+          utxo_check_stats = "/var/lib/rgs-${net}/symlinks/utxo_check_stats.json";
         })
         (helper "rgs-${net}-postgresql")
       ]

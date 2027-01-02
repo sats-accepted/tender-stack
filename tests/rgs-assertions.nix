@@ -647,6 +647,10 @@ let
             pinnedNodes = [ ];
             hysteresisBps = 2000;
             disableGraceSecs = 86400;
+            checkUtxoSpentness = false;
+            utxoRecheckSecs = 21600;
+            utxoExclusionDelayBlocks = 72;
+            utxoMaxNewAbsentPct = 5;
           };
           defaultOff = {
             enable = false;
@@ -656,6 +660,10 @@ let
             pinnedNodes = [ ];
             hysteresisBps = 2000;
             disableGraceSecs = 86400;
+            checkUtxoSpentness = false;
+            utxoRecheckSecs = 21600;
+            utxoExclusionDelayBlocks = 72;
+            utxoMaxNewAbsentPct = 5;
           };
           defaultEnv = {
             RAPID_GOSSIP_SYNC_SERVER_PRUNE_MAX_CHANNELS = "26000";
@@ -1008,6 +1016,144 @@ let
             false
           ];
         };
+    };
+    testUtxoSpentnessDefaultsEnvAssertionsAndTypes = {
+      expr =
+        let
+          utxoEnv =
+            settings:
+            let
+              cfg = evaluate {
+                imports = [ settings ];
+                services.tender-stack.rgs.mutinynet.enable = true;
+              };
+            in
+            lib.filterAttrs (
+              k: _:
+              builtins.elem k [
+                "RAPID_GOSSIP_SYNC_SERVER_PRUNE_CHECK_UTXO_SPENTNESS"
+                "RAPID_GOSSIP_SYNC_SERVER_UTXO_RECHECK_SECS"
+                "RAPID_GOSSIP_SYNC_SERVER_UTXO_EXCLUSION_DELAY_BLOCKS"
+                "RAPID_GOSSIP_SYNC_SERVER_UTXO_MAX_NEW_ABSENT_PCT"
+              ]
+            ) cfg.systemd.services.rgs-mutinynet.environment;
+          msgs =
+            settings:
+            let
+              cfg = evaluate {
+                imports = [ settings ];
+                services.tender-stack.rgs.mutinynet.enable = true;
+              };
+            in
+            map (a: a.message) (
+              lib.filter (a: !a.assertion && lib.hasPrefix "services.tender-stack.rgs." a.message) cfg.assertions
+            );
+          admits =
+            pruning:
+            (builtins.tryEval (
+              let
+                x =
+                  (evaluate {
+                    services.tender-stack.rgs.mutinynet = {
+                      enable = true;
+                      inherit pruning;
+                    };
+                  }).services.tender-stack.rgs.mutinynet.pruning;
+              in
+              builtins.deepSeq x x
+            )).success;
+        in
+        {
+          defaultEnv = utxoEnv { };
+          enabledEnv = utxoEnv {
+            services.tender-stack.rgs.mutinynet.pruning = {
+              checkUtxoSpentness = true;
+              utxoRecheckSecs = 0;
+              utxoExclusionDelayBlocks = 2;
+              utxoMaxNewAbsentPct = 100;
+            };
+          };
+          missingCapability = msgs {
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in.overrideAttrs (_: {
+                passthru.tender-stack = {
+                  snapshotPruning = true;
+                  dualEndpoints = true;
+                  configurableInterval = true;
+                };
+              });
+              pruning.checkUtxoSpentness = true;
+            };
+          };
+          pruningOff = msgs {
+            services.tender-stack.rgs.mutinynet.pruning = {
+              enable = false;
+              checkUtxoSpentness = true;
+            };
+          };
+          pruningOffEnv = utxoEnv {
+            services.tender-stack.rgs.mutinynet.pruning = {
+              enable = false;
+              checkUtxoSpentness = true;
+            };
+          };
+          missingCapabilityPruningOff = msgs {
+            services.tender-stack.rgs.mutinynet = {
+              package = stand-in.overrideAttrs (_: {
+                passthru.tender-stack = {
+                  snapshotPruning = true;
+                  dualEndpoints = true;
+                  configurableInterval = true;
+                };
+              });
+              pruning = {
+                enable = false;
+                checkUtxoSpentness = true;
+              };
+            };
+          };
+          pruningOffTunablesAllowed = msgs {
+            services.tender-stack.rgs.mutinynet.pruning = {
+              enable = false;
+              checkUtxoSpentness = false;
+              utxoRecheckSecs = 3600;
+            };
+          };
+          types = map admits [
+            { utxoRecheckSecs = 0; }
+            { utxoExclusionDelayBlocks = 1; }
+            { utxoExclusionDelayBlocks = 0; }
+            { utxoMaxNewAbsentPct = 1; }
+            { utxoMaxNewAbsentPct = 100; }
+            { utxoMaxNewAbsentPct = 0; }
+            { utxoMaxNewAbsentPct = 101; }
+          ];
+        };
+      expected = {
+        defaultEnv = { };
+        enabledEnv = {
+          RAPID_GOSSIP_SYNC_SERVER_PRUNE_CHECK_UTXO_SPENTNESS = "true";
+          RAPID_GOSSIP_SYNC_SERVER_UTXO_RECHECK_SECS = "0";
+          RAPID_GOSSIP_SYNC_SERVER_UTXO_EXCLUSION_DELAY_BLOCKS = "2";
+          RAPID_GOSSIP_SYNC_SERVER_UTXO_MAX_NEW_ABSENT_PCT = "100";
+        };
+        missingCapability = [
+          "services.tender-stack.rgs.mutinynet.package does not support UTXO spentness checking (requires passthru.tender-stack.utxoSpentnessCheck): use this flake's rapid-gossip-sync-server package, or set services.tender-stack.rgs.mutinynet.pruning.checkUtxoSpentness = false."
+        ];
+        pruningOff = [ ];
+        pruningOffEnv = { };
+        missingCapabilityPruningOff = [ ];
+        pruningOffTunablesAllowed = [ ];
+        types = [
+          true
+          true
+          false
+          true
+          true
+          false
+          false
+        ];
+      };
     };
   };
   mutinynetEval = evaluate {

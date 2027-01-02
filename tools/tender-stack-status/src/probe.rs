@@ -17,7 +17,7 @@ use crate::verdict::{
     CheckStatus, Details, HttpFailure, Networks, ProbeError, Report, Shown, TIMEOUT_SECS,
     UnitStatus, bitcoind_chain, check_verdict, daemon_reason, error_value, excerpt, last_backup,
     ldk_balances, ldk_channels, ldk_funding_coins, ldk_node, ldk_utxo_pool_status, object,
-    parse_show, parse_trigger, rgs_snapshot_stats, string, unit_path,
+    parse_show, parse_trigger, rgs_snapshot_stats, rgs_utxo_check_stats, string, unit_path,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(TIMEOUT_SECS);
@@ -352,11 +352,14 @@ fn update_time(path: &Path) -> Result<i64, ProbeError> {
         .map_err(|_| error(format!("not a timestamp: {text:?}")))
 }
 
-fn snapshot_stats_details(path: &Path) -> Option<JsonValue> {
+fn read_stats_file(
+    path: &Path,
+    project: fn(&JsonValue) -> Result<JsonValue, &'static str>,
+) -> Option<JsonValue> {
     let mut text = String::new();
     match File::open(path).and_then(|file| file.take(MAX_STATUS_FILE).read_to_string(&mut text)) {
         Ok(_) => Some(match JsonValue::parse(&text) {
-            Ok(doc) => rgs_snapshot_stats(&doc).unwrap_or_else(|field| {
+            Ok(doc) => project(&doc).unwrap_or_else(|field| {
                 object([(
                     "error",
                     string(excerpt(&format!(
@@ -370,7 +373,7 @@ fn snapshot_stats_details(path: &Path) -> Option<JsonValue> {
                 string(excerpt(&format!("{}: {e}", path.display()))),
             )]),
         }),
-        // Omit only on NotFound (older RGS binaries or before the first snapshot).
+        // Omit only on NotFound (older RGS binaries, feature disabled, or before the first snapshot).
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Some(object([(
             "error",
@@ -383,7 +386,20 @@ fn snapshot_stats_details(path: &Path) -> Option<JsonValue> {
     }
 }
 
-fn rgs_details(path: &Path, snapshot_stats: Option<&Path>, now: i64) -> Details {
+fn snapshot_stats_details(path: &Path) -> Option<JsonValue> {
+    read_stats_file(path, rgs_snapshot_stats)
+}
+
+fn utxo_check_stats_details(path: &Path) -> Option<JsonValue> {
+    read_stats_file(path, rgs_utxo_check_stats)
+}
+
+fn rgs_details(
+    path: &Path,
+    snapshot_stats: Option<&Path>,
+    utxo_check_stats: Option<&Path>,
+    now: i64,
+) -> Details {
     let mut facts = match update_time(path) {
         Ok(updated) => vec![
             ("update_time".to_owned(), JsonValue::Int(updated.into())),
@@ -396,6 +412,9 @@ fn rgs_details(path: &Path, snapshot_stats: Option<&Path>, now: i64) -> Details 
     };
     if let Some(stats) = snapshot_stats.and_then(snapshot_stats_details) {
         facts.push(("snapshot_stats".to_owned(), stats));
+    }
+    if let Some(utxo_stats) = utxo_check_stats.and_then(utxo_check_stats_details) {
+        facts.push(("utxo_check_stats".to_owned(), utxo_stats));
     }
     facts
 }
@@ -490,8 +509,14 @@ fn details(kind: &Kind) -> Details {
         Kind::Rgs {
             update_time,
             snapshot_stats,
+            utxo_check_stats,
             ..
-        } => rgs_details(update_time, snapshot_stats.as_deref(), unix_now()),
+        } => rgs_details(
+            update_time,
+            snapshot_stats.as_deref(),
+            utxo_check_stats.as_deref(),
+            unix_now(),
+        ),
         Kind::VssServer { pgbackrest } => vss_details(pgbackrest.as_deref()),
         Kind::LdkServer {
             cli, funding_coins, ..

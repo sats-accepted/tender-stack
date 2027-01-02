@@ -124,6 +124,10 @@ in
           pinned_nodes = nullable service.rgs.regtest.pruning.pinnedNodes.type;
           hysteresis_bps = nullable service.rgs.regtest.pruning.hysteresisBps.type;
           disable_grace_secs = nullable service.rgs.regtest.pruning.disableGraceSecs.type;
+          check_utxo_spentness = nullable types.bool;
+          utxo_recheck_secs = nullable service.rgs.regtest.pruning.utxoRecheckSecs.type;
+          utxo_exclusion_delay_blocks = nullable service.rgs.regtest.pruning.utxoExclusionDelayBlocks.type;
+          utxo_max_new_absent_pct = nullable service.rgs.regtest.pruning.utxoMaxNewAbsentPct.type;
         };
       };
     };
@@ -245,6 +249,10 @@ in
           || rgsPruning.pinned_nodes != null
           || rgsPruning.hysteresis_bps != null
           || rgsPruning.disable_grace_secs != null
+          || rgsPruning.check_utxo_spentness != null
+          || rgsPruning.utxo_recheck_secs != null
+          || rgsPruning.utxo_exclusion_delay_blocks != null
+          || rgsPruning.utxo_max_new_absent_pct != null
         );
       pruningOn = !isNode && network != "testnet4" && !rgsOff && rgsPruning != null && pruningEnable;
 

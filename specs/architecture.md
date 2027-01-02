@@ -596,14 +596,66 @@ graph selected by a pure two-stage filter for memory-bounded LDK/RGS clients.
   configure `0.bin` fallback in their own proxy before opting into a `3,600` s
   interval, enabling bounded symlinks, or rolling back to a `10,800` s binary.
 - **Threat model and publish-consistency residuals.**
-  - *UTXO spentness:* `rapid-gossip-sync-server` verifies channel funding against
-    historical blocks only and does not check whether the funding UTXO remains
-    unspent (`specs/upstream-evidence.md`). Honestly closed channels can occupy
-    pruned-set slots until stale (up to 14 days), and an attacker recycling funds
-    could rank inflated capacity if any configured peer relayed updates for spent
-    channels; `pinnedNodes` channels stay protected in the pinned tier and
-    `rgs-<net>` dials established public routing peers that prune spent channels
-    after 72 blocks (BOLT #7).
+  - *UTXO spentness:* By default, `rapid-gossip-sync-server` verifies channel
+    funding against historical blocks only (`specs/upstream-evidence.md`), so
+    honestly closed channels can occupy pruned-set slots until stale (up to 14
+    days) and recycled spent funds can compete for non-pinned slots if any
+    configured peer retains or relays updates for spent channels (LDK peers
+    retain spent channels until update staleness, `rust-lightning` `db69ec7d4`).
+    Setting `services.tender-stack.rgs.<net>.pruning.checkUtxoSpentness = true`
+    (default `false`; active when `pruning.enable = true`, requiring
+    `passthru.tender-stack.utxoSpentnessCheck = true`, and allowed while
+    `pruning.enable = false` so disabling pruning stays a one-line edit)
+    enables confirmed-only
+    BIP-64 `/rest/getutxos/` checking against the configured local or remote
+    `bitcoind` without `txindex`:
+    - *Endpoint scope and `candidate_channels`:* Only `/snapshot/v2/pruned`
+      excludes `Excluded` channels; `/snapshot/v2` stays unfiltered.
+      `snapshot_stats.json.candidate_channels` and `candidate_nodes` remain
+      pre-filter counts so existing alerts do not step down when enabling the
+      check, while pruning eviction warnings compare `kept_channels` against the
+      post-filter eligible count.
+    - *72-block splice grace and `txid` refresh:* Channels newly observed
+      absent stay eligible in `Absent` until freshly observed absent across at
+      least `utxoExclusionDelayBlocks` (default `72`, matching BOLT #7 and
+      `rust-lightning` `db69ec7d4`'s `splice_locked` propagation rationale) and
+      re-verified by re-fetching the funding block for the same `txid` (a
+      changed `txid` resets to `Unchecked`). Promotion compares
+      `last_checked_height - first_absent_height`, never pre-flight tip height,
+      so an outage cannot age an `Absent` row into exclusion.
+    - *Cold backfill cost and Core HTTP limits:* One-time cold backfill on
+      mainnet reads roughly 22.5 to 30 GB of raw blocks (inferred estimate,
+      bounded at 2,000 blocks and 60 s per cycle). RGS opens one persistent
+      HTTP/1.1 keep-alive connection per cycle against Bitcoin Core's shared
+      default limits (`-rpcmaxconnections=16`, `-rpcthreads=16`); at 16 active
+      connections Core stops polling listening sockets in `GenerateWaitSockets`,
+      stalling new clients in the kernel backlog instead of returning HTTP
+      `503`.
+    - *Keep-alive desync invariant:* BIP-64 `.bin` responses do not echo the
+      queried outpoints, so RGS drops the TCP socket immediately on any timeout,
+      EOF, `Connection: close`, or incomplete or malformed response and never
+      reuses it for a later batch.
+    - *Cached-grace degradation and mass-spend breaker:* On preflight or genesis
+      failures, sweep errors, backfill or refresh transport errors, or a
+      mass-spend breaker trip, RGS keeps cached `Excluded` rows excluded, keeps
+      unverified channels eligible, sets `utxo_check_degraded = true`, and
+      continues publishing snapshots so `rgs-<net>-freshness-check` is
+      unaffected. Per-block `/rest/block/` 404, 500, or timeout errors do not
+      set `utxo_check_degraded`; they only back off `backfill_attempts`
+      (visible via `utxo_needs_backfill_channels`). When a sweep sees more than
+      10 and more than `utxoMaxNewAbsentPct` (default `5`, range `1` to `100`)
+      percent of eligible channels newly absent, it persists only first-time
+      `Unchecked -> Unspent` transitions, skips `txid` refresh, and sets
+      `utxo_mass_spend_breaker_tripped = true`. Setting `utxoMaxNewAbsentPct = 100`
+      disables the percentage breaker; to release a genuine wave, confirm the
+      `bitcoind` endpoint and chain, set `100` until backfill drains and one
+      `utxoRecheckSecs` window elapses, then restore `5`.
+    - *Zero-burst rollback:* UTXO state lives in a separate lazy
+      `rgs_channel_utxo_state` table and separate
+      `symlinks/utxo_check_stats.json`, leaving `SCHEMA_VERSION = 17` and the
+      24-field `symlinks/snapshot_stats.json` untouched. Rolling back to
+      `e0152f7` causes no schema migration, no wipe, and no `force_restamp_all`
+      full-delta resend.
   - *Pinned-node spam:* public channels opened to a pinned node bypass
     `minCapacitySats` and elevate their counterparty into the 1-hop
     pinned-neighbour priority tier; LSP nodes bound this via inbound channel
@@ -806,7 +858,10 @@ network before starting any `vss-server-<net>`.
   `/snapshot/v2/pruned/<timestamp>` to `v2/pruned/<timestamp>.bin` with fallback
   to `v2/pruned/0.bin` (returning `404` when `v2/pruned/0.bin` is absent);
   `snapshot_stats.json` holds non-sensitive aggregate counts only (zero secrets,
-  pubkeys, or IPs).
+  pubkeys, or IPs). `utxo_check_stats.json` (written only when
+  `pruning.checkUtxoSpentness = true` on a dual-endpoint cycle) likewise holds
+  non-sensitive aggregate counts only and leaves `rgs-<net>-freshness-check`
+  unaffected while degraded.
 - **Proxy (`nix/proxy/module.nix`).** `proxy_request_buffering off` keeps large
   VSS bodies off disk, so large unauthenticated POSTs race between HTTP `401`
   and nginx `502` (`EPIPE`). Bodies over `maxRequestBodySize` return HTTP `413`.

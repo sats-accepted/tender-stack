@@ -56,6 +56,7 @@ pub enum Kind {
         update_time: PathBuf,
         max_age_secs: Option<u64>,
         snapshot_stats: Option<PathBuf>,
+        utxo_check_stats: Option<PathBuf>,
     },
     VssServer {
         pgbackrest: Option<PathBuf>,
@@ -176,6 +177,7 @@ fn daemon(entry: &JsonValue, at: &str) -> Result<Daemon, FieldError> {
             update_time: path(entry, at, "update_time")?,
             max_age_secs: optional_u64(entry, at, "max_age_secs")?,
             snapshot_stats: optional_text(entry, at, "snapshot_stats")?.map(PathBuf::from),
+            utxo_check_stats: optional_text(entry, at, "utxo_check_stats")?.map(PathBuf::from),
         },
         "vss-server" => Kind::VssServer {
             pgbackrest: match entry.get("pgbackrest") {

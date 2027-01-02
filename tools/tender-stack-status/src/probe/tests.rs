@@ -167,8 +167,8 @@ fn rgs_reports_the_update_time_and_its_age() {
             ("age_seconds".to_owned(), JsonValue::Int(age)),
         ]
     };
-    assert_eq!(rgs_details(&path, None, 160), expected(60));
-    assert_eq!(rgs_details(&path, None, 90), expected(-10));
+    assert_eq!(rgs_details(&path, None, None, 160), expected(60));
+    assert_eq!(rgs_details(&path, None, None, 90), expected(-10));
     std::fs::write(&path, "later").unwrap();
     assert_eq!(
         update_time(&path),
@@ -257,11 +257,54 @@ fn rgs_snapshot_stats_omits_not_found_and_reports_parse_and_io_errors() {
         }"#,
     );
     let update = temp_file("stats-update-time", "105\n");
-    let facts = rgs_details(&update, Some(&valid), 120);
+    let facts = rgs_details(&update, Some(&valid), Some(&missing), 120);
     assert_eq!(facts.len(), 3);
     assert_eq!(facts[2].0, "snapshot_stats");
     assert_eq!(facts[2].1.get("kept_channels"), Some(&JsonValue::Int(8)));
     assert_eq!(facts[2].1.get("pinned_channels"), Some(&JsonValue::Int(2)));
+
+    let utxo_bad = temp_file("bad-utxo-stats.json", "{not-json");
+    let utxo_err = utxo_check_stats_details(&utxo_bad).unwrap();
+    assert!(
+        utxo_err
+            .get("error")
+            .and_then(JsonValue::as_str)
+            .is_some_and(|m| m.contains("bad-utxo-stats.json")),
+        "{utxo_err:?}"
+    );
+    std::fs::remove_file(&utxo_bad).unwrap();
+
+    let utxo_valid = temp_file(
+        "good-utxo-stats.json",
+        r#"{
+          "reference_timestamp": 100,
+          "utxo_check_enabled": true,
+          "utxo_check_degraded": false,
+          "utxo_mass_spend_breaker_tripped": false,
+          "utxo_breaker_observed_absent": 0,
+          "utxo_excluded_channels": 1,
+          "utxo_absent_grace_channels": 2,
+          "utxo_unchecked_channels": 0,
+          "utxo_needs_backfill_channels": 3,
+          "utxo_requests": 4,
+          "utxo_backfill_blocks": 5,
+          "utxo_txid_refresh_blocks": 1,
+          "utxo_check_duration_ms": 1234,
+          "utxo_last_tip_height": 110
+        }"#,
+    );
+    let utxo_facts = rgs_details(&update, Some(&valid), Some(&utxo_valid), 120);
+    assert_eq!(utxo_facts.len(), 4);
+    assert_eq!(utxo_facts[3].0, "utxo_check_stats");
+    assert_eq!(
+        utxo_facts[3].1.get("utxo_excluded_channels"),
+        Some(&JsonValue::Int(1))
+    );
+    assert_eq!(
+        utxo_facts[3].1.get("utxo_check_duration_ms"),
+        Some(&JsonValue::Int(1234))
+    );
+    std::fs::remove_file(&utxo_valid).unwrap();
     std::fs::remove_file(&valid).unwrap();
     std::fs::remove_file(&update).unwrap();
 }
@@ -316,6 +359,7 @@ fn collect_reads_the_timer_first_and_asks_only_healthy_services() {
                     update_time: "/nonexistent".into(),
                     max_age_secs: None,
                     snapshot_stats: Some("/nonexistent-stats".into()),
+                    utxo_check_stats: Some("/nonexistent-utxo-stats".into()),
                 },
             ),
         ],

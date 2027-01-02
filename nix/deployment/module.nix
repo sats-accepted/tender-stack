@@ -323,6 +323,10 @@ in
               pinnedNodes = setIf hasP (p.pinned_nodes or null);
               hysteresisBps = setIf hasP (p.hysteresis_bps or null);
               disableGraceSecs = setIf hasP (p.disable_grace_secs or null);
+              checkUtxoSpentness = setIf hasP (p.check_utxo_spentness or null);
+              utxoRecheckSecs = setIf hasP (p.utxo_recheck_secs or null);
+              utxoExclusionDelayBlocks = setIf hasP (p.utxo_exclusion_delay_blocks or null);
+              utxoMaxNewAbsentPct = setIf hasP (p.utxo_max_new_absent_pct or null);
             };
           };
       };

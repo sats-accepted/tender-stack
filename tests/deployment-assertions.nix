@@ -1550,9 +1550,129 @@ let
             pinnedNodes = [ pk1 ];
             hysteresisBps = 1500;
             disableGraceSecs = 3600;
+            checkUtxoSpentness = false;
+            utxoRecheckSecs = 21600;
+            utxoExclusionDelayBlocks = 72;
+            utxoMaxNewAbsentPct = 5;
           };
           hostOverrideVal = 12000;
         };
+    };
+
+    testRgsUtxoSpentnessTable = {
+      expr =
+        let
+          enabledCfg = evalToml (
+            wallet "mutinynet"
+            + ''
+              [wallet_backend.rgs.pruning]
+              check_utxo_spentness = true
+              utxo_recheck_secs = 0
+              utxo_exclusion_delay_blocks = 2
+              utxo_max_new_absent_pct = 100
+            ''
+          ) { };
+          hostOverride = evalToml (
+            wallet "mutinynet"
+            + ''
+              [wallet_backend.rgs.pruning]
+              check_utxo_spentness = true
+            ''
+          ) { services.tender-stack.rgs.mutinynet.pruning.checkUtxoSpentness = false; };
+        in
+        {
+          enabledFailing = failing enabledCfg;
+          inherit (enabledCfg.services.tender-stack.rgs.mutinynet.pruning)
+            checkUtxoSpentness
+            utxoRecheckSecs
+            utxoExclusionDelayBlocks
+            utxoMaxNewAbsentPct
+            ;
+          env = lib.filterAttrs (
+            k: _:
+            builtins.elem k [
+              "RAPID_GOSSIP_SYNC_SERVER_PRUNE_CHECK_UTXO_SPENTNESS"
+              "RAPID_GOSSIP_SYNC_SERVER_UTXO_RECHECK_SECS"
+              "RAPID_GOSSIP_SYNC_SERVER_UTXO_EXCLUSION_DELAY_BLOCKS"
+              "RAPID_GOSSIP_SYNC_SERVER_UTXO_MAX_NEW_ABSENT_PCT"
+            ]
+          ) enabledCfg.systemd.services.rgs-mutinynet.environment;
+          hostOverrideVal = hostOverride.services.tender-stack.rgs.mutinynet.pruning.checkUtxoSpentness;
+          pruningOff = evalToml (
+            wallet "mutinynet"
+            + ''
+              [wallet_backend.rgs.pruning]
+              enable = false
+              check_utxo_spentness = true
+            ''
+          ) { };
+          pruningOffFailing = failing pruningOff;
+          pruningOffEnv = lib.filterAttrs (
+            k: _:
+            builtins.elem k [
+              "RAPID_GOSSIP_SYNC_SERVER_PRUNE_CHECK_UTXO_SPENTNESS"
+              "RAPID_GOSSIP_SYNC_SERVER_UTXO_RECHECK_SECS"
+              "RAPID_GOSSIP_SYNC_SERVER_UTXO_EXCLUSION_DELAY_BLOCKS"
+              "RAPID_GOSSIP_SYNC_SERVER_UTXO_MAX_NEW_ABSENT_PCT"
+            ]
+          ) pruningOff.systemd.services.rgs-mutinynet.environment;
+          regtestOmittedEnableFailing = failing (
+            evalToml (
+              wallet "regtest"
+              + "[wallet_backend.rgs]\nenable = true\n"
+              + peers
+              + "[wallet_backend.rgs.pruning]\ncheck_utxo_spentness = true\n"
+            ) { }
+          );
+          testnet4Failing = failing (
+            evalToml (wallet "testnet4" + "[wallet_backend.rgs.pruning]\ncheck_utxo_spentness = true\n") { }
+          );
+          rgsOffFailing = failing (
+            evalToml (
+              wallet "mutinynet"
+              + "[wallet_backend.rgs]\nenable = false\n[wallet_backend.rgs.pruning]\ncheck_utxo_spentness = true\n"
+            ) { }
+          );
+          invalidTypes =
+            map (line: accepts (wallet "mutinynet" + "[wallet_backend.rgs.pruning]\n${line}\n"))
+              [
+                "check_utxo_spentness = \"true\""
+                "utxo_recheck_secs = -1"
+                "utxo_exclusion_delay_blocks = 0"
+                "utxo_max_new_absent_pct = 0"
+                "utxo_max_new_absent_pct = 101"
+              ];
+        };
+      expected = {
+        enabledFailing = [ ];
+        checkUtxoSpentness = true;
+        utxoRecheckSecs = 0;
+        utxoExclusionDelayBlocks = 2;
+        utxoMaxNewAbsentPct = 100;
+        env = {
+          RAPID_GOSSIP_SYNC_SERVER_PRUNE_CHECK_UTXO_SPENTNESS = "true";
+          RAPID_GOSSIP_SYNC_SERVER_UTXO_RECHECK_SECS = "0";
+          RAPID_GOSSIP_SYNC_SERVER_UTXO_EXCLUSION_DELAY_BLOCKS = "2";
+          RAPID_GOSSIP_SYNC_SERVER_UTXO_MAX_NEW_ABSENT_PCT = "100";
+        };
+        hostOverrideVal = false;
+        pruningOffFailing = [ ];
+        pruningOffEnv = { };
+        regtestOmittedEnableFailing = [
+          "tender-stack.toml: wallet_backend.rgs.pruning options are set on regtest, where pruning defaults off: set wallet_backend.rgs.pruning.enable = true to activate them, set enable = false explicitly, or remove [wallet_backend.rgs.pruning]."
+        ];
+        testnet4Failing = [ (testnet4Rgs "[wallet_backend.rgs.pruning]") ];
+        rgsOffFailing = [
+          "tender-stack.toml: [wallet_backend.rgs.pruning] is set while RGS is off: set wallet_backend.rgs.enable = true, or remove [wallet_backend.rgs.pruning]."
+        ];
+        invalidTypes = [
+          false
+          false
+          false
+          false
+          false
+        ];
+      };
     };
 
     testRgsSnapshotInterval = {

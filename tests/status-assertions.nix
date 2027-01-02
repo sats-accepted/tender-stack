@@ -205,6 +205,7 @@ let
                 "update_time"
                 "max_age_secs"
                 "snapshot_stats"
+                "utxo_check_stats"
                 "funding_coins"
               ] (lib.attrNames d)
             )
@@ -234,6 +235,7 @@ let
         "rgs.max_age_secs" = 14400;
         "rgs.hourly_max_age_secs" = 7200;
         "rgs.snapshot_stats" = "/var/lib/rgs-mutinynet/symlinks/snapshot_stats.json";
+        "rgs.utxo_check_stats" = "/var/lib/rgs-mutinynet/symlinks/utxo_check_stats.json";
         "ldk-server.cli" = "/run/current-system/sw/bin/ldk-server-cli-mutinynet";
         "ldk-server.funding_coins" = false;
       };

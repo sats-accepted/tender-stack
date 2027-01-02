@@ -36,7 +36,7 @@ let
   hardening = import ../hardening.nix;
   restartSec = 30;
 
-  # testnet4 is omitted: pinned rgs (e0152f7 src/config.rs:44-54) panics on "testnet4".
+  # testnet4 is omitted: pinned rgs (9fbacc1 src/config.rs:44-54) panics on "testnet4".
   networks = {
     mainnet = {
       rgsNetwork = "bitcoin";
@@ -272,7 +272,7 @@ in
         type = types.package;
         default = config.services.tender-stack.internal.packages.rapid-gossip-sync-server;
         defaultText = literalMD "this flake's `packages.rapid-gossip-sync-server`, or built from `pkgs` when `services.tender-stack.useVersionLockedPkgs` is false";
-        description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), the cached-graph restart catch-up fix (7958856), stable-criteria snapshot pruning (f9fa15d), dual unpruned/pruned v2 endpoints with rename-aside swap recovery (997269e), and configurable interval/granularity, optional v1 suppression, bounded symlinks, and a 3-hour day-5k reminder window (e0152f7).";
+        description = "RGS for ${name}, run as its `bin/rapid-gossip-sync-server`. The default carries upstream PR #109 (5e9bf58), the cached-graph restart catch-up fix (7958856), stable-criteria snapshot pruning (f9fa15d), dual unpruned/pruned v2 endpoints with rename-aside swap recovery (997269e), configurable interval/granularity, optional v1 suppression, bounded symlinks, and a 3-hour day-5k reminder window (e0152f7), and optional `/rest/getutxos/` spentness checking for pruned snapshots (9fbacc1).";
       };
 
       peers =
@@ -325,6 +325,30 @@ in
           type = types.ints.unsigned;
           default = 86400;
           description = "Seconds an incumbent channel disabled in both directions keeps active priority before being demoted behind active channels during pruning. Defaults to `86400` (24 hours).";
+        };
+
+        checkUtxoSpentness = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Check whether candidate funding outpoints remain unspent via `bitcoind` confirmed-only BIP-64 `/rest/getutxos/` before building `/snapshot/v2/pruned` (active only when `pruning.enable = true`, requiring `passthru.tender-stack.utxoSpentnessCheck = true`; may stay `true` with `pruning.enable = false` so disabling pruning stays a one-line edit; `/snapshot/v2` stays unfiltered). No `txindex` is required. Cold backfill reads roughly 22.5 to 30 GB of raw blocks once on mainnet (bounded at 2,000 blocks and 60 s per cycle), sharing Bitcoin Core's 16-connection / 16-thread HTTP server limit over one keep-alive connection per cycle. RGS sets `utxo_check_degraded` on preflight or genesis failures, sweep errors, backfill or refresh transport errors, or a mass-spend breaker trip (keeping cached exclusions and unverified channels eligible); per-block `/rest/block/` 404, 500, or timeout errors only back off `backfill_attempts` (visible via `utxo_needs_backfill_channels`). Defaults to `false`.";
+        };
+
+        utxoRecheckSecs = mkOption {
+          type = types.ints.unsigned;
+          default = 21600;
+          description = "Seconds before re-checking `Unspent` or `Excluded` channel funding outputs when `pruning.checkUtxoSpentness` is true (`0` re-checks on every tip-hash change). Defaults to `21600` (6 hours).";
+        };
+
+        utxoExclusionDelayBlocks = mkOption {
+          type = types.ints.positive;
+          default = 72;
+          description = "Confirmed blocks a channel funding output must remain freshly observed absent before `txid` refresh and exclusion from `/snapshot/v2/pruned` (at least `1`). Defaults to `72` to match BOLT #7 and give live spliced channels time to propagate `splice_locked` and new announcements.";
+        };
+
+        utxoMaxNewAbsentPct = mkOption {
+          type = types.ints.between 1 100;
+          default = 5;
+          description = "Maximum percentage (`1` to `100`) of eligible channels newly observed absent in one sweep (once more than 10 are newly absent) before the mass-spend breaker withholds new absences and `txid` refreshes for that cycle. Setting `100` disables the percentage breaker. To release a genuine wave exceeding the cap, confirm the `bitcoind` endpoint and chain, set `100` until the backfill backlog drains and one `utxoRecheckSecs` window elapses, then restore `5`. Defaults to `5`.";
         };
       };
 
@@ -453,6 +477,12 @@ in
               }
               // optionalAttrs (p.pinnedNodes != [ ]) {
                 RAPID_GOSSIP_SYNC_SERVER_PRUNE_PINNED_NODES = concatStringsSep "," p.pinnedNodes;
+              }
+              // optionalAttrs p.checkUtxoSpentness {
+                RAPID_GOSSIP_SYNC_SERVER_PRUNE_CHECK_UTXO_SPENTNESS = "true";
+                RAPID_GOSSIP_SYNC_SERVER_UTXO_RECHECK_SECS = toString p.utxoRecheckSecs;
+                RAPID_GOSSIP_SYNC_SERVER_UTXO_EXCLUSION_DELAY_BLOCKS = toString p.utxoExclusionDelayBlocks;
+                RAPID_GOSSIP_SYNC_SERVER_UTXO_MAX_NEW_ABSENT_PCT = toString p.utxoMaxNewAbsentPct;
               }
             );
           serviceConfig = hardening // {
@@ -629,6 +659,13 @@ in
           {
             assertion = !p.enable || builtins.length p.pinnedNodes == builtins.length uniquePinned;
             message = "services.tender-stack.rgs.${name}.pruning.pinnedNodes contains duplicate public keys: keep each node public key at most once.";
+          }
+          {
+            assertion =
+              !p.enable
+              || !p.checkUtxoSpentness
+              || ((cfg.${name}.package.tender-stack.utxoSpentnessCheck or false) == true);
+            message = "services.tender-stack.rgs.${name}.package does not support UTXO spentness checking (requires passthru.tender-stack.utxoSpentnessCheck): use this flake's rapid-gossip-sync-server package, or set services.tender-stack.rgs.${name}.pruning.checkUtxoSpentness = false.";
           }
         ]
       ) (attrNames enabled)
