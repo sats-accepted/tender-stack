@@ -65,10 +65,14 @@ flake check, package, and devShell for the current system in parallel via
 `nix-fast-build` (bounded memory and concurrency; extra flags forward to
 `nix-fast-build`). `just test-vm <name>` runs a single NixOS VM test while
 iterating, and `just test-vms` runs every NixOS VM test in parallel via
-`nix-fast-build`. `just check` and `just test-vms` on the final branch commit
-together are the merge gate. `just warm` pins GC roots under `.gcroots/` for
-the devShell and crane dependency closures so Nix GC keeps them warm.
-`just cve-scan` scans a
+`nix-fast-build`. The local merge gate is `just check` plus targeted
+`just test-vm <name>` runs for affected tests; GitHub Actions covers the full
+38-VM matrix across 6 KVM shards in `.github/workflows/nixos-tests.yml`.
+Reserve full local `just test-vms` runs for cross-cutting flake, module, or
+NixOS-version bumps, and skip VM re-runs for doc-, comment-, or
+commit-message-only edits once the code tree has passed. `just warm` pins GC
+roots under `.gcroots/` for the devShell and crane dependency closures so Nix
+GC keeps them warm. `just cve-scan` scans a
 representative host closure with `vulnix`, and `just cargo-audit` audits
 `tools/Cargo.lock` and every shipped Rust service `Cargo.lock` with
 `cargo-audit`. Use `nix develop -c <command>` if not already in the dev shell.
