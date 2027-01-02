@@ -126,6 +126,7 @@ fn full() -> Report {
                 )],
             ),
         ],
+        wireguard_routes: None,
     }
 }
 
@@ -236,6 +237,7 @@ fn a_fact_not_read_has_no_series() {
                 )],
             ),
         ],
+        wireguard_routes: None,
     };
     assert_eq!(
         samples(&render(&report, 1)),
@@ -258,6 +260,7 @@ fn a_family_is_declared_once_ahead_of_all_its_networks() {
             "esplora",
             &[("a", r#"{"tip_height": 1}"#), ("b", r#"{"tip_height": 2}"#)],
         )],
+        wireguard_routes: None,
     };
     let metrics = render(&report, 1);
     let (_, esplora) = metrics
@@ -278,6 +281,7 @@ fn label_values_are_escaped() {
         units: vec![unit("a\\b\"c\nd", None, None)],
         checks: Vec::new(),
         services: Vec::new(),
+        wireguard_routes: None,
     };
     assert_eq!(
         samples(&render(&report, 1))[2],

@@ -651,6 +651,7 @@ fn the_table_warns_when_rgs_utxo_check_degrades_or_breaker_trips() {
                 )],
             )],
         }],
+        wireguard_routes: None,
     };
     assert!(table(&make(true, false, 0)).contains(
         "\nrgs regtest warning: UTXO spentness check degraded; see journalctl -u rgs-regtest"
@@ -662,6 +663,77 @@ fn the_table_warns_when_rgs_utxo_check_degrades_or_breaker_trips() {
         "\nrgs regtest warning: UTXO spentness check degraded (mass-spend breaker tripped, observed_absent=15); inspect journalctl -u rgs-regtest and utxo_max_new_absent_pct"
     ));
     assert!(!table(&make(false, false, 0)).contains("warning:"));
+}
+
+#[test]
+fn route_overlap_warnings_and_errors_keep_health_and_readiness_true() {
+    let overlap = RouteOverlap {
+        unit: "tender-stack-relay-wg.service".into(),
+        interface: "wg-relay".into(),
+        label: "tunnel address".into(),
+        address: std::net::Ipv4Addr::new(10, 100, 0, 1),
+        route_dev: Some("lan0".into()),
+        kind: crate::routes::OverlapKind::OnLinkSubnet {
+            prefix: "10.100.0.0/24".into(),
+        },
+        options: "services.tender-stack.relay.tunnel.address".into(),
+    };
+    let rep = Report {
+        units: Vec::new(),
+        checks: Vec::new(),
+        services: Vec::new(),
+        wireguard_routes: Some(Ok(vec![overlap])),
+    };
+    assert!(rep.healthy());
+    assert!(rep.ready());
+    let expected_warning = "route warning: tender-stack-relay-wg.service (wg-relay): tunnel address 10.100.0.1 overlaps existing on-link route 10.100.0.0/24 on lan0; change services.tender-stack.relay.tunnel.address and rebuild.";
+    assert!(table(&rep).contains(expected_warning), "{}", table(&rep));
+    assert!(
+        table_ready(&rep).contains(expected_warning),
+        "{}",
+        table_ready(&rep)
+    );
+    let parsed = json(&render_json(&rep));
+    assert_eq!(parsed.get("healthy"), Some(&JsonValue::Bool(true)));
+    assert_eq!(parsed.get("ready"), Some(&JsonValue::Bool(true)));
+    let overlaps = parsed
+        .get("route_overlaps")
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    assert_eq!(overlaps.len(), 1);
+    assert_eq!(
+        overlaps[0].get("route_dst").and_then(JsonValue::as_str),
+        Some("10.100.0.0/24")
+    );
+    assert_eq!(
+        overlaps[0].get("route_dev").and_then(JsonValue::as_str),
+        Some("lan0")
+    );
+
+    let failed = Report {
+        units: Vec::new(),
+        checks: Vec::new(),
+        services: Vec::new(),
+        wireguard_routes: Some(Err(ProbeError::Spawn {
+            tool: "ip".into(),
+            cause: "missing".into(),
+        })),
+    };
+    assert!(failed.healthy());
+    assert!(failed.ready());
+    assert!(
+        table(&failed).contains(
+            "route warning: failed to check WireGuard route overlaps: ip: missing; run ip -4 route show to inspect routes manually."
+        )
+    );
+    let failed_json = json(&render_json(&failed));
+    assert_eq!(failed_json.get("route_overlaps"), Some(&JsonValue::Null));
+    assert_eq!(
+        failed_json
+            .get("route_overlaps_error")
+            .and_then(JsonValue::as_str),
+        Some("ip: missing")
+    );
 }
 
 fn report() -> Report {
@@ -713,6 +785,7 @@ fn report() -> Report {
                 networks: vec![("regtest".into(), Vec::new())],
             },
         ],
+        wireguard_routes: None,
     }
 }
 
@@ -800,6 +873,7 @@ fn an_empty_report_is_healthy() {
         units: Vec::new(),
         checks: Vec::new(),
         services: Vec::new(),
+        wireguard_routes: None,
     };
     assert_eq!(
         render_json(&empty),
@@ -956,6 +1030,7 @@ fn synced_full_stack_report() -> Report {
                 networks: vec![("mutinynet".into(), Vec::new())],
             },
         ],
+        wireguard_routes: None,
     }
 }
 

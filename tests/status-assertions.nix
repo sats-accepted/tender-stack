@@ -144,7 +144,14 @@ let
           relayManifest = manifestOf {
             services.tender-stack = {
               status.enable = true;
-              relay.enable = true;
+              relay = {
+                enable = true;
+                tunnels.origin = {
+                  publicKey = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=";
+                  address = "10.100.0.2";
+                  sniNames = [ "esplora.example.test" ];
+                };
+              };
             };
           };
           clientManifest = manifestOf {
@@ -161,8 +168,14 @@ let
         {
           relayDaemons = services (map (d: d.unit) relayManifest.daemons);
           relayChecks = relayManifest.checks;
+          relayHasIp = relayManifest.tools ? ip;
+          relayWireguardAddrs = map (a: a.address) (lib.head relayManifest.wireguard_tunnels).addresses;
           clientDaemons = services (map (d: d.unit) clientManifest.daemons);
           clientChecks = clientManifest.checks;
+          clientHasIp = clientManifest.tools ? ip;
+          clientWireguardAddrs = map (a: a.address) (lib.head clientManifest.wireguard_tunnels).addresses;
+          noRelayHasWireguard = everything ? wireguard_tunnels;
+          noRelayHasIp = everything.tools ? ip;
         };
       expected = {
         relayDaemons = [
@@ -170,8 +183,20 @@ let
           "tender-stack-relay-wg"
         ];
         relayChecks = [ ];
+        relayHasIp = true;
+        relayWireguardAddrs = [
+          "10.100.0.1"
+          "10.100.0.2"
+        ];
         clientDaemons = [ "tender-stack-relay-client-wg" ];
         clientChecks = pairs [ "tender-stack-relay-client-check" ];
+        clientHasIp = true;
+        clientWireguardAddrs = [
+          "10.100.0.2"
+          "10.100.0.1"
+        ];
+        noRelayHasWireguard = false;
+        noRelayHasIp = false;
       };
     };
     testOptionalUnitsLeftOut = {

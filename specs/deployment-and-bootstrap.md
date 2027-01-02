@@ -158,7 +158,10 @@ Cross-key rules enforced at evaluation:
   and per-network client-facing `pairing` endpoints (Esplora, VSS, RGS,
   pruned RGS when pruning is enabled, LDK Server address, and
   `lsps2_token_required`, preferring enabled proxy HTTPS domains over direct
-  `http://` targets).
+  `http://` targets). When `relay` or `relay-client` is enabled, it also adds
+  optional `tools.ip` and `wireguard_tunnels` (interface name plus local and
+  peer tunnel IPv4 addresses with their NixOS option hints), omitted on hosts
+  without either tunnel module.
 - `/etc/tender-stack/bootstrap.json` is written when `configFile` is set. It reads
   `node.alias`, LSPS2 terms, and each peer's `announce` from resolved node
   options so host Nix overrides win (unset `announce` defaults to true when
@@ -272,7 +275,19 @@ with `--check`, `--prometheus`, and `--pairing` (exit 2). Text output under
 `--ready` appends `readiness: ready` or `readiness: not ready` followed by one
 bullet per blocking reason; `--json` always includes `"ready"` (`true`/`false`)
 and `"not_ready"` (an array of `{subject, code, detail}` objects) alongside
-`"healthy"`, `"units"`, `"checks"`, and `"services"`.
+`"healthy"`, `"units"`, `"checks"`, and `"services"`. When
+`wireguard_tunnels` is present in the manifest, `tender-stack status` probes
+`ip -4 -j route show` (table `main`) and `ip -4 -j route show table local`
+without failing `--check` or `--ready`, ignoring the configured WireGuard
+interface, gateway-backed routes to another next hop, gateway-less `default`
+or split-default routes, and non-unicast aggregates shorter than `/32` (only
+tables `main` and `local` are queried, not custom policy-routing tables). It
+appends a `route warning:` line in text output (including `--ready`) for each
+non-WireGuard on-link subnet, local-address, gateway-match, or `/32`
+non-unicast collision (or probe failure), and adds `"route_overlaps"` (an
+array, or `null` with `"route_overlaps_error"` when probing fails) in
+`--json`. Hosts without `wireguard_tunnels` skip `ip` and omit those JSON
+keys.
 
 Readiness rules for healthy daemons:
 

@@ -12,7 +12,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tender_stack_core::json::JsonValue;
 
-use crate::manifest::{Check, Daemon, Kind, Manifest, Tools};
+use crate::manifest::{Check, Daemon, Kind, Manifest, Tools, WireguardCheck};
+use crate::routes::classify_overlaps;
 use crate::verdict::{
     CheckStatus, Details, HttpFailure, Networks, ProbeError, Report, Shown, TIMEOUT_SECS,
     UnitStatus, bitcoind_chain, check_verdict, daemon_reason, error_value, excerpt, last_backup,
@@ -579,6 +580,15 @@ fn services(daemons: &[Daemon], units: &[UnitStatus], checks: &[CheckStatus]) ->
     services
 }
 
+fn wireguard_route_overlaps(
+    check: &WireguardCheck,
+) -> Result<Vec<crate::routes::RouteOverlap>, ProbeError> {
+    let main_routes = run_json(&check.ip, &["-4", "-j", "route", "show"])?;
+    let local_routes = run_json(&check.ip, &["-4", "-j", "route", "show", "table", "local"])?;
+    classify_overlaps(&check.tunnels, &main_routes, &local_routes)
+        .map_err(|cause| ProbeError::RouteTable { cause })
+}
+
 pub fn collect(manifest: &Manifest) -> Report {
     let tools = &manifest.tools;
     let units: Vec<UnitStatus> = manifest
@@ -592,10 +602,12 @@ pub fn collect(manifest: &Manifest) -> Report {
         .map(|c| check_status(tools, c))
         .collect();
     let services = services(&manifest.daemons, &units, &checks);
+    let wireguard_routes = manifest.wireguard.as_ref().map(wireguard_route_overlaps);
     Report {
         units,
         checks,
         services,
+        wireguard_routes,
     }
 }
 

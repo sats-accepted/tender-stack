@@ -368,6 +368,7 @@ fn collect_reads_the_timer_first_and_asks_only_healthy_services() {
             timer: "f.timer".into(),
         }],
         pairing: vec![],
+        wireguard: None,
     });
     let asked: Vec<String> = std::fs::read_to_string(&log)
         .unwrap()
@@ -393,4 +394,53 @@ fn collect_reads_the_timer_first_and_asks_only_healthy_services() {
     let rgs = &report.services[1].networks[0].1;
     assert_eq!(rgs[0].0, "error");
     assert_eq!(rgs[1], ("freshness_result".into(), string("success")));
+}
+
+fn copy_exec(name: &str, script: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let source = temp_file(&format!("{name}.sh"), script);
+    let path = source.with_extension("");
+    let copied = Command::new("cp").arg(&source).arg(&path).status().unwrap();
+    assert!(copied.success());
+    std::fs::remove_file(source).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[test]
+fn wireguard_route_overlaps_reports_exit_and_malformed_json() {
+    let check_for = |ip| WireguardCheck {
+        ip,
+        tunnels: vec![crate::manifest::WireguardTunnel {
+            unit: "tender-stack-relay-wg.service".into(),
+            interface: "wg-relay".into(),
+            addresses: vec![crate::manifest::TunnelAddress {
+                label: "tunnel address".into(),
+                address: std::net::Ipv4Addr::new(10, 100, 0, 1),
+                options: "services.tender-stack.relay.tunnel.address".into(),
+            }],
+        }],
+    };
+
+    let failing_ip = copy_exec("ip-fail", "#!/bin/sh\necho 'netlink denied' >&2\nexit 2\n");
+    let expected_fail_tool = tool_name(&failing_ip);
+    let err = wireguard_route_overlaps(&check_for(failing_ip.clone())).unwrap_err();
+    std::fs::remove_file(&failing_ip).unwrap();
+    assert_eq!(
+        err,
+        ProbeError::Exit {
+            tool: expected_fail_tool,
+            code: 2,
+            stderr: "netlink denied".into(),
+        }
+    );
+
+    let bad_json_ip = copy_exec("ip-bad-json", "#!/bin/sh\necho 'not-json'\n");
+    let expected_bad_tool = tool_name(&bad_json_ip);
+    let err = wireguard_route_overlaps(&check_for(bad_json_ip.clone())).unwrap_err();
+    std::fs::remove_file(&bad_json_ip).unwrap();
+    assert!(
+        matches!(err, ProbeError::NotJson { ref tool, .. } if tool == &expected_bad_tool),
+        "{err:?}"
+    );
 }

@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::io;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 use tender_stack_core::json::{JsonValue, ParseError};
@@ -12,6 +13,27 @@ pub struct Manifest {
     pub daemons: Vec<Daemon>,
     pub checks: Vec<Check>,
     pub pairing: Vec<PairingEntry>,
+    pub wireguard: Option<WireguardCheck>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WireguardCheck {
+    pub ip: PathBuf,
+    pub tunnels: Vec<WireguardTunnel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WireguardTunnel {
+    pub unit: String,
+    pub interface: String,
+    pub addresses: Vec<TunnelAddress>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TunnelAddress {
+    pub label: String,
+    pub address: Ipv4Addr,
+    pub options: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,8 +273,57 @@ fn check(entry: &JsonValue, at: &str) -> Result<Check, FieldError> {
     })
 }
 
+fn tunnel_address(entry: &JsonValue, at: &str) -> Result<TunnelAddress, FieldError> {
+    let raw = text(entry, at, "address")?;
+    let address = raw.parse::<Ipv4Addr>().map_err(|_| FieldError {
+        field: format!("{at}address"),
+    })?;
+    Ok(TunnelAddress {
+        label: text(entry, at, "label")?,
+        address,
+        options: text(entry, at, "options")?,
+    })
+}
+
+fn wireguard_tunnel(entry: &JsonValue, at: &str) -> Result<WireguardTunnel, FieldError> {
+    Ok(WireguardTunnel {
+        unit: text(entry, at, "unit")?,
+        interface: text(entry, at, "interface")?,
+        addresses: member(entry, at, "addresses", JsonValue::as_array)?
+            .iter()
+            .enumerate()
+            .map(|(i, item)| tunnel_address(item, &format!("{at}addresses[{i}].")))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+fn wireguard_tunnels(root: &JsonValue) -> Result<Vec<WireguardTunnel>, FieldError> {
+    match root.get("wireguard_tunnels") {
+        None | Some(JsonValue::Null) => Ok(Vec::new()),
+        Some(value) => value
+            .as_array()
+            .ok_or_else(|| FieldError {
+                field: "wireguard_tunnels".to_owned(),
+            })?
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| wireguard_tunnel(entry, &format!("wireguard_tunnels[{i}].")))
+            .collect(),
+    }
+}
+
 fn from_value(root: &JsonValue) -> Result<Manifest, FieldError> {
     let tools = member(root, "", "tools", Some)?;
+    let ip = optional_text(tools, "tools.", "ip")?.map(PathBuf::from);
+    let tunnels = wireguard_tunnels(root)?;
+    let wireguard = if tunnels.is_empty() {
+        None
+    } else {
+        let ip = ip.ok_or_else(|| FieldError {
+            field: "tools.ip".to_owned(),
+        })?;
+        Some(WireguardCheck { ip, tunnels })
+    };
     Ok(Manifest {
         tools: Tools {
             systemctl: path(tools, "tools.", "systemctl")?,
@@ -261,6 +332,7 @@ fn from_value(root: &JsonValue) -> Result<Manifest, FieldError> {
         daemons: list(root, "daemons", daemon)?,
         checks: list(root, "checks", check)?,
         pairing: list(root, "pairing", pairing)?,
+        wireguard,
     })
 }
 

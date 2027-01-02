@@ -82,8 +82,63 @@ fn every_kind_of_entry_is_read() {
             timer: "a.timer".into(),
         }],
         pairing: vec![],
+        wireguard: None,
     };
     assert_eq!(Manifest::parse(FULL), Ok(expected));
+}
+
+#[test]
+fn wireguard_tunnels_require_ip_and_valid_ipv4_addresses() {
+    let text = r#"{
+      "tools": {"systemctl": "/bin/systemctl", "busctl": "/bin/busctl", "ip": "/bin/ip"},
+      "daemons": [],
+      "checks": [],
+      "pairing": [],
+      "wireguard_tunnels": [
+        {
+          "unit": "tender-stack-relay-wg.service",
+          "interface": "wg-relay",
+          "addresses": [
+            {
+              "label": "tunnel address",
+              "address": "10.100.0.1",
+              "options": "services.tender-stack.relay.tunnel.address"
+            }
+          ]
+        }
+      ]
+    }"#;
+    assert_eq!(
+        Manifest::parse(text).unwrap().wireguard,
+        Some(WireguardCheck {
+            ip: "/bin/ip".into(),
+            tunnels: vec![WireguardTunnel {
+                unit: "tender-stack-relay-wg.service".into(),
+                interface: "wg-relay".into(),
+                addresses: vec![TunnelAddress {
+                    label: "tunnel address".into(),
+                    address: Ipv4Addr::new(10, 100, 0, 1),
+                    options: "services.tender-stack.relay.tunnel.address".into(),
+                }],
+            }],
+        })
+    );
+
+    let missing_ip = text.replace(r#", "ip": "/bin/ip""#, "");
+    assert_eq!(
+        Manifest::parse(&missing_ip),
+        Err(ManifestErrorKind::Field(FieldError {
+            field: "tools.ip".into()
+        }))
+    );
+
+    let bad_ip = text.replace("10.100.0.1", "not-an-ip");
+    assert_eq!(
+        Manifest::parse(&bad_ip),
+        Err(ManifestErrorKind::Field(FieldError {
+            field: "wireguard_tunnels[0].addresses[0].address".into()
+        }))
+    );
 }
 
 #[test]

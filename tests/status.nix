@@ -99,6 +99,7 @@ in
         assert last_trigger() > 0
         result = report(0)
         assert result["healthy"] is True and unhealthy(result) == {}, result
+        assert "route_overlaps" not in result and "route_overlaps_error" not in result, result
         entry = next(c for c in result["checks"] if c["unit"] == f"{CHECK}.service")
         assert entry["last_trigger_monotonic"] == last_trigger(), entry
         services = result["services"]

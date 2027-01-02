@@ -107,6 +107,7 @@ in
 
         services = {
           openssh.enable = true;
+          tender-stack.status.enable = true;
           tender-stack.relay = {
             enable = true;
             enableIPv6 = true;
@@ -196,6 +197,7 @@ in
           openssh.enable = true;
           bitcoind.regtest.extraCmdlineOptions = [ "-fallbackfee=0.0001" ];
           tender-stack = {
+            status.enable = true;
             bitcoind.regtest = {
               enable = true;
               package = pkgs.bitcoind;
@@ -553,7 +555,7 @@ in
     """
         payer.succeed(f"python3 -c {shlex.quote(cap_v6_p48)}")
 
-    with subtest("WireGuard units order after network-pre.target and fail on exact /32 peer-route collision"):
+    with subtest("WireGuard units order after network-pre.target, status diagnoses route overlaps, and exact /32 peer route fails"):
         def last_unit_log(node, unit):
             inv = node.succeed(f"systemctl show -P InvocationID {unit}").strip()
             return node.succeed(f"journalctl _SYSTEMD_INVOCATION_ID={inv} --no-pager -o cat")
@@ -569,6 +571,41 @@ in
             assert "network-online.target" not in wants, (node.name, unit, wants)
             assert not any(dep.startswith("network-addresses-") for dep in after), (node.name, unit, after)
 
+        vps_clean = json.loads(vps.succeed("tender-stack status --check --json"))
+        assert vps_clean["healthy"] is True and vps_clean["route_overlaps"] == [], vps_clean
+        assert "route warning:" not in vps.succeed("tender-stack status --check")
+
+        vps.succeed("ip link add lan0 type dummy && ip addr add 10.100.0.50/24 dev lan0 && ip link set lan0 up")
+        vps_warn_text = vps.succeed("tender-stack status --ready")
+        print(f"VPS_STATUS_SUBNET_WARN:\n{vps_warn_text}")
+        assert "route warning: tender-stack-relay-wg.service (wg-relay): tunnel address 10.100.0.1 overlaps existing on-link route 10.100.0.0/24 on lan0;" in vps_warn_text, vps_warn_text
+        assert "services.tender-stack.relay.tunnel.address" in vps_warn_text, vps_warn_text
+        assert "route warning: tender-stack-relay-wg.service (wg-relay): tunnel origin peer address 10.100.0.2 overlaps existing on-link route 10.100.0.0/24 on lan0;" in vps_warn_text, vps_warn_text
+        assert "services.tender-stack.relay.tunnels.origin.address" in vps_warn_text, vps_warn_text
+        vps_warn_json = json.loads(vps.succeed("tender-stack status --check --json"))
+        assert vps_warn_json["healthy"] is True and vps_warn_json["ready"] is True, vps_warn_json
+        assert len(vps_warn_json["route_overlaps"]) == 2, vps_warn_json
+        vps.succeed("ip link show dev wg-relay")
+
+        vps.succeed("ip addr del 10.100.0.50/24 dev lan0 && ip addr add 10.100.0.2/32 dev lan0")
+        vps_local_text = vps.succeed("tender-stack status --check")
+        print(f"VPS_STATUS_LOCAL_WARN:\n{vps_local_text}")
+        assert "route warning: tender-stack-relay-wg.service (wg-relay): tunnel origin peer address 10.100.0.2 is already assigned locally on lan0;" in vps_local_text, vps_local_text
+        assert "ip -4 addr show to 10.100.0.2" in vps_local_text, vps_local_text
+        vps.succeed("ip link del lan0")
+        assert json.loads(vps.succeed("tender-stack status --check --json"))["route_overlaps"] == []
+
+        origin.succeed("ip link add lan0 type dummy && ip addr add 10.100.0.50/24 dev lan0 && ip link set lan0 up")
+        origin_warn_text = origin.succeed("tender-stack status --check")
+        print(f"ORIGIN_STATUS_SUBNET_WARN:\n{origin_warn_text}")
+        assert "route warning: tender-stack-relay-client-wg.service (wg-relay): tunnel address 10.100.0.2 overlaps existing on-link route 10.100.0.0/24 on lan0;" in origin_warn_text, origin_warn_text
+        assert "services.tender-stack.relay-client.address" in origin_warn_text, origin_warn_text
+        assert "route warning: tender-stack-relay-client-wg.service (wg-relay): peer address 10.100.0.1 overlaps existing on-link route 10.100.0.0/24 on lan0;" in origin_warn_text, origin_warn_text
+        assert "services.tender-stack.relay-client.serverAddress" in origin_warn_text, origin_warn_text
+        origin_warn_json = json.loads(origin.succeed("tender-stack status --check --json"))
+        assert origin_warn_json["healthy"] is True and len(origin_warn_json["route_overlaps"]) == 2, origin_warn_json
+        origin.succeed("ip link del lan0")
+
         origin.succeed("systemctl stop tender-stack-relay-client-wg.service")
         origin.fail("ip link show dev wg-relay")
         origin.succeed("ip link add lan0 type dummy && ip link set lan0 up && ip route add 10.100.0.1/32 dev lan0")
@@ -577,6 +614,12 @@ in
         client_peer_err = last_unit_log(origin, "tender-stack-relay-client-wg.service")
         assert "failed to add route 10.100.0.1/32 on wg-relay" in client_peer_err, client_peer_err
         assert "services.tender-stack.relay-client.serverAddress" in client_peer_err, client_peer_err
+        origin_exact_json = json.loads(origin.succeed("tender-stack status --json"))
+        assert origin_exact_json["healthy"] is False, origin_exact_json
+        assert any(
+            o["address"] == "10.100.0.1" and o["route_dst"] == "10.100.0.1" and o["route_dev"] == "lan0"
+            for o in origin_exact_json["route_overlaps"]
+        ), origin_exact_json
 
         origin.succeed("ip link del lan0")
         origin.succeed("systemctl reset-failed tender-stack-relay-client-wg.service")

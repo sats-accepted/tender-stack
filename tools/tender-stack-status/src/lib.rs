@@ -4,6 +4,7 @@ pub mod manifest;
 pub mod pairing;
 pub mod probe;
 pub mod prometheus;
+pub mod routes;
 pub mod verdict;
 
 use std::path::Path;

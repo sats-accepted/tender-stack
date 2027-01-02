@@ -9,6 +9,7 @@ use tender_stack_core::json::{Json, JsonValue, ParseError};
 use tender_stack_core::keyword_enum;
 
 use crate::manifest::{Kind, Service};
+use crate::routes::{RouteOverlap, RouteParseError};
 
 /// Seconds a command or a request may take.
 pub const TIMEOUT_SECS: u64 = 5;
@@ -77,6 +78,9 @@ pub enum ProbeError {
         path: PathBuf,
         cause: String,
     },
+    RouteTable {
+        cause: RouteParseError,
+    },
 }
 
 impl fmt::Display for HttpFailure {
@@ -109,6 +113,7 @@ impl fmt::Display for ProbeError {
             Self::UpdateTime { path, cause } => {
                 f.write_str(&excerpt(&format!("{}: {cause}", path.display())))
             }
+            Self::RouteTable { cause } => f.write_str(&excerpt(&cause.to_string())),
         }
     }
 }
@@ -305,6 +310,7 @@ pub struct Report {
     pub units: Vec<UnitStatus>,
     pub checks: Vec<CheckStatus>,
     pub services: Vec<Networks>,
+    pub wireguard_routes: Option<Result<Vec<RouteOverlap>, ProbeError>>,
 }
 
 /// Why a host is not yet operationally ready.
@@ -1252,14 +1258,28 @@ pub fn report_value(report: &Report) -> JsonValue {
     });
     let readiness = report.readiness();
     let not_ready = readiness.issues.iter().map(ReadinessIssue::to_json);
-    object([
+    let mut members = vec![
         ("healthy", JsonValue::Bool(report.healthy())),
         ("ready", JsonValue::Bool(readiness.is_ready())),
         ("not_ready", JsonValue::Array(not_ready.collect())),
         ("units", JsonValue::Array(units.collect())),
         ("checks", JsonValue::Array(checks.collect())),
         ("services", JsonValue::Object(services.collect())),
-    ])
+    ];
+    match &report.wireguard_routes {
+        None => {}
+        Some(Ok(overlaps)) => {
+            members.push((
+                "route_overlaps",
+                JsonValue::Array(overlaps.iter().map(RouteOverlap::to_json).collect()),
+            ));
+        }
+        Some(Err(err)) => {
+            members.push(("route_overlaps", JsonValue::Null));
+            members.push(("route_overlaps_error", string(err.to_string())));
+        }
+    }
+    owned(members)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1412,6 +1432,19 @@ pub fn table(report: &Report) -> String {
                     }
                 }
             }
+        }
+    }
+    match &report.wireguard_routes {
+        None => {}
+        Some(Ok(overlaps)) => {
+            for overlap in overlaps {
+                lines.push(overlap.warning_line());
+            }
+        }
+        Some(Err(err)) => {
+            lines.push(format!(
+                "route warning: failed to check WireGuard route overlaps: {err}; run ip -4 route show to inspect routes manually."
+            ));
         }
     }
     lines.join("\n")

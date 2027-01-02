@@ -202,12 +202,54 @@ let
     p: p.esplora != null || p.vss != null || p.rgs != null || p.lsp_address != null
   ) (map pairingEntry pairingNetworks);
 
+  relayTunnelTargets = optional (stack.relay.enable or false) {
+    unit = "tender-stack-relay-wg.service";
+    interface = stack.relay.tunnel.interface;
+    addresses = [
+      {
+        label = "tunnel address";
+        address = stack.relay.tunnel.address;
+        options = "services.tender-stack.relay.tunnel.address (and each origin's services.tender-stack.relay-client.serverAddress, plus services.tender-stack.proxy.proxyProtocol.trustedProxies if used)";
+      }
+    ]
+    ++ mapAttrsToList (name: t: {
+      label = "tunnel ${name} peer address";
+      inherit (t) address;
+      options = "services.tender-stack.relay.tunnels.${name}.address and that origin's services.tender-stack.relay-client.address (plus that origin's services.tender-stack.proxy.bindAddresses and proxyProtocol.bindAddresses if used)";
+    }) stack.relay.tunnels;
+  };
+
+  relayClientTunnelTargets = optional (stack.relay-client.enable or false) {
+    unit = "tender-stack-relay-client-wg.service";
+    interface = stack.relay-client.interface;
+    addresses = [
+      {
+        label = "tunnel address";
+        address = stack.relay-client.address;
+        options = "services.tender-stack.relay-client.address and the relay's services.tender-stack.relay.tunnels.<name>.address (plus services.tender-stack.proxy.bindAddresses and proxyProtocol.bindAddresses if used)";
+      }
+      {
+        label = "peer address";
+        address = stack.relay-client.serverAddress;
+        options = "services.tender-stack.relay-client.serverAddress, the relay's services.tender-stack.relay.tunnel.address, and serverAddress on every other origin of that relay (plus services.tender-stack.proxy.proxyProtocol.trustedProxies if used)";
+      }
+    ];
+  };
+
+  wireguardTunnels = relayTunnelTargets ++ relayClientTunnelTargets;
+
   manifest = {
     inherit daemons checks pairing;
     tools = {
       systemctl = getExe' config.systemd.package "systemctl";
       busctl = getExe' config.systemd.package "busctl";
+    }
+    // lib.optionalAttrs (wireguardTunnels != [ ]) {
+      ip = getExe' pkgs.iproute2 "ip";
     };
+  }
+  // lib.optionalAttrs (wireguardTunnels != [ ]) {
+    wireguard_tunnels = wireguardTunnels;
   };
 
 in

@@ -293,7 +293,16 @@ and `fullLsp` each enable `services.tender-stack.status` (`nix/status/module.nix
     Evaluation rejects any configured local or peer tunnel IPv4 address that
     falls inside a declared `networking.interfaces.<if>.ipv4.addresses` prefix
     (excluding the WireGuard interface itself), and setup retains explicit
-    `ip route add` exact-`/32` collision failure as defence in depth.
+    `ip route add` exact-`/32` collision failure as defence in depth. When
+    `services.tender-stack.status` is enabled, `tender-stack status` checks
+    configured tunnel and peer IPv4 addresses against live
+    `ip -4 -j route show` (table `main`) and `ip -4 -j route show table local`
+    and prints a diagnostic `route warning:` line (plus `route_overlaps` in
+    `--json`) without blocking boot or failing unit health. It ignores the
+    configured WireGuard interface, gateway-backed routes to another next hop,
+    gateway-less `default` or split-default routes, and non-unicast aggregates
+    shorter than `/32`; it flags `/32` non-unicast collisions and queries
+    tables `main` and `local` only (not custom policy-routing tables).
 - **Unit sandboxing and resolver masking (`nix/hardening.nix`,
   `nix/resolver-mask.nix`).** Service units inherit `nix/hardening.nix`
   (`ProtectSystem=strict`, `ProtectProc=invisible`, `ProcSubset=pid`,
@@ -879,7 +888,9 @@ network before starting any `vss-server-<net>`.
   unit's interface alias, setup fails on exact `/32` peer-route collisions via
   `ip route add` (non-`/32` dynamic routes from DHCP, VPNs, container bridges,
   or hotplugged NICs are not blocked at WireGuard startup so tunnel and proxy
-  cold boot stay decoupled from `network-online.target`), and evaluation
+  cold boot stay decoupled from `network-online.target`; `tender-stack status`
+  diagnoses live overlaps against tables `main` and `local` without failing
+  health), and evaluation
   rejects any tunnel or peer IPv4 address inside a declared
   `networking.interfaces.*.ipv4.addresses` prefix, naming a relay
   `firewall.interfaces` NIC, an existing `networking.interfaces`,

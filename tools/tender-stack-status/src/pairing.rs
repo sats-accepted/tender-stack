@@ -152,6 +152,7 @@ mod tests {
                     )],
                 )],
             }],
+            wireguard_routes: None,
         }
     }
 
@@ -258,6 +259,7 @@ mod tests {
                     )],
                 )],
             }],
+            wireguard_routes: None,
         };
         let resolved = resolve(&entries, &report);
         assert_eq!(resolved[0].lsp_node_id, None);
