@@ -1579,6 +1579,14 @@ let
               check_utxo_spentness = true
             ''
           ) { services.tender-stack.rgs.mutinynet.pruning.checkUtxoSpentness = false; };
+          pruningOff = evalToml (
+            wallet "mutinynet"
+            + ''
+              [wallet_backend.rgs.pruning]
+              enable = false
+              check_utxo_spentness = true
+            ''
+          ) { };
         in
         {
           enabledFailing = failing enabledCfg;
@@ -1598,14 +1606,6 @@ let
             ]
           ) enabledCfg.systemd.services.rgs-mutinynet.environment;
           hostOverrideVal = hostOverride.services.tender-stack.rgs.mutinynet.pruning.checkUtxoSpentness;
-          pruningOff = evalToml (
-            wallet "mutinynet"
-            + ''
-              [wallet_backend.rgs.pruning]
-              enable = false
-              check_utxo_spentness = true
-            ''
-          ) { };
           pruningOffFailing = failing pruningOff;
           pruningOffEnv = lib.filterAttrs (
             k: _:
