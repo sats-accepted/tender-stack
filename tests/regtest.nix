@@ -188,6 +188,7 @@ in
 
       with subtest("vss-server-regtest starts with the profile and answers on 18080"):
           network.wait_for_unit("vss-server-regtest.service")
+          network.wait_for_open_port(18080, addr="${address}")
           client.succeed("curl -sf http://${address}:18080/metrics > /dev/null")
           status = client.succeed("curl -s -o /dev/null -w '%{http_code}' -X POST http://${address}:18080/vss/getObject")
           assert status == "401", f"unsigned getObject answered {status}"

@@ -438,6 +438,7 @@ in
     server.wait_for_unit("rgs-regtest-http.service")
     server.wait_for_open_port(18011)
     server.wait_for_unit("nginx.service")
+    server.wait_for_open_port(443)
     assert "rgs-regtest" not in server.succeed("systemctl show -P SupplementaryGroups nginx.service")
     for target in ["127.0.0.1", "[::1]"]:
         for ts in ["0", "1", "1700000000"]:
@@ -473,6 +474,7 @@ in
     server.succeed("mv /run/secrets/vss.key.missing /run/secrets/vss.key")
     server.succeed("systemctl start nginx.service")
     server.wait_for_unit("nginx.service")
+    server.wait_for_open_port(443)
     code = server.succeed("curl -sk -o /dev/null -w '%{http_code}' --resolve vss.example.test:443:127.0.0.1 -X POST https://vss.example.test/vss/getObject").strip()
     assert code == "401", code
 

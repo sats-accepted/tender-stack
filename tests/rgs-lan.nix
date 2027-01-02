@@ -102,6 +102,7 @@
               " && ip link set dummy0 up"
           )
           lateBind.wait_until_succeeds("systemctl is-active rgs-regtest-http.service", timeout=60)
+          lateBind.wait_for_open_port(18011, addr="192.0.2.20")
           recovered = lateBind.succeed(
               "systemctl show -P ActiveState -P SubState -P NRestarts rgs-regtest-http.service"
           ).splitlines()
