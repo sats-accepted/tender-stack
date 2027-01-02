@@ -1312,6 +1312,10 @@ let
           self.packages.${system}.rapid-gossip-sync-server.tender-stack.configurableInterval or false;
         overlayConfigurableInterval =
           overlaid.tender-stack.rapid-gossip-sync-server.tender-stack.configurableInterval or false;
+        packageUtxoSpentnessCheck =
+          self.packages.${system}.rapid-gossip-sync-server.tender-stack.utxoSpentnessCheck or false;
+        overlayUtxoSpentnessCheck =
+          overlaid.tender-stack.rapid-gossip-sync-server.tender-stack.utxoSpentnessCheck or false;
       };
       expected = {
         package = true;
@@ -1320,6 +1324,8 @@ let
         overlayDual = true;
         packageConfigurableInterval = true;
         overlayConfigurableInterval = true;
+        packageUtxoSpentnessCheck = true;
+        overlayUtxoSpentnessCheck = true;
       };
     };
   };
