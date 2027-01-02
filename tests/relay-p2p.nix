@@ -353,52 +353,6 @@ in
           ];
         };
       };
-
-    overlap =
-      { ... }:
-      {
-        imports = [ module ];
-
-        virtualisation = {
-          vlans = [
-            1
-            2
-          ];
-          memorySize = 384;
-          diskSize = 1024;
-        };
-
-        networking = {
-          useDHCP = false;
-          defaultGateway = {
-            address = "198.51.100.1";
-            interface = "eth1";
-          };
-          interfaces = {
-            eth1.ipv4.addresses = [
-              {
-                address = "198.51.100.50";
-                prefixLength = 24;
-              }
-            ];
-            eth2.ipv4.addresses = [
-              {
-                address = "10.100.0.50";
-                prefixLength = 24;
-              }
-            ];
-          };
-        };
-
-        services.tender-stack.relay-client = {
-          enable = true;
-          endpoint = "192.0.2.1:51820";
-          serverPublicKey = vpsPub;
-          serverAddress = "10.100.0.1";
-          address = "10.100.0.2";
-          allowedTCPPorts = [ 19735 ];
-        };
-      };
   };
 
   testScript = ''
@@ -599,88 +553,29 @@ in
     """
         payer.succeed(f"python3 -c {shlex.quote(cap_v6_p48)}")
 
-    with subtest("pre-flight route-overlap guard refuses LAN subnet overlap at boot and runtime"):
+    with subtest("WireGuard units order after network-pre.target and fail on exact /32 peer-route collision"):
         def last_unit_log(node, unit):
             inv = node.succeed(f"systemctl show -P InvocationID {unit}").strip()
             return node.succeed(f"journalctl _SYSTEMD_INVOCATION_ID={inv} --no-pager -o cat")
 
-        overlap.wait_for_unit("network-online.target")
-        overlap.wait_for_unit("network-addresses-eth2.service")
-        overlap.wait_until_succeeds(
-            "test \"$(systemctl show -P ActiveState tender-stack-relay-client-wg.service)\" = failed",
-            timeout=30,
-        )
-        overlap.fail("ip link show dev wg-relay")
-        boot_gw = overlap.succeed("ip -4 route show default")
-        assert "default via 198.51.100.1 dev eth1" in boot_gw, boot_gw
-        boot_err = last_unit_log(overlap, "tender-stack-relay-client-wg.service")
-        print(f"BOOT_OVERLAP_ERR: {boot_err}")
-        assert "refusing to create wg-relay: tunnel address 10.100.0.2 overlaps existing on-link route 10.100.0.0/24 on eth2." in boot_err, boot_err
-        assert "refusing to create wg-relay: peer address 10.100.0.1 overlaps existing on-link route 10.100.0.0/24 on eth2." in boot_err, boot_err
-        assert "proxy.bindAddresses and proxyProtocol.bindAddresses if used" in boot_err, boot_err
-        assert "serverAddress on every other origin of that relay" in boot_err, boot_err
-        assert "rebuild the relay and every affected origin." in boot_err, boot_err
-        assert "Note: removing a live LAN/VPC route can cut off this host; only if that route is stale" in boot_err, boot_err
-
-        vps.succeed("ip route add default via 192.0.2.2 dev eth2")
-        vps.succeed("systemctl restart tender-stack-relay-wg.service")
-        vps.succeed("ip link show dev wg-relay")
-
-        vps.succeed("ip link add ptp0 type dummy && ip link set ptp0 up && ip route replace default dev ptp0")
-        vps.succeed("systemctl restart tender-stack-relay-wg.service")
-        vps.succeed("ip link show dev wg-relay")
-        vps.succeed("ip route replace default via 192.0.2.2 dev eth2 && ip link del ptp0")
-
-        origin.succeed("ip route add default via 192.0.2.1 dev eth1")
-        origin.succeed("systemctl restart tender-stack-relay-client-wg.service")
-        origin.succeed("ip link show dev wg-relay")
-
-        vps.succeed("systemctl stop tender-stack-relay-wg.service")
-        vps.fail("ip link show dev wg-relay")
-        vps.succeed("ip link add lan0 type dummy && ip addr add 10.100.0.50/24 dev lan0 && ip link set lan0 up")
-        vps.fail("systemctl start tender-stack-relay-wg.service")
-        vps.fail("ip link show dev wg-relay")
-        vps_subnet_err = last_unit_log(vps, "tender-stack-relay-wg.service")
-        print(f"RELAY_SUBNET_ERR: {vps_subnet_err}")
-        assert "refusing to create wg-relay: tunnel address 10.100.0.1 overlaps existing on-link route 10.100.0.0/24 on lan0." in vps_subnet_err, vps_subnet_err
-        assert "refusing to create wg-relay: tunnel origin peer address 10.100.0.2 overlaps existing on-link route 10.100.0.0/24 on lan0" in vps_subnet_err, vps_subnet_err
-        assert "relay nftables output drop rules block off-tunnel traffic to 10.100.0.2 until rebuilt" in vps_subnet_err, vps_subnet_err
-        assert "services.tender-stack.relay.tunnel.address" in vps_subnet_err, vps_subnet_err
-        assert "services.tender-stack.relay.tunnels.origin.address" in vps_subnet_err, vps_subnet_err
-        assert "proxy.bindAddresses and proxyProtocol.bindAddresses if used" in vps_subnet_err, vps_subnet_err
-
-        vps.succeed("ip addr del 10.100.0.50/24 dev lan0 && ip addr add 10.100.0.2/32 dev lan0")
-        vps.fail("systemctl start tender-stack-relay-wg.service")
-        vps.fail("ip link show dev wg-relay")
-        vps_local_err = last_unit_log(vps, "tender-stack-relay-wg.service")
-        print(f"RELAY_LOCAL_ERR: {vps_local_err}")
-        assert "refusing to create wg-relay: tunnel origin peer address 10.100.0.2 is already assigned locally on lan0" in vps_local_err, vps_local_err
-        assert "Inspect: ip -4 addr show to 10.100.0.2" in vps_local_err, vps_local_err
-        assert "services.tender-stack.relay.tunnels.origin.address" in vps_local_err, vps_local_err
-
-        vps.succeed("ip link del lan0")
-        vps.succeed("systemctl reset-failed tender-stack-relay-wg.service")
-        vps.succeed("systemctl start tender-stack-relay-wg.service")
-        vps.succeed("ip link show dev wg-relay")
+        for node, unit in [
+            (vps, "tender-stack-relay-wg.service"),
+            (origin, "tender-stack-relay-client-wg.service"),
+        ]:
+            after = node.succeed(f"systemctl show -P After {unit}").split()
+            wants = node.succeed(f"systemctl show -P Wants {unit}").split()
+            assert "network-pre.target" in after, (node.name, unit, after)
+            assert "network-online.target" not in after, (node.name, unit, after)
+            assert "network-online.target" not in wants, (node.name, unit, wants)
+            assert not any(dep.startswith("network-addresses-") for dep in after), (node.name, unit, after)
 
         origin.succeed("systemctl stop tender-stack-relay-client-wg.service")
         origin.fail("ip link show dev wg-relay")
-        origin.succeed("ip link add lan0 type dummy && ip addr add 10.100.0.50/24 dev lan0 && ip link set lan0 up")
-        origin.fail("systemctl start tender-stack-relay-client-wg.service")
-        origin.fail("ip link show dev wg-relay")
-        client_subnet_err = last_unit_log(origin, "tender-stack-relay-client-wg.service")
-        print(f"CLIENT_SUBNET_ERR: {client_subnet_err}")
-        assert "refusing to create wg-relay: tunnel address 10.100.0.2 overlaps existing on-link route 10.100.0.0/24 on lan0." in client_subnet_err, client_subnet_err
-        assert "refusing to create wg-relay: peer address 10.100.0.1 overlaps existing on-link route 10.100.0.0/24 on lan0." in client_subnet_err, client_subnet_err
-        assert "services.tender-stack.relay-client.address" in client_subnet_err, client_subnet_err
-        assert "services.tender-stack.relay-client.serverAddress" in client_subnet_err, client_subnet_err
-
-        origin.succeed("ip addr del 10.100.0.50/24 dev lan0 && ip route add 10.100.0.1/32 dev lan0")
+        origin.succeed("ip link add lan0 type dummy && ip link set lan0 up && ip route add 10.100.0.1/32 dev lan0")
         origin.fail("systemctl start tender-stack-relay-client-wg.service")
         origin.fail("ip link show dev wg-relay")
         client_peer_err = last_unit_log(origin, "tender-stack-relay-client-wg.service")
-        print(f"CLIENT_PEER_ERR: {client_peer_err}")
-        assert "refusing to create wg-relay: peer address 10.100.0.1 overlaps existing on-link route 10.100.0.1 on lan0." in client_peer_err, client_peer_err
+        assert "failed to add route 10.100.0.1/32 on wg-relay" in client_peer_err, client_peer_err
         assert "services.tender-stack.relay-client.serverAddress" in client_peer_err, client_peer_err
 
         origin.succeed("ip link del lan0")

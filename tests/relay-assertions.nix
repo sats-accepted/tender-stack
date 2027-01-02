@@ -206,9 +206,8 @@ let
         dhcpcdDeny = fullCfg.networking.dhcpcd.denyInterfaces;
         hasKeyUnit = fullCfg.systemd.services ? tender-stack-relay-key;
         wgRequiresNftables = lib.elem "nftables.service" fullCfg.systemd.services.tender-stack-relay-wg.requires;
-        wgAfterNetworkOnline = lib.elem "network-online.target" fullCfg.systemd.services.tender-stack-relay-wg.after;
-        wgWantsNetworkOnline = lib.elem "network-online.target" fullCfg.systemd.services.tender-stack-relay-wg.wants;
-        wgAfterScriptedAddrs =
+        wgAfterNetworkPre = lib.elem "network-pre.target" fullCfg.systemd.services.tender-stack-relay-wg.after;
+        wgNoNetworkOnline =
           let
             scriptedCfg = eval (
               lib.recursiveUpdate minimalRelay {
@@ -221,9 +220,9 @@ let
               }
             );
           in
-          lib.elem "network-addresses-eth0.service" scriptedCfg.systemd.services.tender-stack-relay-wg.after;
-        wgNoScriptedAddrsUnderNetworkd =
-          !(lib.any (lib.hasPrefix "network-addresses-") networkdCfg.systemd.services.tender-stack-relay-wg.after);
+          !(lib.elem "network-online.target" scriptedCfg.systemd.services.tender-stack-relay-wg.after)
+          && !(lib.elem "network-online.target" scriptedCfg.systemd.services.tender-stack-relay-wg.wants)
+          && !(lib.any (lib.hasPrefix "network-addresses-") scriptedCfg.systemd.services.tender-stack-relay-wg.after);
         inputEstablished = lib.hasInfix ''iifname "wg-relay" ct state established,related accept'' fullInputChain;
         inputDrop = lib.hasInfix ''iifname "wg-relay" drop'' fullInputChain;
         forwardPolicyDrop = lib.hasInfix "policy drop;" fullForwardChain;
@@ -272,10 +271,8 @@ let
         dhcpcdDeny = [ "wg-relay" ];
         hasKeyUnit = true;
         wgRequiresNftables = true;
-        wgAfterNetworkOnline = true;
-        wgWantsNetworkOnline = true;
-        wgAfterScriptedAddrs = true;
-        wgNoScriptedAddrsUnderNetworkd = true;
+        wgAfterNetworkPre = true;
+        wgNoNetworkOnline = true;
         inputEstablished = true;
         inputDrop = true;
         forwardPolicyDrop = true;
@@ -710,6 +707,54 @@ let
       };
     };
 
+    testDeclaredInterfacePrefixOverlapAssertions = {
+      expr = {
+        nonOverlappingSubnet = failing (
+          lib.recursiveUpdate minimalRelay {
+            networking.interfaces.eth1.ipv4.addresses = [
+              {
+                address = "10.101.0.50";
+                prefixLength = 24;
+              }
+            ];
+          }
+        );
+        overlappingBothSubnet = failing (
+          lib.recursiveUpdate minimalRelay {
+            networking.interfaces.eth1.ipv4.addresses = [
+              {
+                address = "10.100.0.50";
+                prefixLength = 24;
+              }
+            ];
+          }
+        );
+        exactPeerHostWithNameAlias = failing (
+          lib.recursiveUpdate minimalRelay {
+            networking.interfaces.lan = {
+              name = "lan0";
+              ipv4.addresses = [
+                {
+                  address = "10.100.0.2";
+                  prefixLength = 32;
+                }
+              ];
+            };
+          }
+        );
+      };
+      expected = {
+        nonOverlappingSubnet = [ ];
+        overlappingBothSubnet = [
+          "services.tender-stack.relay.tunnel.address (10.100.0.1) falls inside declared interface prefix(es) 10.100.0.50/24 on eth1: set a non-overlapping IPv4 address in services.tender-stack.relay.tunnel.address (and each origin's services.tender-stack.relay-client.serverAddress, plus services.tender-stack.proxy.proxyProtocol.trustedProxies if used), or change the conflicting networking.interfaces.*.ipv4.addresses entry (changing a live LAN or VPC address can cut off remote access)."
+          "services.tender-stack.relay.tunnels.origin.address (10.100.0.2) falls inside declared interface prefix(es) 10.100.0.50/24 on eth1: set a non-overlapping IPv4 address in services.tender-stack.relay.tunnels.origin.address and that origin's services.tender-stack.relay-client.address (plus that origin's services.tender-stack.proxy.bindAddresses and proxyProtocol.bindAddresses if used), or change the conflicting networking.interfaces.*.ipv4.addresses entry (changing a live LAN or VPC address can cut off remote access)."
+        ];
+        exactPeerHostWithNameAlias = [
+          "services.tender-stack.relay.tunnels.origin.address (10.100.0.2) falls inside declared interface prefix(es) 10.100.0.2/32 on lan0: set a non-overlapping IPv4 address in services.tender-stack.relay.tunnels.origin.address and that origin's services.tender-stack.relay-client.address (plus that origin's services.tender-stack.proxy.bindAddresses and proxyProtocol.bindAddresses if used), or change the conflicting networking.interfaces.*.ipv4.addresses entry (changing a live LAN or VPC address can cut off remote access)."
+        ];
+      };
+    };
+
     testCapOrderingAssertions = {
       expr = {
         httpsCap = failing {
@@ -960,44 +1005,6 @@ else
         fi
         exit 1
       fi
-      if [ "''${1:-}" = "-4" ] && [ "''${2:-}" = "-j" ] && [ "''${3:-}" = "route" ] && [ "''${4:-}" = "get" ]; then
-        if [ -n "''${STUB_IP_ROUTE_GET_RC:-}" ]; then
-          printf '%s\n' "''${STUB_IP_ROUTE_GET_ERR:-}" >&2
-          exit "$STUB_IP_ROUTE_GET_RC"
-        fi
-        addr_key="STUB_IP_ROUTE_GET_''${5//./_}"
-        val="''${!addr_key:-''${STUB_IP_ROUTE_GET:-}}"
-        if [ -n "$val" ]; then
-          printf '%s\n' "$val"
-          exit 0
-        fi
-        echo "RTNETLINK answers: Network is unreachable" >&2
-        exit 2
-      fi
-      if [ "''${1:-}" = "-4" ] && [ "''${2:-}" = "-j" ] && [ "''${3:-}" = "route" ] && [ "''${4:-}" = "show" ]; then
-        if [ -n "''${STUB_IP_ROUTE_SHOW_RC:-}" ]; then
-          printf '%s\n' "''${STUB_IP_ROUTE_SHOW_ERR:-}" >&2
-          exit "$STUB_IP_ROUTE_SHOW_RC"
-        fi
-        if [ "''${5:-}" != "table" ] || [ "''${7:-}" != "match" ]; then
-          echo "unexpected route show args: $*" >&2
-          exit 99
-        fi
-        if [ -n "''${STUB_IP_ROUTE_SHOW_EXPECT_TABLE:-}" ] && [ "''${6:-}" != "$STUB_IP_ROUTE_SHOW_EXPECT_TABLE" ]; then
-          echo "expected table $STUB_IP_ROUTE_SHOW_EXPECT_TABLE, got ''${6:-}" >&2
-          exit 99
-        fi
-        if [ -n "''${STUB_IP_ROUTE_SHOW_EXPECT_ADDR:-}" ] && [ "''${8:-}" != "$STUB_IP_ROUTE_SHOW_EXPECT_ADDR" ]; then
-          echo "expected match addr $STUB_IP_ROUTE_SHOW_EXPECT_ADDR, got ''${8:-}" >&2
-          exit 99
-        fi
-        if [ -n "''${STUB_IP_ROUTE_SHOW:-}" ]; then
-          printf '%s\n' "$STUB_IP_ROUTE_SHOW"
-          exit 0
-        fi
-        printf '[]\n'
-        exit 0
-      fi
       if [ "''${STUB_IP_ADD_FAIL:-0}" = "1" ] && [ "''${1:-}" = "link" ] && [ "''${2:-}" = "add" ]; then
         echo "Error: Unknown device type." >&2
         exit 2
@@ -1147,146 +1154,6 @@ else
       grep -q 'services.tender-stack.relay.tunnels.origin.publicKey' err
       grep -q 'tender-stack-relay-client-pubkey' err
       [ ! -s "$ip_log" ]
-
-      : > "$ip_log"
-      if STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET_10_100_0_1='[{"dst":"10.100.0.1","dev":"eth0","prefsrc":"10.100.0.50","flags":[]}]' \
-        STUB_IP_ROUTE_GET_10_100_0_2='[{"dst":"10.100.0.2","dev":"eth0","prefsrc":"10.100.0.50","flags":[]}]' \
-        STUB_IP_ROUTE_SHOW_EXPECT_TABLE='main' \
-        STUB_IP_ROUTE_SHOW='[{"dst":"default","gateway":"192.0.2.1","dev":"eth0"},{"dst":"10.100.0.0/24","dev":"eth0","protocol":"kernel","scope":"link"}]' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script" 2> err; then
-        echo "relay-up unexpectedly created link on overlapping tunnel address subnet" >&2
-        exit 1
-      fi
-      grep -q 'refusing to create wg-relay: tunnel address 10.100.0.1 overlaps existing on-link route 10.100.0.0/24 on eth0\.' err
-      grep -q 'services.tender-stack.relay.tunnel.address' err
-      grep -q 'services.tender-stack.relay-client.serverAddress' err
-      grep -q 'refusing to create wg-relay: tunnel origin peer address 10.100.0.2 overlaps existing on-link route 10.100.0.0/24 on eth0' err
-      grep -q 'relay nftables output drop rules block off-tunnel traffic to 10.100.0.2 until rebuilt' err
-      grep -q 'services.tender-stack.relay.tunnels.origin.address' err
-      grep -q 'services.tender-stack.relay-client.address' err
-      grep -q 'proxy.bindAddresses and proxyProtocol.bindAddresses if used' err
-      grep -q 'rebuild the relay and every affected origin\.' err
-      grep -q 'Note: removing a live LAN/VPC route can cut off this host; only if that route is stale' err
-      [ ! -s "$ip_log" ]
-
-      : > "$ip_log"
-      if STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET_10_100_0_1='[{"dst":"10.100.0.1","dev":"eth0","prefsrc":"10.100.0.50"}]' \
-        STUB_IP_ROUTE_SHOW_RC=2 \
-        STUB_IP_ROUTE_SHOW_ERR='RTNETLINK answers: Operation not permitted' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script" 2> err; then
-        echo "relay-up unexpectedly allowed failed route show classification" >&2
-        exit 1
-      fi
-      grep -q 'failed to classify route for 10.100.0.1 in table main on eth0 (exit 2: RTNETLINK answers: Operation not permitted)' err
-      [ ! -s "$ip_log" ]
-
-      : > "$ip_log"
-      if STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET_10_100_0_1='[{"dst":"10.100.0.1","dev":"eth0","prefsrc":"10.100.0.50"}]' \
-        STUB_IP_ROUTE_SHOW='[]' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script" 2> err; then
-        echo "relay-up unexpectedly allowed unknown gateway-less match" >&2
-        exit 1
-      fi
-      grep -q 'refusing to create wg-relay: tunnel address 10.100.0.1 overlaps an existing on-link route on eth0\.' err
-      [ ! -s "$ip_log" ]
-
-      : > "$ip_log"
-      if STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET_10_100_0_1='[{"dst":"10.100.0.1","gateway":"10.100.0.1","dev":"eth0"}]' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script" 2> err; then
-        echo "relay-up unexpectedly allowed on-link gateway matching tunnel address" >&2
-        exit 1
-      fi
-      grep -q 'refusing to create wg-relay: tunnel address 10.100.0.1 matches gateway 10.100.0.1 on eth0\.' err
-      [ ! -s "$ip_log" ]
-
-      : > "$ip_log"
-      if STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET_10_100_0_1='[{"type":"local","dst":"10.100.0.1","dev":"lo","table":"local"}]' \
-        STUB_IP_ROUTE_SHOW_EXPECT_TABLE='local' \
-        STUB_IP_ROUTE_SHOW_EXPECT_ADDR='10.100.0.1' \
-        STUB_IP_ROUTE_SHOW='[{"type":"local","dst":"10.100.0.1","dev":"eth0","protocol":"kernel","scope":"host"}]' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script" 2> err; then
-        echo "relay-up unexpectedly created link on local address collision" >&2
-        exit 1
-      fi
-      grep -q 'refusing to create wg-relay: tunnel address 10.100.0.1 is already assigned locally on eth0\.' err
-      grep -q 'Inspect: ip -4 addr show to 10.100.0.1' err
-      grep -q 'Note: removing a live LAN/VPC address can cut off this host; only if that address is stale' err
-      [ ! -s "$ip_log" ]
-
-      : > "$ip_log"
-      if STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET_10_100_0_1='[{"type":"broadcast","dst":"10.100.0.1","dev":"eth0","table":"local"}]' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script" 2> err; then
-        echo "relay-up unexpectedly created link on broadcast route collision" >&2
-        exit 1
-      fi
-      grep -q 'refusing to create wg-relay: tunnel address 10.100.0.1 collides with broadcast route on eth0\.' err
-      [ ! -s "$ip_log" ]
-
-      : > "$ip_log"
-      if STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET_10_100_0_1='not-json' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script" 2> err; then
-        echo "relay-up unexpectedly succeeded on unparseable route get output" >&2
-        exit 1
-      fi
-      grep -q 'failed to parse ip route get output for 10.100.0.1' err
-      [ ! -s "$ip_log" ]
-
-      : > "$ip_log"
-      if STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET_RC=1 \
-        STUB_IP_ROUTE_GET_ERR='Object "route" is unknown' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script" 2> err; then
-        echo "relay-up unexpectedly failed open on non-exit-2 ip failure" >&2
-        exit 1
-      fi
-      grep -q 'ip route get 10.100.0.1 failed (exit 1: Object "route" is unknown)' err
-      [ ! -s "$ip_log" ]
-
-      : > "$ip_log"
-      if STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET_RC=2 \
-        STUB_IP_ROUTE_GET_ERR='RTNETLINK answers: Operation not permitted' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script" 2> err; then
-        echo "relay-up unexpectedly failed open on unexpected RTNETLINK error" >&2
-        exit 1
-      fi
-      grep -q 'ip route get 10.100.0.1 failed (exit 2: RTNETLINK answers: Operation not permitted)' err
-      [ ! -s "$ip_log" ]
-
-      : > "$ip_log"
-      STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET='[{"dst":"10.100.0.1","gateway":"192.0.2.1","dev":"eth0"}]' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script"
-      grep -qx 'link add dev wg-relay type wireguard' "$ip_log"
-
-      : > "$ip_log"
-      STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET='[{"dst":"10.100.0.1","via":{"family":"inet6","host":"fe80::1"},"dev":"eth0"}]' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script"
-      grep -qx 'link add dev wg-relay type wireguard' "$ip_log"
-
-      : > "$ip_log"
-      STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET='[{"dst":"10.100.0.1","dev":"ppp0","table":"51820"}]' \
-        STUB_IP_ROUTE_SHOW_EXPECT_TABLE='51820' \
-        STUB_IP_ROUTE_SHOW='[{"dst":"default","dev":"ppp0","scope":"link"}]' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script"
-      grep -qx 'link add dev wg-relay type wireguard' "$ip_log"
-
-      : > "$ip_log"
-      STUB_IP_LOG="$ip_log" \
-        STUB_IP_ROUTE_GET='[{"dst":"10.100.0.1","dev":"tun0"}]' \
-        STUB_IP_ROUTE_SHOW_EXPECT_TABLE='main' \
-        STUB_IP_ROUTE_SHOW='[{"dst":"0.0.0.0/1","dev":"tun0","scope":"link"}]' \
-        CREDENTIALS_DIRECTORY="$creds" "$up_script"
-      grep -qx 'link add dev wg-relay type wireguard' "$ip_log"
 
       stub_root_id="$TMPDIR/id-root"
       cat > "$stub_root_id" <<'EOF'

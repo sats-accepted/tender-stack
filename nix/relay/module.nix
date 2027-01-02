@@ -29,7 +29,6 @@ let
     optional
     optionalAttrs
     optionalString
-    optionals
     replaceStrings
     toLower
     types
@@ -243,6 +242,26 @@ let
     || ((config.networking.wg-quick.interfaces or { }) ? ${cfg.tunnel.interface})
     || elem cfg.tunnel.interface netdevNames;
 
+  formatPrefixOverlaps = concatMapStringsSep ", " (o: "${o.prefix} on ${o.interface}");
+  prefixOverlapsFor =
+    target:
+    wg.declaredIPv4PrefixOverlaps {
+      interfaces = config.networking.interfaces or { };
+      excludeInterface = cfg.tunnel.interface;
+      inherit target;
+    };
+  relayAddressPrefixOverlaps = prefixOverlapsFor cfg.tunnel.address;
+  tunnelPrefixOverlapAssertions = concatMap (
+    t:
+    let
+      overlaps = prefixOverlapsFor t.address;
+    in
+    optional (overlaps != [ ]) {
+      assertion = false;
+      message = "services.tender-stack.relay.tunnels.${t.name}.address (${t.address}) falls inside declared interface prefix(es) ${formatPrefixOverlaps overlaps}: set a non-overlapping IPv4 address in services.tender-stack.relay.tunnels.${t.name}.address and that origin's services.tender-stack.relay-client.address (plus that origin's services.tender-stack.proxy.bindAddresses and proxyProtocol.bindAddresses if used), or change the conflicting networking.interfaces.*.ipv4.addresses entry (changing a live LAN or VPC address can cut off remote access).";
+    }
+  ) tunnelList;
+
   badTcpCaps = map (
     f:
     "${f.tunnelName}:${toString f.listenPort} (maxConnsPerIp=${toString f.maxConnsPerIp} > maxConns=${toString f.maxConns})"
@@ -428,26 +447,6 @@ let
         echo "tender-stack-relay-wg: refusing to replace pre-existing interface $iface not created by this unit (note: relay nftables drop rules are active on $iface); choose a dedicated WireGuard name in services.tender-stack.relay.tunnel.interface, or check wg show $iface first, remove a stale link with ip link del dev $iface, then run systemctl restart tender-stack-relay-wg.service" >&2
         exit 1
       fi
-    fi
-
-    ${wg.routeOverlapGuardFn}
-    route_conflicts=0
-    check_route_overlap \
-      "tender-stack-relay-wg" \
-      "tunnel address" \
-      ${escapeShellArg cfg.tunnel.address} \
-      "" \
-      "services.tender-stack.relay.tunnel.address (and each origin's services.tender-stack.relay-client.serverAddress, plus services.tender-stack.proxy.proxyProtocol.trustedProxies if used)"
-    ${concatMapStringsSep "\n    " (t: ''
-      check_route_overlap \
-        "tender-stack-relay-wg" \
-        ${escapeShellArg "tunnel ${t.name} peer address"} \
-        ${escapeShellArg t.address} \
-        ${escapeShellArg " (note: relay nftables output drop rules block off-tunnel traffic to ${t.address} until rebuilt)"} \
-        ${escapeShellArg "services.tender-stack.relay.tunnels.${t.name}.address and that origin's services.tender-stack.relay-client.address (plus that origin's services.tender-stack.proxy.bindAddresses and proxyProtocol.bindAddresses if used)"}
-    '') tunnelList}
-    if [ "$route_conflicts" -gt 0 ]; then
-      exit 1
     fi
 
     created=0
@@ -661,16 +660,10 @@ in
         tender-stack-relay-wg = {
           description = "WireGuard tunnel interface for tender-stack relay (${cfg.tunnel.interface})";
           after = [
-            "network-online.target"
+            "network-pre.target"
             "nftables.service"
           ]
-          ++ optionals (!(config.networking.useNetworkd or false)) (
-            mapAttrsToList (n: i: "network-addresses-${i.name or n}.service") (
-              config.networking.interfaces or { }
-            )
-          )
           ++ optional autoKey "tender-stack-relay-key.service";
-          wants = [ "network-online.target" ];
           requires = [
             "nftables.service"
           ]
@@ -791,6 +784,13 @@ in
         assertion = relayAddressColliders == [ ];
         message = "services.tender-stack.relay.tunnels.${concatStringsSep ", " relayAddressColliders} peer address collides with services.tender-stack.relay.tunnel.address (${cfg.tunnel.address}): assign a distinct tunnel IPv4 address on both the relay and that origin's services.tender-stack.relay-client.address.";
       }
+      {
+        assertion = relayAddressPrefixOverlaps == [ ];
+        message = "services.tender-stack.relay.tunnel.address (${cfg.tunnel.address}) falls inside declared interface prefix(es) ${formatPrefixOverlaps relayAddressPrefixOverlaps}: set a non-overlapping IPv4 address in services.tender-stack.relay.tunnel.address (and each origin's services.tender-stack.relay-client.serverAddress, plus services.tender-stack.proxy.proxyProtocol.trustedProxies if used), or change the conflicting networking.interfaces.*.ipv4.addresses entry (changing a live LAN or VPC address can cut off remote access).";
+      }
+    ]
+    ++ tunnelPrefixOverlapAssertions
+    ++ [
       {
         assertion = duplicateAddressDetails == [ ];
         message = "services.tender-stack.relay.tunnels peer addresses must be unique: duplicate ${concatStringsSep "; " duplicateAddressDetails}; assign each tunnel a distinct address and match each origin's services.tender-stack.relay-client.address.";

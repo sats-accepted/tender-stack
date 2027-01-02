@@ -361,6 +361,7 @@ in
     isSocketAddress
     isWildcard
     normalizeIPv6
+    parseIPv4
     ;
 
   dnsHostnameType = types.addCheck types.str isDnsHostname // {

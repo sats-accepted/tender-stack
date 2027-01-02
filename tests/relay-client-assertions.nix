@@ -150,9 +150,8 @@ let
         forwardDropOut = lib.hasInfix ''oifname "wg-relay" drop'' ipForwardChain;
         hasKeyUnit = ipCfg.systemd.services ? tender-stack-relay-client-key;
         wgRequiresNftables = lib.elem "nftables.service" ipCfg.systemd.services.tender-stack-relay-client-wg.requires;
-        wgAfterNetworkOnline = lib.elem "network-online.target" ipCfg.systemd.services.tender-stack-relay-client-wg.after;
-        wgWantsNetworkOnline = lib.elem "network-online.target" ipCfg.systemd.services.tender-stack-relay-client-wg.wants;
-        wgAfterScriptedAddrs =
+        wgAfterNetworkPre = lib.elem "network-pre.target" ipCfg.systemd.services.tender-stack-relay-client-wg.after;
+        wgNoNetworkOnline =
           let
             scriptedCfg = eval (
               lib.recursiveUpdate ipEndpointSettings {
@@ -165,9 +164,9 @@ let
               }
             );
           in
-          lib.elem "network-addresses-eth0.service" scriptedCfg.systemd.services.tender-stack-relay-client-wg.after;
-        wgNoScriptedAddrsUnderNetworkd =
-          !(lib.any (lib.hasPrefix "network-addresses-") networkdCfg.systemd.services.tender-stack-relay-client-wg.after);
+          !(lib.elem "network-online.target" scriptedCfg.systemd.services.tender-stack-relay-client-wg.after)
+          && !(lib.elem "network-online.target" scriptedCfg.systemd.services.tender-stack-relay-client-wg.wants)
+          && !(lib.any (lib.hasPrefix "network-addresses-") scriptedCfg.systemd.services.tender-stack-relay-client-wg.after);
         wgRuntimeDir = ipCfg.systemd.services.tender-stack-relay-client-wg.serviceConfig.RuntimeDirectory;
         wgRuntimeMode =
           ipCfg.systemd.services.tender-stack-relay-client-wg.serviceConfig.RuntimeDirectoryMode;
@@ -208,10 +207,8 @@ let
         forwardDropOut = true;
         hasKeyUnit = true;
         wgRequiresNftables = true;
-        wgAfterNetworkOnline = true;
-        wgWantsNetworkOnline = true;
-        wgAfterScriptedAddrs = true;
-        wgNoScriptedAddrsUnderNetworkd = true;
+        wgAfterNetworkPre = true;
+        wgNoNetworkOnline = true;
         wgRuntimeDir = "tender-stack-relay-client-wg";
         wgRuntimeMode = "0755";
         wgCredential = "wg-private-key:/var/lib/tender-stack-relay-client/wireguard.key";
@@ -390,6 +387,54 @@ let
         keepaliveBoundaryPasses = [ ];
         highKeepaliveFailsDefault = [
           "services.tender-stack.relay-client.healthCheck.maxHandshakeAge (300) must exceed 180 + persistentKeepalive (300): raise healthCheck.maxHandshakeAge or lower persistentKeepalive."
+        ];
+      };
+    };
+
+    testDeclaredInterfacePrefixOverlapAssertions = {
+      expr = {
+        nonOverlappingSubnet = failing (
+          lib.recursiveUpdate ipEndpointSettings {
+            networking.interfaces.eth1.ipv4.addresses = [
+              {
+                address = "10.101.0.50";
+                prefixLength = 24;
+              }
+            ];
+          }
+        );
+        overlappingBothSubnet = failing (
+          lib.recursiveUpdate ipEndpointSettings {
+            networking.interfaces.eth1.ipv4.addresses = [
+              {
+                address = "10.100.0.50";
+                prefixLength = 24;
+              }
+            ];
+          }
+        );
+        exactServerHostWithNameAlias = failing (
+          lib.recursiveUpdate ipEndpointSettings {
+            networking.interfaces.lan = {
+              name = "lan0";
+              ipv4.addresses = [
+                {
+                  address = "10.100.0.1";
+                  prefixLength = 32;
+                }
+              ];
+            };
+          }
+        );
+      };
+      expected = {
+        nonOverlappingSubnet = [ ];
+        overlappingBothSubnet = [
+          "services.tender-stack.relay-client.address (10.100.0.2) falls inside declared interface prefix(es) 10.100.0.50/24 on eth1: set a non-overlapping IPv4 address in services.tender-stack.relay-client.address and the relay's services.tender-stack.relay.tunnels.<name>.address (plus services.tender-stack.proxy.bindAddresses and proxyProtocol.bindAddresses if used), or change the conflicting networking.interfaces.*.ipv4.addresses entry (changing a live LAN or VPC address can cut off remote access)."
+          "services.tender-stack.relay-client.serverAddress (10.100.0.1) falls inside declared interface prefix(es) 10.100.0.50/24 on eth1: set a non-overlapping IPv4 address in services.tender-stack.relay-client.serverAddress, the relay's services.tender-stack.relay.tunnel.address, and serverAddress on every other origin of that relay (plus services.tender-stack.proxy.proxyProtocol.trustedProxies if used), or change the conflicting networking.interfaces.*.ipv4.addresses entry (changing a live LAN or VPC address can cut off remote access)."
+        ];
+        exactServerHostWithNameAlias = [
+          "services.tender-stack.relay-client.serverAddress (10.100.0.1) falls inside declared interface prefix(es) 10.100.0.1/32 on lan0: set a non-overlapping IPv4 address in services.tender-stack.relay-client.serverAddress, the relay's services.tender-stack.relay.tunnel.address, and serverAddress on every other origin of that relay (plus services.tender-stack.proxy.proxyProtocol.trustedProxies if used), or change the conflicting networking.interfaces.*.ipv4.addresses entry (changing a live LAN or VPC address can cut off remote access)."
         ];
       };
     };
@@ -582,40 +627,6 @@ else
       fi
       exit 1
     fi
-    if [ "''${1:-}" = "-4" ] && [ "''${2:-}" = "-j" ] && [ "''${3:-}" = "route" ] && [ "''${4:-}" = "get" ]; then
-      if [ -n "''${STUB_IP_ROUTE_GET_RC:-}" ]; then
-        printf '%s\n' "''${STUB_IP_ROUTE_GET_ERR:-}" >&2
-        exit "$STUB_IP_ROUTE_GET_RC"
-      fi
-      addr_key="STUB_IP_ROUTE_GET_''${5//./_}"
-      val="''${!addr_key:-''${STUB_IP_ROUTE_GET:-}}"
-      if [ -n "$val" ]; then
-        printf '%s\n' "$val"
-        exit 0
-      fi
-      echo "RTNETLINK answers: Network is unreachable" >&2
-      exit 2
-    fi
-    if [ "''${1:-}" = "-4" ] && [ "''${2:-}" = "-j" ] && [ "''${3:-}" = "route" ] && [ "''${4:-}" = "show" ]; then
-      if [ "''${5:-}" != "table" ] || [ "''${7:-}" != "match" ]; then
-        echo "unexpected route show args: $*" >&2
-        exit 99
-      fi
-      if [ -n "''${STUB_IP_ROUTE_SHOW_EXPECT_TABLE:-}" ] && [ "''${6:-}" != "$STUB_IP_ROUTE_SHOW_EXPECT_TABLE" ]; then
-        echo "expected table $STUB_IP_ROUTE_SHOW_EXPECT_TABLE, got ''${6:-}" >&2
-        exit 99
-      fi
-      if [ -n "''${STUB_IP_ROUTE_SHOW_EXPECT_ADDR:-}" ] && [ "''${8:-}" != "$STUB_IP_ROUTE_SHOW_EXPECT_ADDR" ]; then
-        echo "expected match addr $STUB_IP_ROUTE_SHOW_EXPECT_ADDR, got ''${8:-}" >&2
-        exit 99
-      fi
-      if [ -n "''${STUB_IP_ROUTE_SHOW:-}" ]; then
-        printf '%s\n' "$STUB_IP_ROUTE_SHOW"
-        exit 0
-      fi
-      printf '[]\n'
-      exit 0
-    fi
     if [ "''${STUB_IP_ADD_FAIL:-0}" = "1" ] && [ "''${1:-}" = "link" ] && [ "''${2:-}" = "add" ]; then
       echo "Error: Unknown device type." >&2
       exit 2
@@ -744,85 +755,6 @@ else
     grep -q 'services.tender-stack.relay-client.serverPublicKey' err
     grep -q 'tender-stack-relay-pubkey' err
     [ ! -s "$ip_log" ]
-
-    : > "$ip_log"
-    if STUB_IP_LOG="$ip_log" \
-      STUB_IP_ROUTE_GET_10_100_0_2='[{"dst":"10.100.0.2","dev":"eth0","prefsrc":"10.100.0.50"}]' \
-      STUB_IP_ROUTE_GET_10_100_0_1='[{"dst":"10.100.0.1","dev":"eth0","prefsrc":"10.100.0.50"}]' \
-      STUB_IP_ROUTE_SHOW_EXPECT_TABLE='main' \
-      STUB_IP_ROUTE_SHOW='[{"dst":"default","gateway":"192.0.2.1","dev":"eth0"},{"dst":"10.100.0.0/24","dev":"eth0","protocol":"kernel","scope":"link"}]' \
-      CREDENTIALS_DIRECTORY="$creds" RUNTIME_DIRECTORY="$rdir" "$up_script" 2> err; then
-      echo "client-up unexpectedly created link on overlapping tunnel address subnet" >&2
-      exit 1
-    fi
-    grep -q 'refusing to create wg-relay: tunnel address 10.100.0.2 overlaps existing on-link route 10.100.0.0/24 on eth0\.' err
-    grep -q 'services.tender-stack.relay-client.address' err
-    grep -q 'services.tender-stack.relay.tunnels.<name>.address' err
-    grep -q 'proxy.bindAddresses and proxyProtocol.bindAddresses if used' err
-    grep -q 'refusing to create wg-relay: peer address 10.100.0.1 overlaps existing on-link route 10.100.0.0/24 on eth0\.' err
-    grep -q "services.tender-stack.relay-client.serverAddress, the relay's services.tender-stack.relay.tunnel.address, and serverAddress on every other origin of that relay" err
-    grep -q 'rebuild the relay and every affected origin\.' err
-    grep -q 'Note: removing a live LAN/VPC route can cut off this host; only if that route is stale' err
-    [ ! -s "$ip_log" ]
-
-    : > "$ip_log"
-    if STUB_IP_LOG="$ip_log" \
-      STUB_IP_ROUTE_GET_10_100_0_2='[{"dst":"10.100.0.2","gateway":"192.0.2.1","dev":"eth0"}]' \
-      STUB_IP_ROUTE_GET_10_100_0_1='[{"dst":"10.100.0.1","gateway":"10.100.0.1","dev":"eth0"}]' \
-      CREDENTIALS_DIRECTORY="$creds" RUNTIME_DIRECTORY="$rdir" "$up_script" 2> err; then
-      echo "client-up unexpectedly allowed on-link gateway matching serverAddress" >&2
-      exit 1
-    fi
-    grep -q 'refusing to create wg-relay: peer address 10.100.0.1 matches gateway 10.100.0.1 on eth0\.' err
-    [ ! -s "$ip_log" ]
-
-    : > "$ip_log"
-    if STUB_IP_LOG="$ip_log" \
-      STUB_IP_ROUTE_GET_10_100_0_2='[{"type":"local","dst":"10.100.0.2","dev":"lo","table":"local"}]' \
-      STUB_IP_ROUTE_SHOW_EXPECT_TABLE='local' \
-      STUB_IP_ROUTE_SHOW_EXPECT_ADDR='10.100.0.2' \
-      STUB_IP_ROUTE_SHOW='[{"type":"local","dst":"10.100.0.2","dev":"eth0","protocol":"kernel","scope":"host"}]' \
-      CREDENTIALS_DIRECTORY="$creds" RUNTIME_DIRECTORY="$rdir" "$up_script" 2> err; then
-      echo "client-up unexpectedly created link on local address collision" >&2
-      exit 1
-    fi
-    grep -q 'refusing to create wg-relay: tunnel address 10.100.0.2 is already assigned locally on eth0\.' err
-    grep -q 'Inspect: ip -4 addr show to 10.100.0.2' err
-    grep -q 'Note: removing a live LAN/VPC address can cut off this host; only if that address is stale' err
-    [ ! -s "$ip_log" ]
-
-    : > "$ip_log"
-    if STUB_IP_LOG="$ip_log" \
-      STUB_IP_ROUTE_GET_RC=127 \
-      STUB_IP_ROUTE_GET_ERR='command not found' \
-      CREDENTIALS_DIRECTORY="$creds" RUNTIME_DIRECTORY="$rdir" "$up_script" 2> err; then
-      echo "client-up unexpectedly failed open on ip exit 127" >&2
-      exit 1
-    fi
-    grep -q 'ip route get 10.100.0.2 failed (exit 127: command not found)' err
-    [ ! -s "$ip_log" ]
-
-    : > "$ip_log"
-    STUB_IP_LOG="$ip_log" \
-      STUB_IP_ROUTE_GET='[{"dst":"10.100.0.1","gateway":"192.0.2.1","dev":"eth0"}]' \
-      CREDENTIALS_DIRECTORY="$creds" RUNTIME_DIRECTORY="$rdir" "$up_script"
-    grep -qx 'link add dev wg-relay type wireguard' "$ip_log"
-
-    : > "$ip_log"
-    STUB_IP_LOG="$ip_log" \
-      STUB_IP_ROUTE_GET='[{"dst":"10.100.0.1","dev":"ppp0","table":"51820"}]' \
-      STUB_IP_ROUTE_SHOW_EXPECT_TABLE='51820' \
-      STUB_IP_ROUTE_SHOW='[{"dst":"default","dev":"ppp0","scope":"link"}]' \
-      CREDENTIALS_DIRECTORY="$creds" RUNTIME_DIRECTORY="$rdir" "$up_script"
-    grep -qx 'link add dev wg-relay type wireguard' "$ip_log"
-
-    : > "$ip_log"
-    STUB_IP_LOG="$ip_log" \
-      STUB_IP_ROUTE_GET='[{"dst":"10.100.0.1","dev":"tun0"}]' \
-      STUB_IP_ROUTE_SHOW_EXPECT_TABLE='main' \
-      STUB_IP_ROUTE_SHOW='[{"dst":"0.0.0.0/1","dev":"tun0","scope":"link"}]' \
-      CREDENTIALS_DIRECTORY="$creds" RUNTIME_DIRECTORY="$rdir" "$up_script"
-    grep -qx 'link add dev wg-relay type wireguard' "$ip_log"
 
     stub_root_id="$TMPDIR/id-root"
     cat > "$stub_root_id" <<'EOF'
