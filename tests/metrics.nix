@@ -475,6 +475,7 @@ in
               " && ip link set dummy0 up"
           )
           lateBind.wait_until_succeeds("systemctl is-active tender-stack-node-exporter.service", timeout=30)
+          lateBind.wait_for_open_port(9100, addr="192.0.2.21")
           recovered = lateBind.succeed(
               "systemctl show -P ActiveState -P SubState -P NRestarts tender-stack-node-exporter.service"
           ).splitlines()
