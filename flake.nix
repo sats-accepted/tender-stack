@@ -731,6 +731,13 @@
             }
           );
 
+          rgs-utxo-spentness = runVMTest (
+            import ./tests/rgs-utxo-spentness.nix {
+              module = self.nixosModules.rgs;
+              statusModule = self.nixosModules.status;
+            }
+          );
+
           regtest = runVMTest (import ./tests/regtest.nix { module = self.nixosModules.regtest; });
 
           proxy = runVMTest (
